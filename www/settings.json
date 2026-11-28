@@ -331,16 +331,17 @@
 				"KioskRotate"
 			]
 		},
-		"system": {
-			"description": "System Settings",
-			"settings": [
-				"GPIOFan",
-				"DisableHDMICECInit",
-				"LEDDisplayType",
-				"bootDelay",
-				"FPP_UUID"
-			]
-		},
+"system": {
+    "description": "System Settings",
+    "settings": [
+        "GPIOFan",
+        "DisableHDMICECInit",
+        "LEDDisplayType",
+        "OLED_I2C_Bus",
+        "bootDelay",
+        "FPP_UUID"
+    ]
+},
 		"tethering": {
 			"description": "Tethering",
 			"settings": [
@@ -2091,6 +2092,17 @@
 				"PCF8574 20x4 LCD (I2C 0x27)": 15
 			}
 		},
+		"OLED_I2C_Bus": {
+            "name": "OLED_I2C_Bus",
+            "description": "OLED I2C Bus",
+            "tip": "I2C bus number for the status OLED. Leave at -1 to use the platform default (/dev/i2c-1 on Raspberry Pi, /dev/i2c-2 on BeagleBone). Set to the bus number created by a dtoverlay=i2c-gpio overlay if you want the OLED on a different set of pins.",
+            "type": "number",
+            "default": -1,
+            "min": -1,
+            "max": 10,
+            "reboot": 1,
+            "level": 2
+        },
 		"LegalJurisdiction": {
 			"name": "LegalJurisdiction",
 			"description": "Legal Jurisdiction",
