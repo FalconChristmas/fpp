@@ -196,7 +196,9 @@ StartEffectCommand::StartEffectCommand() :
     args.push_back(CommandArg("effect", "string", "Effect Name").setContentListUrl("api/effects"));
     args.push_back(CommandArg("startChannel", "int", "Start Channel"));
     args.push_back(CommandArg("loop", "bool", "Loop Effect").setDefaultValue("true"));
-    args.push_back(CommandArg("bg", "bool", "Background"));
+    args.push_back(CommandArg("bg", "bool", "Background")
+                       .setHelp("Lets the effect keep running underneath a playlist, so it resumes "
+                                "when the playlist finishes rather than being cut off"));
     args.push_back(CommandArg("ifNotRunning", "bool", "If Not Running", true)
                        .setDefaultValue("false")
                        .setHelp("Checks to see if this exact item is already running and "
@@ -265,7 +267,9 @@ StartFSEQAsEffectCommand::StartFSEQAsEffectCommand() :
     Command("FSEQ Effect Start") {
     args.push_back(CommandArg("effect", "string", "FSEQ Name").setContentListUrl("api/sequence"));
     args.push_back(CommandArg("loop", "bool", "Loop Effect").setDefaultValue("true"));
-    args.push_back(CommandArg("bg", "bool", "Background"));
+    args.push_back(CommandArg("bg", "bool", "Background")
+                       .setHelp("Lets the effect keep running underneath a playlist, so it resumes "
+                                "when the playlist finishes rather than being cut off"));
     args.push_back(CommandArg("ifNotRunning", "bool", "If Not Running", true)
                        .setDefaultValue("false")
                        .setHelp("Checks to see if this exact item is already running and "
