@@ -215,52 +215,85 @@ error_reporting(E_ALL);
             return [year, month, day].join('-');
         }
 
+        // Save stays off until the saved schedule is on the page: before that
+        // (still loading, or the load failed) the table is empty, and saving it
+        // writes an empty schedule over the real one.
+        var scheduleLoaded = false;
+
+        function ScheduleNotLoaded(why, damaged) {
+            DialogError('Schedule Not Loaded',
+                'The saved schedule could not be read (' + EscapeHtml(why) + '). ' +
+                'Save is disabled so it is not written over. ' +
+                (damaged ?
+                    'Fix or delete schedule.json in the File Manager (Config tab), or restore a backup, then reload this page.' :
+                    'Reload the page to try again.'));
+        }
+
         function getSchedule() {
+            scheduleLoaded = false;
+            $('#btnSaveSchedule').prop('disabled', true);
             $('#tblScheduleBody').empty();
 
             $.get('api/schedule', function (data) {
-                GetPlaylistArray(false);
-
-                var options = "";
-                for (j = 0; j < playListArray.length; j++) {
-                    options += "<option value=\"" + EscapeHtmlAttr(playListArray[j].name) + "\">" + EscapeHtml(playListArray[j].name) + "</option>";
+                if (!Array.isArray(data)) {
+                    ScheduleNotLoaded('schedule.json on the player is damaged', true);
+                    return;
                 }
-                $('.fppTableRowTemplate').find('.schPlaylist').html(options);
+                try {
+                    GetPlaylistArray(false);
 
-                GetSequenceArray();
-                options = "";
-                for (j = 0; j < sequenceArray.length; j++) {
-                    options += "<option value=\"" + EscapeHtmlAttr(sequenceArray[j]) + ".fseq\">" + EscapeHtml(sequenceArray[j]) + "</option>";
-                }
-                $('.fppTableRowTemplate').find('.schSequence').html(options);
+                    var options = "";
+                    for (j = 0; j < playListArray.length; j++) {
+                        options += "<option value=\"" + EscapeHtmlAttr(playListArray[j].name) + "\">" + EscapeHtml(playListArray[j].name) + "</option>";
+                    }
+                    $('.fppTableRowTemplate').find('.schPlaylist').html(options);
 
-                var ScheduleSeconds = 0;
-                var checkTimes = false;
-                if ((!settings.hasOwnProperty('ScheduleSeconds')) ||
-                    ((settings['ScheduleSeconds'] != '1') &&
-                        (settings['ScheduleSeconds'] != '0'))) {
-                    checkTimes = true;
-                }
+                    GetSequenceArray();
+                    options = "";
+                    for (j = 0; j < sequenceArray.length; j++) {
+                        options += "<option value=\"" + EscapeHtmlAttr(sequenceArray[j]) + ".fseq\">" + EscapeHtml(sequenceArray[j]) + "</option>";
+                    }
+                    $('.fppTableRowTemplate').find('.schSequence').html(options);
 
-                for (var i = 0; i < data.length; i++) {
-                    if (checkTimes) {
-                        if (((data[i].startTime.indexOf(':') != -1) &&
-                            (!data[i].startTime.endsWith(':00'))) ||
-                            ((data[i].endTime.indexOf(':') != -1) &&
-                                (!data[i].endTime.endsWith(':00')))) {
-                            ScheduleSeconds = 1;
-                            settings['ScheduleSeconds'] = 1;
-                        }
+                    var ScheduleSeconds = 0;
+                    var checkTimes = false;
+                    if ((!settings.hasOwnProperty('ScheduleSeconds')) ||
+                        ((settings['ScheduleSeconds'] != '1') &&
+                            (settings['ScheduleSeconds'] != '0'))) {
+                        checkTimes = true;
                     }
 
-                    AddScheduleEntry(data[i]);
+                    for (var i = 0; i < data.length; i++) {
+                        if (checkTimes) {
+                            if (((data[i].startTime.indexOf(':') != -1) &&
+                                (!data[i].startTime.endsWith(':00'))) ||
+                                ((data[i].endTime.indexOf(':') != -1) &&
+                                    (!data[i].endTime.endsWith(':00')))) {
+                                ScheduleSeconds = 1;
+                                settings['ScheduleSeconds'] = 1;
+                            }
+                        }
+
+                        AddScheduleEntry(data[i]);
+                    }
+
+                    if (checkTimes)
+                        SetSetting('ScheduleSeconds', ScheduleSeconds, 0, 0);
+
+                    SetScheduleInputNames();
+                } catch (e) {
+                    // Rows up to the one that threw are on the page; saving them would
+                    // drop the rest.
+                    ScheduleNotLoaded('the page could not show it: ' + e.message, true);
+                    return;
                 }
 
-                if (checkTimes)
-                    SetSetting('ScheduleSeconds', ScheduleSeconds, 0, 0);
-
-                SetScheduleInputNames();
-            }).fail(function () {
+                scheduleLoaded = true;
+                $('#btnSaveSchedule').prop('disabled', false);
+            }).fail(function (xhr, textStatus) {
+                // A 200 here is an answer that is not JSON (parsererror).
+                ScheduleNotLoaded(!xhr.status ? 'no answer' :
+                    (xhr.status == 200 ? textStatus : (xhr.status + ' ' + xhr.statusText).trim()));
             });
         }
 
@@ -962,6 +995,9 @@ error_reporting(E_ALL);
         }
 
         function SaveSchedule() {
+            if (!scheduleLoaded)
+                return;
+
             var data = [];
             var showTypeWarning = false;
 
@@ -1209,8 +1245,8 @@ error_reporting(E_ALL);
                                 <div><button class="buttons btn-outline-success form-actions-button-primary ms-1"
                                         type="button" onClick="AddScheduleEntry();"><i class="fas fa-plus"></i>
                                         Add</button></div>
-                                <div><input class="buttons btn-success form-actions-button-primary" type='button'
-                                        value="Save" onClick='SaveSchedule();' /></div>
+                                <div><input id="btnSaveSchedule" class="buttons btn-success form-actions-button-primary"
+                                        type='button' value="Save" onClick='SaveSchedule();' disabled /></div>
                             </div>
                         </div>
                     </div>
