@@ -62,6 +62,11 @@
 #include <xf86drmMode.h>
 #endif
 
+#if defined(HAS_GST_ALLOCATORS) && __has_include(<gst/allocators/gstdmabuf.h>)
+#include <gst/allocators/gstdmabuf.h>
+#define FPP_KMS_BRANCH_ISOLATION 1
+#endif
+
 #include "common.h"
 #include "log.h"
 #include "PipeWireOutputStream.h"
@@ -89,6 +94,161 @@ std::vector<GStreamerOutput*> GStreamerOutput::m_overlayOutputs;
 
 // Raised once per run, so long enough to outlast a looping playlist's pass.
 static constexpr int MEDIA_FAILURE_WARNING_SECONDS = 300;
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Keeping kmssinks behind one video tee from using each other's framebuffers.
+//
+// With two kmssinks on the tee -- two outputs of a video group, or the primary
+// display plus one -- each on its own DRM lease, kmssink shares framebuffers
+// across them two ways, both in gst-plugins-bad:
+//
+//  - A decoder that allocates from a kmssink's buffer pool (proposed back up
+//    through the tee) hands every sink that sink's KMS memories, and kmssink
+//    shows any KMS memory by its framebuffer id without checking which sink
+//    made it (gst_kms_sink_get_input_buffer()).  The other sink scans out
+//    framebuffers that belong to the first one's DRM fd.
+//  - A DMABuf frame (a hardware decoder's) is imported as a framebuffer and
+//    cached on the upstream GstMemory under one qdata key ("kmsmem") shared by
+//    every kmssink in the process (gst_kms_allocator_cache()/get_cached(); its
+//    own source notes it "is not tee safe").  Each sink finds the other's
+//    framebuffer cached and uses it, or replaces it, which frees the
+//    framebuffer the other sink is scanning out.
+//
+// When the owning sink frees one of those framebuffers, the other sink's next
+// drmModeSetPlane fails with ENOENT (and its branch is cut off), or its plane
+// is left on a stale framebuffer and stops updating.  Which side loses changes
+// from run to run.
+//
+// So, only when two or more kmssinks share the tee, each branch
+//  - keeps its sink's pool to itself: the pools are taken out of the
+//    allocation query on the way back up, so the decoder allocates its own
+//    buffers.  A software decoder's frames then reach each sink in system
+//    memory, and each sink copies them into framebuffers of its own; and
+//  - gets its own GstMemory per decoder DMABuf memory: a wrapper around a
+//    dup() of the same fd, which is still zero-copy.  kmssink then caches on
+//    objects only it sees.  The wrapper is kept as qdata on the decoder memory
+//    under a key unique to the branch, so it lives as long as the decoder's
+//    pooled memory (one import per pool buffer, as with a single sink) and is
+//    freed with it.
+// A lone kmssink is left exactly as it was, zero-copy from its own pool.
+static GstPadProbeReturn DropKmsBranchPools(GstPad*, GstPadProbeInfo* info, gpointer) {
+    GstQuery* query = GST_PAD_PROBE_INFO_QUERY(info);
+    if (query && GST_QUERY_TYPE(query) == GST_QUERY_ALLOCATION) {
+        while (gst_query_get_n_allocation_pools(query) > 0) {
+            gst_query_remove_nth_allocation_pool(query, 0);
+        }
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+#ifdef FPP_KMS_BRANCH_ISOLATION
+static GstAllocator* KmsBranchDmabufAllocator() {
+    static GstAllocator* alloc = gst_dmabuf_allocator_new();
+    return alloc;
+}
+
+// The branch's wrapper for `mem`, made (or remade, if the decoder memory's
+// region moved since) as needed.  A new reference, or nullptr on failure.
+static GstMemory* KmsBranchWrapper(GstMemory* mem, GQuark key) {
+    gsize offset = 0, maxsize = 0;
+    gsize size = gst_memory_get_sizes(mem, &offset, &maxsize);
+    GstMemory* w = (GstMemory*)gst_mini_object_get_qdata(GST_MINI_OBJECT_CAST(mem), key);
+    if (w && w->offset == offset && w->size == size && w->maxsize == maxsize) {
+        return gst_memory_ref(w);
+    }
+    GstAllocator* alloc = KmsBranchDmabufAllocator();
+    if (!alloc) {
+        return nullptr;
+    }
+    int fd = dup(gst_dmabuf_memory_get_fd(mem));
+    if (fd < 0) {
+        return nullptr;
+    }
+    w = gst_dmabuf_allocator_alloc(alloc, fd, maxsize);
+    if (!w) {
+        close(fd);
+        return nullptr;
+    }
+    if (offset != 0 || size != maxsize) {
+        gst_memory_resize(w, (gssize)offset, size);
+    }
+    // The decoder memory owns the wrapper (replacing, and so releasing, any
+    // stale one); buffers this branch has already sent keep their own refs.
+    gst_mini_object_set_qdata(GST_MINI_OBJECT_CAST(mem), key, w, (GDestroyNotify)gst_memory_unref);
+    return gst_memory_ref(w);
+}
+
+static GstPadProbeReturn IsolateKmsBranchProbe(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    GstBuffer* in = GST_PAD_PROBE_INFO_BUFFER(info);
+    if (!in) {
+        return GST_PAD_PROBE_OK;
+    }
+    guint n = gst_buffer_n_memory(in);
+    if (n == 0) {
+        return GST_PAD_PROBE_OK;
+    }
+    for (guint i = 0; i < n; i++) {
+        if (!gst_is_dmabuf_memory(gst_buffer_peek_memory(in, i))) {
+            return GST_PAD_PROBE_OK;
+        }
+    }
+    GQuark key = (GQuark)GPOINTER_TO_UINT(data);
+    GstBuffer* out = gst_buffer_new();
+    for (guint i = 0; i < n; i++) {
+        GstMemory* w = KmsBranchWrapper(gst_buffer_peek_memory(in, i), key);
+        if (!w) {
+            // Pass the shared memory on rather than drop the frame.
+            gst_buffer_unref(out);
+            return GST_PAD_PROBE_OK;
+        }
+        gst_buffer_append_memory(out, w);
+    }
+    gst_buffer_copy_into(out, in, (GstBufferCopyFlags)(GST_BUFFER_COPY_FLAGS | GST_BUFFER_COPY_TIMESTAMPS | GST_BUFFER_COPY_META), 0, -1);
+    // Without COPY_MEMORY, copy_into leaves out the metas tagged as describing
+    // the memory -- GstVideoMeta's plane offsets and strides among them, which
+    // kmssink needs.  The memories are equivalent, so copy those through each
+    // meta's own transform.
+    GQuark memoryTag = g_quark_from_static_string(GST_META_TAG_MEMORY_STR);
+    gpointer state = nullptr;
+    while (GstMeta* meta = gst_buffer_iterate_meta(in, &state)) {
+        if (meta->info->transform_func && gst_meta_api_type_has_tag(meta->info->api, memoryTag)) {
+            GstMetaTransformCopy copy = { FALSE, 0, (gsize)-1 };
+            meta->info->transform_func(out, meta, in, _gst_meta_transform_copy, &copy);
+        }
+    }
+    // Keeps the decoder's buffer (and its slot in the decoder's pool) busy
+    // until the sink is done showing the frame, as passing it through did.
+    gst_buffer_add_parent_buffer_meta(out, in);
+    gst_buffer_unref(in);
+    GST_PAD_PROBE_INFO_DATA(info) = out;
+    return GST_PAD_PROBE_OK;
+}
+#endif
+
+// Isolate the kmssink branches on one tee from each other, if there is more
+// than one.  Each entry is a branch's first element after the tee (its queue)
+// and a name unique to the branch.
+static void IsolateKmsBranches(const std::vector<std::pair<GstElement*, std::string>>& branches) {
+    if (branches.size() < 2) {
+        return;
+    }
+    for (const auto& [queue, branch] : branches) {
+        GstPad* src = gst_element_get_static_pad(queue, "src");
+        if (!src) {
+            continue;
+        }
+        // PULL: the query on its way back, answered by the branch's sink.
+        gst_pad_add_probe(src, (GstPadProbeType)(GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM | GST_PAD_PROBE_TYPE_PULL),
+                          DropKmsBranchPools, nullptr, nullptr);
+#ifdef FPP_KMS_BRANCH_ISOLATION
+        GQuark key = g_quark_from_string(("fpp-kms-branch-" + branch).c_str());
+        gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_BUFFER, IsolateKmsBranchProbe, GUINT_TO_POINTER(key), nullptr);
+#endif
+        gst_object_unref(src);
+    }
+    LogDebug(VB_MEDIAOUT, "GStreamer: %zu kmssink branches on the video tee, isolated from each other\n",
+             branches.size());
+}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Wedged-decoder recovery (issue #2695).
@@ -2324,6 +2484,8 @@ int GStreamerOutput::Start(int msTime) {
 
             GstElement* vtee = gst_element_factory_make("tee", "vtee");
             g_object_set(vtee, "allow-not-linked", TRUE, NULL);
+            // Each kmssink branch's first element, for IsolateKmsBranches().
+            std::vector<std::pair<GstElement*, std::string>> kmsBranches;
 
             // Link videoQueue directly to vtee — skip videoconvert/videoscale.
             // kmssink accepts the HW decoder's native output (NV12 DMA buffers)
@@ -2356,6 +2518,7 @@ int GStreamerOutput::Start(int msTime) {
                 if (!AddAndLinkChain(m_pipeline, kmsChain)) {
                     LogErr(VB_MEDIAOUT, "GStreamer: Failed to link primary kmssink chain\n");
                 }
+                kmsBranches.emplace_back(kmsQueue, "primary-" + std::to_string(m_hdmiConnectorId));
                 GstPad* teeSrc = gst_element_request_pad_simple(vtee, "src_%u");
                 GstPad* kmsQSink = gst_element_get_static_pad(kmsQueue, "sink");
                 gst_pad_link(teeSrc, kmsQSink);
@@ -2505,6 +2668,7 @@ int GStreamerOutput::Start(int msTime) {
                     gst_object_unref(dQSink);
 
                     if (lr == GST_PAD_LINK_OK) {
+                        kmsBranches.emplace_back(dQueue, std::to_string(resolvedConnId));
                         m_directConnectorIds.insert(resolvedConnId);
                         LogDebug(VB_MEDIAOUT, "GStreamer: direct kmssink for connector %d (%dx%d) linked to vtee (pre-PLAYING)\n",
                                 resolvedConnId, hc.width, hc.height);
@@ -2514,6 +2678,8 @@ int GStreamerOutput::Start(int msTime) {
                     }
                 }
             }
+
+            IsolateKmsBranches(kmsBranches);
 
             // ── Slot channel for the other consumers ──
             // Overlay and RTP members of a playback group, and RTSP streams
