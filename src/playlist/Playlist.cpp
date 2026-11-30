@@ -100,6 +100,21 @@ PlaylistRef::operator bool() const {
 // walk containers.  Torn reads are accepted.
 // ──────────────────────────────────────────────────────────────────────────
 namespace {
+// A playlist file's "random" field, as the UI and older files write it: a
+// number, a bool, or a number in a string. Anything else is 0 (in order).
+int PlaylistRandomSetting(const Json::Value& v) {
+    if (v.isNumeric()) {
+        return v.asInt();
+    }
+    if (v.isBool()) {
+        return v.asBool() ? 1 : 0;
+    }
+    if (v.isString()) {
+        return std::atoi(v.asString().c_str());
+    }
+    return 0;
+}
+
 struct CrashSnapshot {
     char playlistName[128];
     char section[24];
@@ -569,13 +584,7 @@ int Playlist::Load(Json::Value& config) {
             leadOutRows.assign(config["leadOut"].size(), -1);
 
         if (config.isMember("random")) {
-            if (config["random"].isNumeric()) {
-                random = config["random"].asInt();
-            } else if (config["random"].isBool() && config["random"].asBool()) {
-                random = 1;
-            } else if (config["random"].isString()) {
-                random = std::atoi(config["random"].asString().c_str());
-            }
+            random = PlaylistRandomSetting(config["random"]);
         }
     } catch (const std::exception& ex) {
         std::string warn = "Playlist " + (name.empty() ? m_filename : name) + " is invalid: " + ex.what();
@@ -1882,23 +1891,36 @@ void Playlist::PrepareInsertedPlaylist() {
         return;
     }
     Json::Value root = LoadJSON(FPP_DIR_PLAYLIST("/" + m_insertedPlaylist + ".json"));
-    if (!root.isObject() || root.get("random", 0).asInt() > 0) {
+    if (!root.isObject() || PlaylistRandomSetting(root.get("random", 0)) > 0) {
         return;
     }
-    const Json::Value& leadIn = root["leadIn"];
-    const Json::Value& entries = leadIn.isArray() && leadIn.size() ? leadIn : root["mainPlaylist"];
-    if (!entries.isArray() || !entries.size() || !entries[0].isObject()) {
+    std::string media;
+    std::string videoOut;
+    int slot = 1;
+    // The file is read unchecked, and jsoncpp's as*() throw on a field of the
+    // wrong type ("random": "0" did, aborting fppd). Preparing is only a head
+    // start, so an entry that doesn't read cleanly is left for the insert to
+    // load (and report) when it starts.
+    try {
+        const Json::Value& leadIn = root["leadIn"];
+        const Json::Value& entries = leadIn.isArray() && leadIn.size() ? leadIn : root["mainPlaylist"];
+        if (!entries.isArray() || !entries.size() || !entries[0].isObject()) {
+            return;
+        }
+        const Json::Value& e = entries[0];
+        std::string type = e.get("type", "").asString();
+        if ((type != "media" && type != "both") || !e.get("enabled", 1).asBool() ||
+            e.get("fileMode", "single").asString() != "single" || !e.get("mediaPrefix", "").asString().empty()) {
+            return;
+        }
+        slot = std::clamp(e.get("streamSlot", 1).asInt(), 1, StreamSlotManager::MAX_SLOTS);
+        media = e.get("mediaName", "").asString();
+        videoOut = e.get("videoOut", "").asString();
+    } catch (const std::exception& ex) {
+        LogWarn(VB_PLAYLIST, "Not preparing inserted playlist %s: %s\n", m_insertedPlaylist.c_str(), ex.what());
         return;
     }
-    const Json::Value& e = entries[0];
-    std::string type = e.get("type", "").asString();
-    if ((type != "media" && type != "both") || !e.get("enabled", 1).asBool() ||
-        e.get("fileMode", "single").asString() != "single" || !e.get("mediaPrefix", "").asString().empty()) {
-        return;
-    }
-    int slot = std::clamp(e.get("streamSlot", 1).asInt(), 1, StreamSlotManager::MAX_SLOTS);
-    std::string media = e.get("mediaName", "").asString();
-    PrepareMediaOutput(media, ResolveVideoOutput(e.get("videoOut", "").asString()), slot);
+    PrepareMediaOutput(media, ResolveVideoOutput(videoOut), slot);
     if (multiSync->isMultiSyncEnabled()) {
         multiSync->SendMediaPreparePacket(media);
     }
