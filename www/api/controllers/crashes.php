@@ -311,13 +311,30 @@ function PostCrashReport()
     // broken.  Ask fppd to build it when its API answers, but never let a
     // stopped, hung or failing fppd fail the request: build it here instead.
     $built = null;
-    if (FppdAnswering()) {
+    $why = 'fppd not answering';
+    $answering = FppdAnswering();
+    if ($answering) {
         // fppd gives up on the build after 250s; Apache's own limit is 300s
         $ctx = stream_context_create(array('http' => array('method' => 'POST', 'header' => "Content-Length: 0\r\n",
             'timeout' => 270, 'ignore_errors' => true)));
         error_clear_last();
         $reply = @file_get_contents('http://127.0.0.1:32322/internal/crashReport', false, $ctx);
         $built = $reply === false ? null : json_decode($reply, true);
+        if (is_array($built) && isset($built['Code'])) {
+            $why = $built['Code'];
+        } else if (!is_array($built) || !isset($built['File'])) {
+            // Read the failure now: a later error_clear_last() or warning
+            // would hide it.  PHP 8.5 deprecated $http_response_header in
+            // favour of this; on older PHPs the error message is enough.
+            $err = error_get_last();
+            $why = $err ? $err['message'] : 'fppd sent no usable reply';
+            if (function_exists('http_get_last_response_headers')) {
+                $headers = http_get_last_response_headers();
+                if (is_array($headers) && isset($headers[0])) {
+                    $why = $headers[0];
+                }
+            }
+        }
         // A healthy fppd that is already building a report, or that just
         // built one, is the one case where starting a competing build here
         // would be wrong.  Leave those two answers alone.
@@ -331,27 +348,11 @@ function PostCrashReport()
 
     $withoutFppd = false;
     $minimal = false;
-    $fppdState = 'not-running';
+    // fppd answered its status probe but gave no report (an error, a
+    // malformed reply or a timeout): it is running but unavailable.
+    $fppdState = $answering ? 'unavailable' : 'not-running';
     if (!is_array($built) || !isset($built['File'])) {
-        if (is_array($built)) {
-            $fppdState = 'unavailable';
-        }
-        error_clear_last();
-        $why = '';
-        if (is_array($built) && isset($built['Code'])) {
-            $why = $built['Code'];
-        } else {
-            $err = error_get_last();
-            $why = $err ? $err['message'] : 'fppd did not respond';
-            // PHP 8.5 deprecated $http_response_header in favour of this.
-            // On older PHPs the error message above is enough for the log.
-            if (function_exists('http_get_last_response_headers')) {
-                $headers = http_get_last_response_headers();
-                if (is_array($headers) && isset($headers[0])) {
-                    $why = $headers[0];
-                }
-            }
-        }
+        FppdLogLine('crashes.php', 'General', "fppd gave no report ($why), building locally$by");
         $error = '';
         $file = BuildManualCrashReportWithoutFppd($error);
         if ($file === '' && !in_array($error, array('busy', 'rate-limited'), true)) {
@@ -359,10 +360,9 @@ function PostCrashReport()
             // player missing even those still gets something inspectable.
             // busy/rate-limited are deliberate concurrency guards, not an
             // unavailable service: those must still be answered as such.
-            $file = BuildMinimalCrashReportWithoutFppd($error);
+            $file = BuildMinimalCrashReportWithoutFppd($error, $answering);
             $minimal = $file !== '';
         }
-        FppdLogLine('crashes.php', 'General', "fppd gave no report ($why), building locally$by");
         $built = $file !== '' ? array('File' => $file) : array('Code' => $error);
         $withoutFppd = true;
     }
@@ -509,7 +509,9 @@ function InstallManualCrashReport($tmpPath, $cdir, $base, $manual)
 // unreadable config): a small report with enough facts to start triage.
 // The user still gets a file to inspect and send, which is the whole point
 // of asking for a Diagnostic Report on a player whose services are down.
-function BuildMinimalCrashReportWithoutFppd(&$error)
+// $fppdAnswering is the caller's probe result, so the report records what was
+// seen without spending another timeout on a fppd already known to be down.
+function BuildMinimalCrashReportWithoutFppd(&$error, $fppdAnswering)
 {
     global $settings;
 
@@ -548,7 +550,7 @@ function BuildMinimalCrashReportWithoutFppd(&$error)
         'platform' => isset($settings['Platform']) ? $settings['Platform'] : 'Unknown',
         'kernel' => php_uname('s') . ' ' . php_uname('r'),
         'php' => PHP_VERSION,
-        'fppd' => FppdAnswering() ? 'answering' : 'not answering',
+        'fppd' => $fppdAnswering ? 'answering' : 'not answering',
         'mediaFreeBytes' => function_exists('disk_free_space') ? @disk_free_space($media) : null,
     ), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
     $zip->close();

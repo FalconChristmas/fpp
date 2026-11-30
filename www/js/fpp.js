@@ -6187,6 +6187,16 @@ function validateUniverseData () {
 				returnValue = false;
 			}
 		}
+		// KiNet sends the port as one byte: the last port (id + count - 1)
+		// must fit in 255, or fppd cuts the universe count down at load
+		if (universeType == 6 || universeType == 7) {
+			txtUniverse = document.getElementById('txtUniverse[' + i + ']');
+			var ucountEl = document.getElementById('numUniverseCount[' + i + ']');
+			var ucount = (ucountEl ? parseInt(ucountEl.value) : 1) || 1;
+			if (txtUniverse && !validateNumber(txtUniverse, 0, 256 - ucount)) {
+				returnValue = false;
+			}
+		}
 		// start address
 		txtStartAddress = document.getElementById('txtStartAddress[' + i + ']');
 		if (!validateNumber(txtStartAddress, 1, FPPD_MAX_CHANNELS)) {
