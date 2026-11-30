@@ -2007,7 +2007,8 @@ function HandleTableRowMouseClick (event, row) {
 				row.nextUntil('.selectedEntry').addClass('selectedEntry');
 			}
 		} else {
-			if (!event.ctrlKey) {
+			// Ctrl-click adds a row; on a Mac that is Cmd-click
+			if (!event.ctrlKey && !event.metaKey) {
 				row.parent().find('tr').removeClass('selectedEntry');
 			}
 		}
