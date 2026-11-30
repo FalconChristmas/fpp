@@ -801,7 +801,9 @@ if (is_dir($stringsDir)) {
             };
             if (currentEditIdx === -1) gpioTriggers.push(t);
             else gpioTriggers[currentEditIdx] = t;
-            $('#gpioEditModal').modal('hide');
+            // Not .modal('hide'): Bootstrap ignores that while the dialog is
+            // still fading in, and a quick Save left it open over the page
+            HideModalElement(document.getElementById('gpioEditModal'));
             renderTriggerList();
         }
 
