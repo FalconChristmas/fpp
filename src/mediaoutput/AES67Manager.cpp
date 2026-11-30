@@ -921,6 +921,25 @@ static const char* Ptp4lClientOnlyKey() {
     return key;
 }
 
+// Whether this ptp4l takes ptp_minor_version (linuxptp 4.0 and later).
+//
+// Those releases send PTP v2.1 (minorVersionPTP = 1) by default, and some
+// MACs only hardware-timestamp a received event message whose version byte is
+// exactly v2.0.  The Pi 5's Ethernet is one: between two Pi 5s, both on
+// linuxptp 4.2 with hardware timestamping, the follower logs "received SYNC
+// without timestamp" and the leader "received DELAY_REQ without timestamp"
+// for as long as they run, and the follower sits in UNCALIBRATED.  Both
+// speaking v2.0 locks within seconds.  A Pi 5 following other gear never
+// shows it, because AES67 equipment is IEEE 1588-2008 and sends v2.0.
+//
+// v2.0 is also what AES67 itself specifies, and a v2.1 node accepts it, so
+// FPP sends v2.0 everywhere.  Older linuxptp sends v2.0 already and rejects
+// the key (see Ptp4lSupportsOption()), so it is written only where it exists.
+static bool Ptp4lHasMinorVersionOption() {
+    static const bool has = Ptp4lSupportsOption("ptp_minor_version");
+    return has;
+}
+
 bool AES67Manager::WritePtpConf(const std::string& path, bool hwTimestamping, bool includeDscp) {
     std::ofstream conf(path);
     if (!conf.is_open()) {
@@ -971,6 +990,10 @@ bool AES67Manager::WritePtpConf(const std::string& path, bool hwTimestamping, bo
          << "network_transport\tUDPv4\n"
          << "delay_mechanism\t\tE2E\n"
          << "time_stamping\t\t" << (hwTimestamping ? "hardware" : "software") << "\n";
+
+    if (Ptp4lHasMinorVersionOption()) {
+        conf << "ptp_minor_version\t0\n";
+    }
 
     // Without a PHC, ptp4l's clock is CLOCK_REALTIME, and as a follower it
     // steps the system clock to the grandmaster's time.  That is chrony's
@@ -5764,7 +5787,11 @@ AES67Manager::Status AES67Manager::GetStatus() {
         if (QueryPtp4lTimeStatus(gmPresent, gmId, offsetNs, &offsetValid) && gmPresent && !gmId.empty()) {
             // A free-running follower has a grandmaster but does not follow
             // it: its offset is how far apart the two clocks are, not a lock.
-            status.ptpSynced = !status.ptpFreeRunning;
+            // Nor is a grandmaster being known one: a follower that hears
+            // Announce messages but cannot time Sync sits in UNCALIBRATED with
+            // gmPresent true and an offset of 0 indefinitely.  Only a SLAVE
+            // port with a measured offset is following anything.
+            status.ptpSynced = !status.ptpFreeRunning && status.ptpPortState == "SLAVE" && offsetValid;
             status.ptpGrandmasterId = gmId;
             status.ptpOffsetNs = offsetValid ? offsetNs : 0;
             status.ptpOffsetValid = offsetValid;
