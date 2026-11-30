@@ -449,6 +449,8 @@
         ["LEDPanelsOEClkLength", "panelOEClkLength"],
         ["LEDPanelsOEFirstClkLength", "panelOEFirstClkLength"],
         ["LEDPanelsOERowPeriodUs", "panelOERowPeriodUs"],
+        ["LEDPanelsGCLKFirstPulses", "panelGCLKFirstPulses"],
+        ["LEDPanelsGCLKPulses", "panelGCLKPulses"],
         ["LEDPanelInterleave", "panelInterleave"],
         ["LEDPanelDataLayout", "panelDataLayout"],
         ["LEDPanelsOutputByRow", "panelOutputOrder", val => val ? 1 : 0],
@@ -1331,6 +1333,27 @@
 
     // panelType -> the catalog this chip's profiles live in
     const PWM_PROFILE_CHIPS = { 5: "fm6373", 7: "icnd1065l", 8: "sm16380sh" };
+    // panelType -> chips that take five fixed register words (latch order
+    // 4, 6, 8, 10, 2) rather than a sequence.  No catalog exists for these;
+    // the words are pasted, usually read off a receiving card's software.
+    const PWM_FIXED_CHIPS = { 4: "fm6353", 9: "icnd2153" };
+
+    // R|G|B or slot|R|G|B with 4 or 5 words per color -> {r, g, b}
+    function ParseFixedRegPayload(payload) {
+        if (!payload) return null;
+        let parts = payload.trim().split("|");
+        if (parts.length === 4) parts = parts.slice(1);
+        if (parts.length !== 3) return null;
+        const words = [];
+        for (let c = 0; c < 3; c++) {
+            const w = parts[c].split(/[,\s]+/).map(x => x.trim().replace(/^0x/i, "")).filter(x => x.length);
+            if (!w.every(x => /^[0-9a-fA-F]{1,4}$/.test(x))) return null;
+            if (w.length !== 4 && w.length !== 5) return null;
+            words.push(w.map(x => x.toLowerCase().padStart(4, "0")));
+        }
+        if (words[0].length !== words[1].length || words[0].length !== words[2].length) return null;
+        return { slot: 0, r: words[0], g: words[1], b: words[2] };
+    }
 
     var PWMCatalogs = {};   // panelMatrixID -> parsed catalog
 
@@ -1433,14 +1456,22 @@
     }
 
     // Shown only for the chips whose registers fppd uploads from a word list
+    // (sequence chips) or as a fixed set (FM6353 / ICND2153).  The upload
+    // grammar and OE timing only exist for the sequence chips, the GCLK
+    // packet lengths only for the fixed ones.
     function PWMProfileVisibility(panelMatrixID) {
-        const t = parseInt($(`#panelMatrix${panelMatrixID} .LEDPanelsType`).val() || 0);
-        const $row = $(`#panelMatrix${panelMatrixID} .PWMRegProfileRow`);
-        if (PWM_PROFILE_CHIPS[t]) {
-            $row.show();
+        const root = `#panelMatrix${panelMatrixID} `;
+        const t = parseInt($(root + ".LEDPanelsType").val() || 0);
+        const seq = !!PWM_PROFILE_CHIPS[t];
+        const fixed = !!PWM_FIXED_CHIPS[t];
+        $(root + ".PWMRegProfileRow").toggle(seq || fixed);
+        $(root + ".PWMSeqOnlyRow").toggle(seq);
+        $(root + ".PWMFixedOnlyRow").toggle(fixed);
+        $(root + ".PWMRegProfileCatalog").toggle(seq);
+        $(root + ".PWMRegProfilePasteSeq").toggle(seq);
+        $(root + ".PWMRegProfilePasteFixed").toggle(fixed);
+        if (seq || fixed) {
             PWMProfileRefresh(panelMatrixID);
-        } else {
-            $row.hide();
         }
     }
 
@@ -1495,6 +1526,17 @@
             const txt = ($(root + ".PWMRegProfilePaste").val() || "").trim();
             if (!txt) {
                 PWMProfileMsg(panelMatrixID, "Paste a profile line or payload first.", true);
+                return;
+            }
+            if (PWM_FIXED_CHIPS[parseInt($(root + ".LEDPanelsType").val() || 0)]) {
+                const p = ParseFixedRegPayload(txt);
+                if (!p) {
+                    PWMProfileMsg(panelMatrixID,
+                        "Expected <tt>R-words|G-words|B-words</tt>, each 4 or 5 hex words in register order, " +
+                        "for example <tt>4770,7fb2,4207,0040|4770,73b2,4207,0040|4770,5fb2,4207,0040</tt>.", true);
+                    return;
+                }
+                PWMProfileApply(panelMatrixID, p, "pasted");
                 return;
             }
             // a whole catalog line (name/source/scans/payload) or a bare payload
@@ -1731,7 +1773,9 @@
          ["LEDPanelsRegSpacerClocks", "panelRegSpacerClocks"],
          ["LEDPanelsOEClkLength", "panelOEClkLength"],
          ["LEDPanelsOEFirstClkLength", "panelOEFirstClkLength"],
-         ["LEDPanelsOERowPeriodUs", "panelOERowPeriodUs"]].forEach(([cls, key]) => {
+         ["LEDPanelsOERowPeriodUs", "panelOERowPeriodUs"],
+         ["LEDPanelsGCLKFirstPulses", "panelGCLKFirstPulses"],
+         ["LEDPanelsGCLKPulses", "panelGCLKPulses"]].forEach(([cls, key]) => {
             const v = matrixDiv.find('.' + cls).val();
             if (v !== undefined && v !== null && String(v).trim() !== "") {
                 const n = parseInt(v);
@@ -4013,9 +4057,11 @@
                              actually needs depends on its row driver IC and pixel pitch as
                              well as its scan rate, so a panel can be dark on the built-in
                              one.  This imports a profile from a capture catalog instead.
-                             Only the chips whose registers FPP uploads from a word list
-                             (see pwmChipSeqFor in BBShiftPanel.cpp) can take one. -->
-                        <div class="row PWMRegProfileRow" style="display:none;">
+                             The chips whose registers FPP uploads from a word list (see
+                             pwmChipSeqFor in BBShiftPanel.cpp) take a catalog profile; FM6353 and
+                             ICND2153 take their five fixed register words pasted instead
+                             (fixedRegDefaults). -->
+                        <div class="row PWMSeqOnlyRow" style="display:none;">
                             <div class="printSettingLabelCol col-md-2 col-lg-2"><b>PWM Register Upload:</b></div>
                             <div class="printSettingFieldCol col-md-10 col-lg-10">
                                 vsync <input type="number" class="LEDPanelsRegVsyncClocks" min="1" max="255" step="1" style="width:5em;" placeholder="3">
@@ -4025,7 +4071,7 @@
                                 <span style="opacity:0.75;">&nbsp;(LAT clocks; mid 0 skips it, spacer 0 = no gap)</span>
                             </div>
                         </div>
-                        <div class="row PWMRegProfileRow" style="display:none;">
+                        <div class="row PWMSeqOnlyRow" style="display:none;">
                             <div class="printSettingLabelCol col-md-2 col-lg-2"><b>PWM OE Timing:</b></div>
                             <div class="printSettingFieldCol col-md-10 col-lg-10">
                                 OE pulse <input type="number" class="LEDPanelsOEClkLength" min="0" max="255" step="1" style="width:6em;" placeholder="4">
@@ -4035,6 +4081,14 @@
                                 <span style="opacity:0.75;">&nbsp;&micro;s</span>
                             </div>
                         </div>
+                        <div class="row PWMFixedOnlyRow" style="display:none;">
+                            <div class="printSettingLabelCol col-md-2 col-lg-2"><b>PWM GCLK Pulses:</b></div>
+                            <div class="printSettingFieldCol col-md-10 col-lg-10">
+                                first row <input type="number" class="LEDPanelsGCLKFirstPulses" min="1" max="255" step="1" style="width:6em;" placeholder="138">
+                                &nbsp;each row <input type="number" class="LEDPanelsGCLKPulses" min="1" max="255" step="1" style="width:6em;" placeholder="138">
+                                <span style="opacity:0.75;">&nbsp;(per row; blank = FPP default)</span>
+                            </div>
+                        </div>
                         <div class="row PWMRegProfileRow" style="display:none;">
                             <div class="printSettingLabelCol col-md-2 col-lg-2"><b>PWM Register Profile:</b></div>
                             <div class="printSettingFieldCol col-md-10 col-lg-10">
@@ -4042,20 +4096,23 @@
                                 &nbsp;<button type="button" class="buttons btn-outline-success PWMRegProfileToggle">Import&hellip;</button>
                                 <button type="button" class="buttons btn-outline-danger PWMRegProfileClear">Use Built-in</button>
                                 <div class="PWMRegProfilePanel" style="display:none; margin-top:8px; padding:8px; border:1px solid #ccc; border-radius:4px;">
-                                    <div>
+                                    <div class="PWMRegProfileCatalog">
                                         <b>Catalog file</b> (a <tt>.profiles</tt> capture catalog):
                                         <input type="file" class="PWMRegProfileFile" accept=".profiles,text/plain">
                                         <span class="PWMRegProfileCount"></span>
                                     </div>
-                                    <div style="margin-top:6px;">
+                                    <div class="PWMRegProfileCatalog" style="margin-top:6px;">
                                         <select class="form-select PWMRegProfileSelect" style="max-width:40em; display:inline-block;">
                                             <option value="">(load a catalog above)</option>
                                         </select>
                                         <button type="button" class="buttons PWMRegProfileApplySel">Apply Selected</button>
                                     </div>
                                     <div style="margin-top:6px;">
-                                        <b>Or paste a single profile</b> (a catalog line, or just its
-                                        <tt>slot|R|G|B</tt> payload):<br>
+                                        <span class="PWMRegProfilePasteSeq"><b>Or paste a single profile</b> (a catalog line, or just its
+                                        <tt>slot|R|G|B</tt> payload):</span>
+                                        <span class="PWMRegProfilePasteFixed"><b>Paste the register words</b>
+                                        as <tt>R|G|B</tt>, each 4 or 5 hex words in register order (registers 1&ndash;4,
+                                        and optionally a fifth): <tt>4770,7fb2,4207,0040|4770,73b2,4207,0040|4770,5fb2,4207,0040</tt></span><br>
                                         <textarea class="PWMRegProfilePaste" rows="3" style="width:100%; font-family:monospace;"></textarea>
                                         <button type="button" class="buttons PWMRegProfileApplyPaste">Apply Pasted</button>
                                     </div>

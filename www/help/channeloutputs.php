@@ -49,13 +49,17 @@
 </ul>
 <p>Leave them blank for FPP's defaults (3 / 11 / 14 / 8). Published captures show these varying per chip and per burst, so if a panel refuses its registers — profile changes making no difference is the clue — this is worth sweeping before trying more profiles.</p>
 
-<p><b>PWM OE Timing</b> (LED Panels, BeagleBone capes) — Appears alongside the register profile, for the same three chips. These panels are advanced one display row at a time by a pulse on the OE line, and a chip that does not see a pulse it likes simply never lights. The reference implementation for these chips measures both pulses in <b>DCLK periods</b> rather than in time, so the same units are used here and its published values can be entered directly.</p>
+<p><b>PWM OE Timing</b> (LED Panels, BeagleBone capes) — Appears alongside the register profile, for the FM6373 / DP32019B, ICND1065L and SM16380SH. These panels are advanced one display row at a time by a pulse on the OE line, and a chip that does not see a pulse it likes simply never lights. The reference implementation for these chips measures both pulses in <b>DCLK periods</b> rather than in time, so the same units are used here and its published values can be entered directly.</p>
 <ul>
     <li><b>OE pulse</b> — Width of the per-row pulse, in DCLK periods. The reference default is 4.</li>
     <li><b>opener</b> — Width of the single longer pulse sent when the scan restarts, in DCLK periods. The reference default is 12.</li>
     <li><b>row period</b> — How long each row is held, in microseconds.</li>
 </ul>
 <p>Leave a field blank to keep what FPP has always emitted for this family (a 600ns pulse, a 2&micro;s opener and a 20&micro;s row period), which is what existing panels are running. A DCLK period is about 194ns with 16 outputs and 109ns with 8, so the converted value depends on the cape as well as the number entered; the resulting pulse widths are logged at startup. If a panel stays dark with a correct register profile, widening the OE pulse is the usual next thing to try.</p>
+
+<p><b>FM6353 and ICND2153</b> — These two chips take five fixed configuration registers rather than a sequence, and no capture catalog exists for them, so for these panel types the <b>PWM Register Profile</b> field only offers <b>Paste</b>. Enter the register words as <code>R|G|B</code>: for each colour, 4 or 5 hex words in register order, separated by commas. Registers 1&ndash;4 are what a receiving card's software (LEDVision, for example) shows; a fifth word is optional and keeps FPP's built-in value when left out. Register 1 carries the scan count, and FPP always sets that from the panel's scan rate, so it does not have to match. For example: <code>4770,7fb2,4207,0040|4770,73b2,4207,0040|4770,5fb2,4207,0040</code>. The PWM Register Upload and PWM OE Timing fields do not apply to these chips and are hidden.</p>
+
+<p><b>PWM GCLK Pulses</b> (LED Panels, BeagleBone capes, FM6353 and ICND2153 only) — These chips are moved from one display row to the next by counting pulses on the GCLK line, and a panel that expects a different count shows only some rows, or none. <b>first row</b> is the number of pulses in the first row after the scan restarts; <b>each row</b> is the number for every row after that. Both default to 138; leave them blank to keep that. Values run from 1 to 255.</p>
 
 <p><b>Note:</b> vendor receiving-card files (NovaStar <code>.rcfgx</code>, ColorLight <code>.rcvbp</code>, Linsn <code>.RCG</code>) cannot be used here. Those files identify the driver chip and scan settings but do not contain the register values themselves — the receiving card holds its own table for each chip, the same way FPP does.</p>
 

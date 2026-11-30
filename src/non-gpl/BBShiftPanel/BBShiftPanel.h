@@ -174,6 +174,11 @@ private:
         int regMidClocks = 11;   // 0 skips the middle burst
         int regPreClocks = 14;
         int regSpacerClocks = 8; // 0 is valid: emit no gap at all
+        // FM6353 / ICND2153 GCLK packet lengths: pulses in the first packet
+        // after a restart and in every packet after that.  0 = the built-in
+        // 138 for both.
+        int gclkFirstPulses = 0;
+        int gclkPulses = 0;
     };
     static PanelParams parsePanelParams(const Json::Value& config, const Json::Value& capeConfig);
 
@@ -257,6 +262,14 @@ private:
     int m_regMidClocks = 11;
     int m_regPreClocks = 14;
     int m_regSpacerClocks = 8;
+    int m_gclkFirstPulses = 0;
+    int m_gclkPulses = 0;
+    // FM6353 / ICND2153: an imported replacement for the five fixed register
+    // words (latch lengths 4, 6, 8, 10, 2 in that order), per color.  These
+    // chips have no PWMChipSeq, so this is kept apart from m_profSeq -
+    // setting m_haveProfile would route them onto the FM6373 upload.
+    uint16_t m_fixedRegs[3][5] = {};
+    bool m_haveFixedRegs = false;
     void buildRegisterProfile(const PanelParams& p);
     const PWMChipSeq* activePWMSeq() const;
     // the pins this cape muxed to the PRU (only these are released on
