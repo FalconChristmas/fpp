@@ -21,6 +21,7 @@
     </li>
     <li><b>Conditional checks</b> (hidden until a result arrives, rendered at the tail of their column):
         Left tail: <b>PipeWire Audio</b>, <b>Scheduler</b>, <b>Unknown Plugins</b>; Right tail: <b>GStreamer</b>, <b>Media Partition</b>. They appear only when the backend emits them, so an empty column does not create a gap in the always-shown block.</li>
+    <li><b>FPPD Daemon</b> — Passes when fppd is running and answers its API. A running fppd that does not answer is a warning (it may be starting or stopping), and a failure when one of its threads is stuck in the kernel: such a process can be neither stopped nor restarted, so reboot the device.</li>
     <li><b>Unique Hostname</b> — Warns when two or more FPP devices on the network have the same hostname, or this one still has the default name. If you replace or swap a device and keep its hostname, its old entry can stay for up to 2 hours and cause this warning; it clears by itself, or sooner if you restart FPPD on the FPP showing the warning. Expand the row to see each device’s addresses.</li>
     <li><b>Unknown Plugins</b> — Fails once a plugin from outside the curated plugin list has been installed, and summarises it (“2 installed, 3 since removed”); expand the row to see each plugin by name, whether it is installed or removed, and its source repository; older records that predate the names read “Installed at some point”. It stays after the plugin is uninstalled, since an uninstall cannot be trusted to undo what the install changed. An FPP OS upgrade clears it, and any unknown plugin still installed is then reported again. <b>Possibly Installed</b> (caution) means a plugin was installed while the plugin list was unreachable; it settles itself once the list can be fetched.</li>
     <li><b>Recovery actions</b> (<code>#healthRecoveryActions</code>, below the lists) — Appear only when <b>PipeWire</b> or <b>GStreamer</b> is degraded:
@@ -57,7 +58,7 @@
 
 <h4>System Busyness (Load Average)</h4>
 <ul>
-    <li><b>Three bars</b> — 1-min, 5-min and 15-min averages from <code>sys_getloadavg()</code> normalized to core count (<code>cores</code> from <code>/proc/cpuinfo</code>). Each bar’s percent is <code>min(load/cores*100,100)</code> with colors green &lt;60, amber 60–80, red &gt;80, and a numeric <code>load → 0.00</code> label. The help popover (?) explains thresholds as <b>Running smoothly</b> (&lt; 0.70 × cores), <b>Busy</b> (0.70–0.90 × cores), <b>Overloaded</b> (&gt; 0.90 × cores) using a highway-lanes analogy.</li>
+    <li><b>Three bars</b> — 1-min, 5-min and 15-min averages from <code>sys_getloadavg()</code> normalized to core count (<code>cores</code> from <code>/proc/cpuinfo</code>). Each bar’s percent is <code>min(load/cores*100,100)</code> with colors green &lt;60, amber 60–80, red &gt;80, and a numeric <code>load → 0.00</code> label. The help popover (?) explains thresholds as <b>Running smoothly</b> (&lt; 0.70 × cores), <b>Busy</b> (0.70–0.90 × cores), <b>Overloaded</b> (&gt; 0.90 × cores) using a highway-lanes analogy. The bars refresh every 5 seconds. The load average counts threads waiting in the kernel as well as running ones, so a process stuck in a driver keeps it high while the CPU gauge shows the processor idle.</li>
     <li><b>Status line</b> — Below the bars, <code>Running smoothly / Busy / Overloaded</code> with matching icon and color, driven by the 1-min bar’s percent (90+ overloaded, 70+ busy).</li>
 </ul>
 
@@ -70,5 +71,5 @@
 <ul>
     <li>Run <b>Re-run</b> after fixing a network or time issue — the static rows will flip from Skipped/Loading to pass/fail as results stream in.</li>
     <li>High <b>Buffer/Cache</b> in Memory is healthy; free memory low alone is not a problem unless Used is also high.</li>
-    <li>If <b>Busyness</b> stays Busy/Overloaded, reduce concurrent effects or check for a tight script loop; the 15-min bar shows longer-term pressure.</li>
+    <li>If <b>Busyness</b> stays Busy/Overloaded, reduce concurrent effects or check for a tight script loop; the 15-min bar shows longer-term pressure. Busyness high with the CPU gauge near idle means something is stuck rather than busy: check <b>FPPD Daemon</b> above.</li>
 </ul>
