@@ -14,6 +14,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include <pthread.h>
@@ -556,7 +557,8 @@ inline bool isRecognizedBinaryVariableHeader(uint8_t a, uint8_t b) {
     // XS - xLight xsq (zstd compressed binary)
     // XN - xLight xlights_network.xml (zstd compressed binary)
     // XR - xLight xlights_rgbeffects.xml (zstd compressed binary)
-    return (a == 'F' && b == 'C') || (a == 'F' && b == 'E') || (a == 'E' && b == 'D') || (a == 'X' && b == 'S') || (a == 'X' && b == 'N') || (a == 'X' && b == 'R') || (a == 'S' && b == 'R');
+    // eS - xLights effect sequence (1 byte, version/flag)
+    return (a == 'e' && b == 'S') || (a == 'F' && b == 'C') || (a == 'F' && b == 'E') || (a == 'E' && b == 'D') || (a == 'X' && b == 'S') || (a == 'X' && b == 'N') || (a == 'X' && b == 'R') || (a == 'S' && b == 'R');
 }
 void FSEQFile::VariableHeader::loadData() const {
     if (!data.empty() || length == 0 || !fseqFile) {
@@ -2860,7 +2862,20 @@ void V2FSEQFile::prepareRead(const std::vector<std::pair<uint32_t, uint32_t>>& r
     }
     for (auto const& [st, cnt] : ranges) {
         if (!isWithinRange(m_rangesToRead, st, cnt)) {
-            LogErr(VB_SEQUENCE, "Requested output range outside read ranges. Requested %d channels starting at %d\n", cnt, st);
+            // xLights effect sequences ('eS') only contain their own models
+            bool effectSeq = std::any_of(m_variableHeaders.begin(), m_variableHeaders.end(),
+                                         [](const VariableHeader& vh) { return vh.code[0] == 'e' && vh.code[1] == 'S'; });
+            // Sequence reopens the file on every start, only warn once per file
+            static std::mutex warnedLock;
+            static std::set<std::string> warned;
+            std::unique_lock<std::mutex> lock(warnedLock);
+            if (!effectSeq && warned.insert(m_filename).second) {
+                // xLights writes a (0,N) sparse range into every fseq, only call it sparse if it really is
+                bool sparse = m_sparseRanges.size() > 1 || (!m_sparseRanges.empty() && m_sparseRanges[0].first != 0);
+                LogWarn(VB_SEQUENCE, "%s does not contain all output channels. Outputs need %u channels starting at %u, sequence has %u channels%s.\n",
+                        m_filename.c_str(), cnt, st + 1, m_seqChannelCount, sparse ? " (sparse)" : "");
+            }
+            break;
         }
     }
     m_handler->m_readContext.reset();
