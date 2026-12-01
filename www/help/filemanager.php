@@ -27,7 +27,7 @@
 <ul>
     <li><b>Play</b> (Player mode, single file) — Starts the sequence immediately on this Player (and synced Remotes).</li>
     <li><b>Play Here</b> (Player mode, single file) — Plays the sequence locally for testing without broadcasting MultiSync to Remotes.</li>
-    <li><b>Sequence Info</b> (single) — Shows header details such as channel count, frame count and timing.</li>
+    <li><b>Sequence Info</b> (single) — A plain-English summary of the file: format, what created it and when it was rendered, its media and whether that media is on this FPP, length and frame rate, which channels it holds (including sparse ranges), whether it's an xLights effect sequence, and any xLights files embedded in it. <b>Raw data</b> shows the full header as JSON.</li>
     <li><b>Add To Playlist</b> — Opens a Bulk Add dialog that adds the selected sequence(s) to a playlist and section you pick. A sequence whose header names an audio or video file that is on this device becomes a Sequence+Media entry. The dialog has a <b>Don't automatch media files</b> checkbox under Section (Advanced UI level and above; off by default; the choice is remembered) that makes the playlist FSEQ-only; changing it refreshes the list.</li>
     <li><b>Download</b> — Saves copies to your computer. Works on multiple selections.</li>
     <li><b>Rename</b> (single) — Changes the filename on the device.</li>
@@ -63,7 +63,7 @@
 <h5>Effects — .eseq</h5>
 <p>Columns: File, Duration, Date Modified.</p>
 <ul>
-    <li><b>Sequence Info</b> (single) — Header details for the effect sequence.</li>
+    <li><b>Sequence Info</b> (single) — A summary of the effect file: format, length, frame rate, and the channels it draws on unless it's started with a start channel. <b>Raw data</b> shows the full header as JSON.</li>
     <li><b>Download, Rename, Delete</b> — As above.</li>
 </ul>
 

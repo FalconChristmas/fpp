@@ -549,6 +549,202 @@ function LoadSequenceFPS () {
 	});
 }
 
+// Where FPP would find a sequence's media: the same lookup as
+// sanitizeMediaName() in src/playlist/Playlist.cpp (music then videos, the
+// name as given then with the characters uploads strip removed).
+// Returns the match, false when there is none, or null when it can't tell.
+function FindSequenceMedia (name) {
+	// fppd's regex spelled out in ASCII: JS \w and \s also match Unicode
+	// spaces, which fppd's (and the upload's) strip
+	var clean = name.replace(/[^A-Za-z0-9_ \t\n\v\f\r\-~,;\[\]().]/g, '');
+	var lname = name.toLowerCase();
+	var lclean = clean.toLowerCase();
+	var caseOnly = false;
+	var dirs = [['Music', 'music'], ['Videos', 'videos']];
+	for (var i = 0; i < dirs.length; i++) {
+		var list = fileData[dirs[i][0]];
+		if (!list) {
+			return null; // listings not loaded yet, can't tell
+		}
+		for (var j = 0; j < list.length; j++) {
+			if (list[j].name == name || list[j].name == clean) {
+				return { dir: dirs[i][1], name: list[j].name };
+			}
+			var ln = String(list[j].name).toLowerCase();
+			if (ln == lname || ln == lclean) {
+				caseOnly = true;
+			}
+		}
+	}
+	// a case-only match plays on a case-insensitive (exFAT) media partition
+	return caseOnly ? null : false;
+}
+
+// Plain-English summary of api/sequence/:name/meta for the Sequence Info dialog.
+function SequenceInfoSummary (data) {
+	var rows = [];
+	function table () {
+		return '<table class="table table-sm mb-3">' + rows.join('') + '</table>';
+	}
+	function add (label, value, tip) {
+		if (tip) {
+			label += ' <img src="images/redesign/help-icon.svg" class="icon-help" alt="help icon" tabindex="0"' +
+				' data-bs-toggle="tooltip" data-bs-placement="auto" data-bs-container="#SequenceViewer"' +
+				' title="' + EscapeHtmlAttr(tip) + '">';
+		}
+		rows.push('<tr><th class="text-nowrap pe-3">' + label + '</th><td>' + value + '</td></tr>');
+	}
+	function n (v) {
+		var num = Number(v);
+		return isFinite(num) ? num.toLocaleString() : '?';
+	}
+	function plural (count, word) {
+		return n(count) + ' ' + word + (Number(count) == 1 ? '' : 's');
+	}
+	// fsequtils shows headers it can't print as text as "<binary data of length N>"
+	function binLen (v) {
+		var m = /^<binary data of length (\d+)>$/.exec(v);
+		return m ? parseInt(m[1], 10) : null;
+	}
+	function text (v) {
+		var len = binLen(v);
+		return len === null ? EscapeHtml(v) : '(not readable as text, ' + plural(len, 'byte') + ')';
+	}
+
+	if (!data || typeof data != 'object' || data.Version == '?.?') {
+		// '?.?' is the API's fallback when fsequtils couldn't read the file;
+		// null means its output wasn't valid JSON
+		if (data && data.Name) {
+			add('File', EscapeHtml(data.Name));
+		}
+		add('Format', 'Could not read the file header (not a valid FSEQ, or damaged)');
+		return table();
+	}
+	var headers = data.variableHeaders || {};
+	var eseq = /\.eseq$/i.test(data.Name || '');
+
+	add('File', EscapeHtml(data.Name));
+	var format = 'FSEQ v' + EscapeHtml(data.Version);
+	if (data.CompressionType == 0 || !data.CompressionTypeString) {
+		format += ', uncompressed';
+	} else {
+		format += ', ' + EscapeHtml(data.CompressionTypeString) + ' compressed';
+	}
+	add('Format', format);
+	if (headers.sp !== undefined) {
+		add('Created by', text(headers.sp));
+	}
+	// xLights (and FPP, for a file it creates) set the ID to the time of the
+	// render in microseconds; converted and uploaded copies keep it
+	var id = Number(data.ID);
+	var rendered = new Date(id / 1000);
+	if (id > 0 && rendered.getFullYear() >= 2010 && rendered.getTime() < Date.now() + 86400000 * 366) {
+		add('Rendered', EscapeHtml(rendered.toLocaleString()),
+			"From the file's ID, which xLights sets to the time it rendered the sequence. " +
+			'Copies that are uploaded or converted keep it; it changes when the sequence is re-rendered.');
+	}
+	if (eseq) {
+		add('Type', 'Effect (.eseq)',
+			"Drawn on top of whatever is playing, at its model's channels or the start channel it's started with.");
+	} else if (headers.eS !== undefined) {
+		add('Type', 'Effect sequence (xLights <code>eS</code>)',
+			"Exported from xLights as an Effect sequence: it only holds its own models' channels.");
+	} else {
+		add('Type', 'Sequence');
+	}
+	// fppd ignores an empty 'mf'
+	if (headers.mf !== undefined && headers.mf !== '') {
+		var media = text(headers.mf);
+		if (binLen(headers.mf) === null) {
+			var found = FindSequenceMedia(String(headers.mf).split(/[\\/]/).pop());
+			if (found) {
+				media += '<br><span class="text-success">Found in FPP: ' + found.dir + '/' + EscapeHtml(found.name) + '</span>';
+			} else if (found === false) {
+				media += '<br><span class="text-danger">Not found in FPP: music or videos</span>';
+			}
+		}
+		add('Media', media,
+			'The audio or video file xLights linked when it rendered. When the sequence is played on its own, ' +
+			'FPP looks for a file with this name (or the name with the characters uploads strip removed) ' +
+			"in its music or videos folder; the path itself isn't used.");
+	}
+
+	var step = Number(data.StepTime);
+	var frames = Number(data.NumFrames);
+	if (step > 0 && isFinite(frames)) {
+		// round to tenths first so 59.96 s shows as 1:00.0, not 0:60.0
+		var tenths = Math.round((frames * step) / 100);
+		var h = Math.floor(tenths / 36000);
+		var m = Math.floor((tenths % 36000) / 600);
+		var sec = ('0' + ((tenths % 600) / 10).toFixed(1)).slice(-4);
+		var length = (h > 0 ? h + ':' + ('0' + m).slice(-2) : m) + ':' + sec;
+		add('Length', length + ' (' + plural(frames, 'frame') + ' at ' + step + ' ms, ' +
+			Math.round((1000 / step) * 100) / 100 + ' fps)');
+	} else if (isFinite(frames) && frames > 0) {
+		add('Length', plural(frames, 'frame'));
+	}
+
+	var ranges = data.Ranges || [];
+	// xLights writes a (0,N) range into every fseq, only call it sparse if it really is
+	var sparse = !eseq && (ranges.length > 1 || (ranges.length == 1 && ranges[0].Start != 0));
+	var sparseTip = 'A sparse file only stores some channels. Outputs outside these ranges get no data ' +
+		'from this sequence while it plays.';
+	var chan = n(data.ChannelCount) + ' per frame';
+	if (eseq) {
+		// effects.cpp only moves the first range when a start channel is given
+		if (ranges.length) {
+			chan += ', at channels ' + n(ranges[0].Start + 1) + '-' + n(ranges[0].Start + ranges[0].Length) +
+				' unless started with a start channel';
+		}
+	} else if (sparse) {
+		chan += ' in ' + plural(ranges.length, 'sparse range') + ', highest channel ' + n(data.MaxChannel);
+	} else {
+		chan += ', channels 1-' + n(data.MaxChannel);
+	}
+	add('Channels', chan, sparse ? sparseTip : null);
+	if (sparse) {
+		var list = ranges.slice(0, 20).map(function (r) {
+			return n(r.Start + 1) + '-' + n(r.Start + r.Length) + ' (' + n(r.Length) + ')';
+		}).join('<br>');
+		if (ranges.length > 20) {
+			list += '<br>… and ' + (ranges.length - 20) + ' more';
+		}
+		add('Ranges', list, sparseTip);
+	}
+
+	var known = {
+		XS: 'xLights sequence (.xsq)',
+		XN: 'xLights networks (xlights_networks.xml)',
+		XR: 'xLights layout (xlights_rgbeffects.xml)',
+		FC: "FPP command triggers (xLights' FPP Commands track)",
+		FE: "FPP effect triggers (xLights' FPP Effects track)",
+		ED: 'Extended data'
+	};
+	var embedded = [];
+	var other = [];
+	Object.keys(headers).forEach(function (code) {
+		if (code == 'sp' || code == 'mf' || code == 'eS') {
+			return;
+		}
+		var len = binLen(headers[code]);
+		var size = len !== null ? ' (' + formatBytes(len) + ' compressed)' : '';
+		if (known[code]) {
+			embedded.push(known[code] + size);
+		} else {
+			other.push('<code>' + EscapeHtml(code) + '</code>' +
+				(len !== null ? ' (' + plural(len, 'byte') + ')' : ': ' + EscapeHtml(headers[code])));
+		}
+	});
+	if (embedded.length) {
+		add('Embedded', embedded.join('<br>'));
+	}
+	if (other.length) {
+		add('Other headers', other.join('<br>'));
+	}
+
+	return table();
+}
+
 function GetSequenceInfo (file) {
 	$('#fileText').html('Getting Sequence Info.');
 
@@ -557,9 +753,18 @@ function GetSequenceInfo (file) {
 			id: 'SequenceViewer',
 			title: 'Sequence Info',
 			class: 'modal-lg modal-dialog-scrollable',
-			body: '<pre>' + syntaxHighlight(JSON.stringify(data, null, 2)) + '</pre>',
+			body: SequenceInfoSummary(data) +
+				'<details><summary>Raw data</summary><pre>' +
+				syntaxHighlight(JSON.stringify(data, null, 2)) + '</pre></details>',
 			keyboard: true,
 			backdrop: true,
+			open: function () {
+				// the body is replaced on each open, drop the old icons' tooltips
+				ReleaseDetachedToolTips();
+				$('#SequenceViewer [data-bs-toggle="tooltip"]').each(function () {
+					InitToolTip(this);
+				});
+			},
 			buttons: {
 				Close: function () {
 					CloseModalDialog('SequenceViewer');
