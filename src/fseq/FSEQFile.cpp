@@ -2868,9 +2868,14 @@ void V2FSEQFile::prepareRead(const std::vector<std::pair<uint32_t, uint32_t>>& r
 }
 FrameData* V2FSEQFile::getFrame(uint32_t frame) {
     if (m_rangesToRead.empty()) {
-        std::vector<std::pair<uint32_t, uint32_t>> range;
-        range.push_back(std::pair<uint32_t, uint32_t>(0, getMaxChannel()));
-        prepareRead(range, frame);
+        // no prepareRead() (effects, fsequtils merge): sparse files only have their own ranges
+        if (!m_sparseRanges.empty()) {
+            prepareRead(m_sparseRanges, frame);
+        } else {
+            std::vector<std::pair<uint32_t, uint32_t>> range;
+            range.push_back(std::pair<uint32_t, uint32_t>(0, getMaxChannel()));
+            prepareRead(range, frame);
+        }
     }
     if (frame >= m_seqNumFrames) {
         return nullptr;
