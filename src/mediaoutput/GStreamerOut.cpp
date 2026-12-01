@@ -45,6 +45,7 @@
 #include <thread>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 // DRM/KMS is Linux-only. Without libdrm (macOS) there is no kmssink to hand a
 // DRM fd or plane to, so the helpers below report "none" and every caller
 // already falls back on that.
@@ -464,6 +465,154 @@ static bool PipelineHasHwVideoDecoder(GstElement* pipeline) {
 static const char* const kMediaDidNotStartWarning =
     "Media playback did not start (audio backend connection lost — restart FPPD)";
 
+// Reboot for a decoder wedge, failing back to a restart where there is no
+// reboot (a container, a dev box).  The warning is permanent: the reboot
+// that follows clears it.
+static void RebootForWedge(const char* warning) {
+    WarningHolder::AddWarning(37, warning);
+    sync();
+    if (system("/usr/sbin/reboot") != 0) {
+        LogErr(VB_MEDIAOUT, "GStreamer: reboot command failed, falling back to fppd restart\n");
+        RestartFPPDResumingPlaylist();
+        return;
+    }
+    // Exit cleanly while the system goes down.
+    ShutdownFPPD(false);
+}
+
+// Whether the kernel itself is what wedged, so that no fppd restart can help,
+// as a line for the log ("" when nothing says so).  A restart replaces the
+// process (execve) and exiting ends it, and both first wait for every one of
+// its threads to die.  A thread asleep uninterruptibly in a driver never
+// does: on a Pi 4 whose bcm2835-codec oopsed in its buffer callback, the
+// thread that had asked the decoder to stop waited for that callback for
+// good, the restart never finished and the box sat with no fppd, and no
+// second restart to escalate from, until someone rebooted it.  Two signs:
+//   - the kernel has oopsed since boot (taint flag D, bit 7).  The oops may
+//     have been elsewhere, but a kernel that has died once in a driver is
+//     not one to restart into while the decoder is wedged.
+//   - a thread of ours stays in uninterruptible sleep (state D) across three
+//     looks a second apart.  A thread waiting on the SD card leaves it in
+//     milliseconds.  Its kernel stack goes to the log: it names the driver.
+// Blocks the caller about 2 s; only called on the way to a restart.
+static std::string KernelWedgeEvidence() {
+#ifdef __linux__
+    FILE* t = fopen("/proc/sys/kernel/tainted", "r");
+    if (t) {
+        unsigned long long taint = 0;
+        int n = fscanf(t, "%llu", &taint);
+        fclose(t);
+        if (n == 1 && (taint & (1ULL << 7))) {
+            return "the kernel has oopsed since boot (tainted " + std::to_string(taint) + ")";
+        }
+    }
+    auto uninterruptible = []() {
+        std::vector<std::string> tids;
+        DIR* d = opendir("/proc/self/task");
+        if (!d) {
+            return tids;
+        }
+        while (struct dirent* e = readdir(d)) {
+            if (e->d_name[0] == '.') {
+                continue;
+            }
+            std::ifstream in(std::string("/proc/self/task/") + e->d_name + "/stat");
+            std::string stat;
+            std::getline(in, stat);
+            // "tid (comm) S ...": comm can hold spaces and parentheses.
+            size_t close = stat.rfind(')');
+            if (close != std::string::npos && close + 2 < stat.size() && stat[close + 2] == 'D') {
+                tids.push_back(e->d_name);
+            }
+        }
+        closedir(d);
+        return tids;
+    };
+    std::vector<std::string> stuck = uninterruptible();
+    for (int i = 0; i < 2 && !stuck.empty(); i++) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        std::vector<std::string> now = uninterruptible();
+        std::vector<std::string> both;
+        for (auto& tid : stuck) {
+            if (std::find(now.begin(), now.end(), tid) != now.end()) {
+                both.push_back(tid);
+            }
+        }
+        stuck.swap(both);
+    }
+    if (!stuck.empty()) {
+        std::string tid = stuck.front();
+        std::ifstream sin("/proc/self/task/" + tid + "/stack");
+        std::string stack, line;
+        while (std::getline(sin, line)) {
+            // "[<0>] vb2_core_streamoff+0x2c/0xe0 [videobuf2_common]"
+            size_t from = line.find("] ");
+            from = (from == std::string::npos) ? 0 : from + 2;
+            stack += (stack.empty() ? "" : " < ") + line.substr(from, line.find('+', from) - from);
+        }
+        return std::to_string(stuck.size()) + " thread(s) stuck in the kernel (tid " + tid +
+               (stack.empty() ? std::string() : ": " + stack) + ")";
+    }
+#endif
+    return "";
+}
+
+// Start scripts/fppd_restart_watchdog on this process: it reboots the box
+// when the restart that follows never completes (a thread of fppd still
+// stuck in the kernel, nothing answering the API), whatever got it stuck
+// after KernelWedgeEvidence() looked.  Run apart from fppd, which by then
+// can do nothing: double-forked so neither image of fppd has to reap it, and
+// with none of fppd's files.  Only fork() and async-signal-safe calls happen
+// in the child of this multithreaded process.
+static void StartRestartWatchdog() {
+#ifdef __linux__
+    std::string script = getFPPDDir("/scripts/fppd_restart_watchdog");
+    std::string pid = std::to_string(getpid());
+    std::string logFile = getSetting("logFile");
+    if (access(script.c_str(), X_OK) != 0) {
+        LogErr(VB_MEDIAOUT, "GStreamer: %s is missing, a restart that hangs will not be rebooted\n", script.c_str());
+        return;
+    }
+    const char* argv[] = { script.c_str(), pid.c_str(), logFile.c_str(), nullptr };
+    pid_t child = fork();
+    if (child == 0) {
+        if (fork() == 0) {
+            setsid();
+            int fd = open("/dev/null", O_RDWR);
+            if (fd >= 0) {
+                dup2(fd, 0);
+                dup2(fd, 1);
+                dup2(fd, 2);
+            }
+            for (int i = 3; i < 1024; i++) {
+                close(i);
+            }
+            execv(argv[0], (char* const*)argv);
+        }
+        _exit(0);
+    }
+    if (child > 0) {
+        waitpid(child, nullptr, 0);
+    }
+#endif
+}
+
+// A wedge restart: or a reboot, when the kernel itself is stuck and a restart
+// could only hang.  rebootLimit 0 (the reboot rung turned off) restarts
+// regardless and leaves out the watchdog, which reboots.
+static void RestartOrRebootForWedge(int rebootLimit) {
+    if (rebootLimit > 0) {
+        std::string kernel = KernelWedgeEvidence();
+        if (!kernel.empty()) {
+            LogErr(VB_MEDIAOUT, "GStreamer: %s — an fppd restart cannot finish, REBOOTING the system\n", kernel.c_str());
+            RebootForWedge("Rebooting: the kernel's video driver is stuck; an fppd restart cannot recover it");
+            return;
+        }
+        StartRestartWatchdog();
+    }
+    RestartFPPDResumingPlaylist();
+}
+
 static void RecordWedgeEventAndMaybeRestart(const char* what, bool hwDecoder) {
     if (!hwDecoder) {
         LogErr(VB_MEDIAOUT, "GStreamer: %s (no hardware decoder involved, not counted toward a restart)\n", what);
@@ -497,18 +646,7 @@ static void RecordWedgeEventAndMaybeRestart(const char* what, bool hwDecoder) {
         LogErr(VB_MEDIAOUT, "GStreamer: %d wedge-triggered fppd restarts within %d minutes did not recover the decoder — "
                             "VideoCore firmware is wedged (issues #2695/#2727), REBOOTING the system\n",
                recentRestarts, (int)(WEDGE_RESTART_WINDOW_MS / 60000));
-        // Permanent: the reboot that follows clears it.
-        WarningHolder::AddWarning(37, "Rebooting: hardware video decoder firmware wedged; fppd restart did not recover it");
-        sync();
-        if (system("/usr/sbin/reboot") != 0) {
-            // Reboot unavailable (container, dev box) — fall back to the
-            // restart rung rather than doing nothing.
-            LogErr(VB_MEDIAOUT, "GStreamer: reboot command failed, falling back to fppd restart\n");
-            RestartFPPDResumingPlaylist();
-            return;
-        }
-        // Exit cleanly while the system goes down.
-        ShutdownFPPD(false);
+        RebootForWedge("Rebooting: hardware video decoder firmware wedged; fppd restart did not recover it");
         return;
     }
 
@@ -517,7 +655,7 @@ static void RecordWedgeEventAndMaybeRestart(const char* what, bool hwDecoder) {
     WarningHolder::AddWarningTimeout(300, 37, "Restarting fppd: hardware media decoder wedged (repeated pipeline hangs, issue #2695)");
     // Resume whatever was playing: the restart exists to keep the show (and
     // the remotes syncing to it) alive, not just to reset the decoder.
-    RestartFPPDResumingPlaylist();
+    RestartOrRebootForWedge(rebootLimit);
 }
 
 // Reaper threads still inside gst_element_set_state(NULL): the teardowns in
@@ -535,7 +673,8 @@ static std::atomic<int> s_liveReapers{ 0 };
 static constexpr int STUCK_TEARDOWN_RESTART_LIMIT = 4;
 
 // Restart fppd, resuming the playlist, because abandoned teardowns are piling
-// up.  Not a decoder recovery: it does not feed the reboot rung.
+// up.  Not a decoder recovery: it does not count toward the reboot rung, but
+// a kernel too stuck for any restart still reboots (RestartOrRebootForWedge).
 static void RestartForStuckTeardowns(const char* why) {
     if (getSettingInt("GStreamerWedgeRestartLimit", 3) <= 0) {
         return; // self-restarts are turned off; the pipelines stay leaked
@@ -545,7 +684,7 @@ static void RestartForStuckTeardowns(const char* why) {
     }
     LogErr(VB_MEDIAOUT, "GStreamer: %s, restarting fppd\n", why);
     WarningHolder::AddWarningTimeout(300, 37, "Restarting fppd: media pipeline teardowns stuck");
-    RestartFPPDResumingPlaylist();
+    RestartOrRebootForWedge(getSettingInt("GStreamerWedgeRebootLimit", 2));
 }
 
 // Drive a pipeline to GST_STATE_NULL on a reaper thread with a deadline.

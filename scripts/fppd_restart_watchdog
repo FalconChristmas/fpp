@@ -1,0 +1,101 @@
+#!/bin/bash
+#
+# fppd_restart_watchdog <pid> [<log file>]
+#
+# Started by fppd just before it restarts itself to recover a wedged video
+# decoder.  Reboots the system if that restart never completes.
+#
+# fppd restarts by replacing its own image (execve), and the kernel first
+# waits for every other thread of the process to die.  A thread asleep
+# uninterruptibly in a driver never does -- a Pi 4 whose bcm2835-codec oopsed
+# left one waiting for good -- so the restart hangs, no fppd answers, and the
+# process can't even be killed.  Only a reboot gets the box back, and nothing
+# inside fppd can ask for one any more.  So this runs on its own (fppd
+# double-forks it) and watches from outside.
+#
+# It reboots when, for STUCK_SECS in a row, all of these hold:
+#   - the process is still the one fppd started this for (pid and start time);
+#   - one of its threads is in uninterruptible sleep (state D);
+#   - nothing answers fppd's API on 127.0.0.1:32322.
+# A restart that works, or fppd being stopped, ends the watch.  It gives up
+# after MAX_SECS either way.
+
+PID="$1"
+LOGFILE="${2:-}"
+STUCK_SECS=150
+CHECK_SECS=10
+MAX_SECS=900
+
+[ -n "$PID" ] || exit 1
+
+log() {
+    local line
+    line="$(date '+%Y-%m-%d %H:%M:%S.%3N') fppd_restart_watchdog($$) [General] $*"
+    if [ -n "$LOGFILE" ]; then
+        echo "$line" >> "$LOGFILE"
+    fi
+    logger -t fppd_restart_watchdog "$*" 2>/dev/null
+}
+
+# Field 22 of /proc/<pid>/stat: the start time, which an exec keeps and a new
+# process with a reused pid does not have.  comm (field 2) can hold spaces,
+# so count from the closing parenthesis.
+startTime() {
+    local stat
+    stat=$(cat "/proc/$PID/stat" 2>/dev/null) || return 1
+    stat="${stat##*) }"
+    set -- $stat
+    echo "${20}"
+}
+
+# The tids of the process's threads in state D, space-separated.
+stuckThreads() {
+    local f stat tids=""
+    for f in /proc/$PID/task/*/stat; do
+        stat=$(cat "$f" 2>/dev/null) || continue
+        stat="${stat##*) }"
+        if [ "${stat:0:1}" = "D" ]; then
+            f="${f%/stat}"
+            tids="$tids ${f##*/}"
+        fi
+    done
+    echo "${tids# }"
+}
+
+apiAnswers() {
+    curl -s -f -m 5 -o /dev/null "http://127.0.0.1:32322/fppd/version"
+}
+
+START=$(startTime) || exit 0
+stuckSince=0
+elapsed=0
+while [ "$elapsed" -lt "$MAX_SECS" ]; do
+    sleep "$CHECK_SECS"
+    elapsed=$((elapsed + CHECK_SECS))
+    [ "$(startTime)" = "$START" ] || exit 0
+    tids=$(stuckThreads)
+    if [ -z "$tids" ] || apiAnswers; then
+        stuckSince=0
+        continue
+    fi
+    [ "$stuckSince" -gt 0 ] || stuckSince=$elapsed
+    if [ $((elapsed - stuckSince + CHECK_SECS)) -ge "$STUCK_SECS" ]; then
+        stack=""
+        for t in $tids; do
+            stack=$(sed -e 's/^\[<[^>]*>\] //' -e 's/+.*//' "/proc/$PID/task/$t/stack" 2>/dev/null | paste -sd '<' - | sed -e 's/</ < /g')
+            [ -n "$stack" ] && break
+        done
+        log "fppd (pid $PID) restart has not completed after ${STUCK_SECS}s: thread(s) $tids stuck in the kernel${stack:+ ($stack)}, API not answering. REBOOTING the system"
+        sync
+        reboot
+        # A reboot waits for every process to stop; the stuck one never will.
+        # systemd gives up on it after its timeouts, but if the reboot still
+        # has not happened in five minutes, force it.
+        sleep 300
+        log "reboot did not happen within 300s, forcing it"
+        sync
+        systemctl reboot --force --force
+        exit 0
+    fi
+done
+exit 0
