@@ -105,18 +105,23 @@ private:
     bool m_flipPending = false;
 
     // Flip-path health counters (guarded by drmMasterLock like m_flipPending).
-    // Logged rate-limited at Warn so brief output hitches are visible without
-    // debug logging: a stutter on the panel with these counters unchanged means
-    // the delay is NOT in the KMS flip path.
+    // Delays are logged rate-limited at Warn (cadence-only changes at Debug)
+    // so brief output hitches are visible without debug logging: a stutter
+    // on the panel with these counters unchanged means the delay is NOT in
+    // the KMS flip path.
     uint32_t m_flipWaitTimeouts = 0;
     uint32_t m_flipRejects = 0;
     uint32_t m_slowSyncs = 0;
     int m_maxSyncMS = 0;
     int m_lastSlowSyncMS = 0;
     long long m_lastFlipWarnMS = 0;
-    // Totals as of the last warning, so we only log when something new
-    // happened (a warning line then timestamps the event itself).
+    // Delay totals as of the last flip-path line (m_lastFlipWarnMS is that
+    // line's time), so we only log when something new happened (a line then
+    // timestamps the event itself).
     uint64_t m_warnedEventTotal = 0;
+    // Cadence-break total as of the last line; cadence-only changes log at
+    // Debug (see SyncDisplay).
+    uint32_t m_loggedCadenceBreaks = 0;
 
     // Vblank cadence tracking.  Each flip completion event carries the vblank
     // sequence number; at a steady output rate the delta between consecutive

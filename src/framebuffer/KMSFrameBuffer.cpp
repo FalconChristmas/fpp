@@ -1038,19 +1038,30 @@ void KMSFrameBuffer::SyncDisplay(bool pageChanged) {
                     m_maxSyncMS = tookMS;
                 }
             }
-            // Warn only when a new delay event has occurred since the last
-            // warning (rate-limited), so each warning line timestamps actual
-            // trouble rather than repeating stale totals.
-            uint64_t eventTotal = (uint64_t)m_slowSyncs + m_flipWaitTimeouts + m_flipRejects + m_vblankCadenceBreaks;
-            if (eventTotal != m_warnedEventTotal &&
+            // Log only when a new event has occurred since the last line
+            // (rate-limited), so each line timestamps actual trouble rather
+            // than repeating stale totals.  Slow syncs, wait timeouts and
+            // flip rejects are real flip-path delays and log at Warn.  Vblank
+            // cadence breaks alone log at Debug: with clock drift or output
+            // timing jitter they occur continuously as harmless one-vblank
+            // early/late pairs, so at Warn they would log every 10s.
+            uint64_t eventTotal = (uint64_t)m_slowSyncs + m_flipWaitTimeouts + m_flipRejects;
+            bool newDelay = eventTotal != m_warnedEventTotal;
+            bool newCadence = m_vblankCadenceBreaks != m_loggedCadenceBreaks;
+            // Gate cadence-only lines on WillLog: otherwise a suppressed Debug
+            // line would still restart the 10s window (delaying the next Warn)
+            // and land in the crash-log ring every 10s.
+            if ((newDelay || (newCadence && WillLog(LOG_DEBUG, VB_CHANNELOUT))) &&
                 (syncEnd - m_lastFlipWarnMS) > 10000) {
                 m_lastFlipWarnMS = syncEnd;
                 m_warnedEventTotal = eventTotal;
-                LogWarn(VB_CHANNELOUT, "KMSFrameBuffer %s flip-path event; totals since start: %u syncs >20ms (max %dms, last %dms), %u wait timeouts, %u flip rejects, %u vblank cadence breaks (deltas 1/2/3/4+: %u/%u/%u/%u), %u phase nudges\n",
-                        m_connectorName.c_str(), m_slowSyncs, m_maxSyncMS, m_lastSlowSyncMS, m_flipWaitTimeouts, m_flipRejects,
-                        m_vblankCadenceBreaks,
-                        m_vblankDeltaCounts[1], m_vblankDeltaCounts[2], m_vblankDeltaCounts[3], m_vblankDeltaCounts[4],
-                        m_phaseNudges);
+                m_loggedCadenceBreaks = m_vblankCadenceBreaks;
+                LogLevel level = newDelay ? LOG_WARN : LOG_DEBUG;
+                _LogWrite(__FILE__, __LINE__, level, VB_CHANNELOUT, "KMSFrameBuffer %s flip-path event; totals since start: %u syncs >20ms (max %dms, last %dms), %u wait timeouts, %u flip rejects, %u vblank cadence breaks (deltas 1/2/3/4+: %u/%u/%u/%u), %u phase nudges\n",
+                          m_connectorName.c_str(), m_slowSyncs, m_maxSyncMS, m_lastSlowSyncMS, m_flipWaitTimeouts, m_flipRejects,
+                          m_vblankCadenceBreaks,
+                          m_vblankDeltaCounts[1], m_vblankDeltaCounts[2], m_vblankDeltaCounts[3], m_vblankDeltaCounts[4],
+                          m_phaseNudges);
             }
         }
     }
