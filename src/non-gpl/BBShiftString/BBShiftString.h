@@ -23,6 +23,7 @@
 #include "../FalconV5Support/FalconV5Support.h"
 #include "channeloutput/ChannelOutput.h"
 #include "channeloutput/PixelString.h"
+#include "channeloutput/stringtesters/PixelStringTester.h"
 #include "util/BBBPruUtils.h"
 
 // How deep the cape's shift register chain is, i.e. how many strings hang off
@@ -254,6 +255,7 @@ private:
     int m_testCycle = -1;
     int m_testType = 0;
     float m_testPercent = 0.0f;
+    PixelStringTestPorts m_testPorts; // the ports the test lights
 
     FalconV5Support* falconV5Support = nullptr;
     // The FalconV5 scheduler said "no packet" for the slot the packet cursor
