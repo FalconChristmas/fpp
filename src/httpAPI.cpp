@@ -263,8 +263,9 @@ void GetCurrentFPPDStatus(Json::Value& result) {
     if (ChannelTester::INSTANCE.Testing()) {
         result["status_name"] = "testing";
         // Which test is running (same shape as GET api/testmode, minus any
-        // per-output "config" blob; a pixel test's "ports" list is kept).  Pushed over the status WebSocket, so
-        // every open page can track a test started or stopped elsewhere.
+        // per-output "config" blob; a pixel test's "ports" list is kept).
+        // Pushed over the status WebSocket, so every open page can track a
+        // test started or stopped elsewhere.
         Json::Value tm = ChannelTester::INSTANCE.GetStatusJson();
         if (!tm.isNull())
             result["testMode"] = tm;

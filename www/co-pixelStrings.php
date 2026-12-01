@@ -200,13 +200,19 @@ function readCapes($cd, $capes)
     }
 
     var pixelTestPortsTimer = null;
+    // Until this time (ms) a status push may still describe the test as it
+    // was before our last send, so it must not overwrite the ticks.
+    var pixelTestPortsQuietUntil = 0;
     function PixelTestPortsChanged() {
         UpdatePixelTestPortAll();
         // re-issue a running test with the new ports; a short delay so a run
         // of quick taps sends once
         if ($('#PixelTestPatternType').val() != '0') {
             clearTimeout(pixelTestPortsTimer);
-            pixelTestPortsTimer = setTimeout(function () { SetPixelTestPattern(true); }, 300);
+            pixelTestPortsTimer = setTimeout(function () {
+                pixelTestPortsTimer = null;
+                SetPixelTestPattern(true);
+            }, 300);
         }
     }
 
@@ -226,6 +232,11 @@ function readCapes($cd, $capes)
     var pixelTestPortsApplied = null;
     function ApplyPixelTestPortsFromStatus(force) {
         if (typeof lastStatusJSON === 'undefined' || !lastStatusJSON) return;
+        // fppd pushes status every second.  While a tick is waiting to be
+        // sent, or a send may not be reflected yet, a push can describe the
+        // test as it was and would undo the tick.  Skip it without recording
+        // it, so the first push after things settle is applied.
+        if (!force && (pixelTestPortsTimer !== null || Date.now() < pixelTestPortsQuietUntil)) return;
         var tm = lastStatusJSON.testMode;
         var key = tm ? JSON.stringify(tm) : '';
         if (key === pixelTestPortsApplied && !force) return;
@@ -247,6 +258,9 @@ function readCapes($cd, $capes)
     // nothing ticked still tests every port, as it always has.
     function SetPixelTestPattern(fromTicks) {
         clearTimeout(pixelTestPortsTimer);
+        pixelTestPortsTimer = null;
+        // two status pushes' worth: one may already be on its way
+        pixelTestPortsQuietUntil = Date.now() + 2000;
         var val = $("#PixelTestPatternType").val();
         if (val != "0") {
             <? if ($settings['BeaglePlatform']) { ?>
@@ -316,8 +330,8 @@ function readCapes($cd, $capes)
         result += "<th class='pixelTestPortCell' title='Ports to test. With none ticked, Testing lights every port.'>";
         result += "<input type='checkbox' class='form-check-input' id='PixelTestPortAll' aria-label='Test all ports' onchange='PixelTestPortAllChanged();'></th>";
         result += "<th>Port</th>";
-        result += "<th>Protocol</th>";
-        result += "<th>&nbsp;</th>";
+        result += "<th class='pixelProtocolCell'>Protocol</th>";
+        result += "<th class='pixelVStringCell'>&nbsp;</th>";
         result += "<th>Description</th>";
         result += "<th>Start<br>Channel</th>";
         result += "<th>Pixel<br>Count</th>";
@@ -596,14 +610,14 @@ function readCapes($cd, $capes)
         result += "</td>";
         if (sid) {
             result += "<td>&nbsp;<span data-bs-html='true' class='vsPortLabel d-none'>" + hwLabel + "" + portPfx + ")</span></td>";
-            result += "<td><input type='hidden' class='vsProtocol' value='" + protocol + "'</td>";
-            result += "<td><button ";
+            result += "<td class='pixelProtocolCell'><input type='hidden' class='vsProtocol' value='" + protocol + "'></td>";
+            result += "<td class='pixelVStringCell'><button ";
             result += "class='circularButton circularButton-sm circularVirtualStringButton circularDeleteButton' onClick='removeVirtualString(this);'></button></td>";
         }
         else {
             result += "<td class='vsPortLabel text-center' data-bs-html='true' title=''>" + hwLabel + "" + portPfx + ")</td>";
-            result += "<td>" + pixelOutputProtocolSelect(protocols, protocol) + "</td>";
-            result += "<td ><button ";
+            result += "<td class='pixelProtocolCell'>" + pixelOutputProtocolSelect(protocols, protocol) + "</td>";
+            result += "<td class='pixelVStringCell'><button ";
             result += "class='circularButton circularButton-sm circularButton-visible circularVirtualStringButton circularAddButton' onClick='addVirtualString(this);'></button></td>";
         }
 
