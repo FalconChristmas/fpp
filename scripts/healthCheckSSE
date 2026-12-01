@@ -78,13 +78,25 @@ HC_FPPD() {
     local status="pass"
     local message=""
 
-    PID=$(pgrep fppd)
+    PID=$(pgrep -xo fppd)
     if [ ! -f "${FPPDIR}/src/fppd" ]; then
         status="fail"
         message="FPPD executable is missing. Rebuild required."
-    elif [ "x${PID}" != "x" ]; then
+    elif [ "x${PID}" != "x" ] && fppdAnswers; then
         status="pass"
         message="Running at PID ${PID}"
+    elif [ "x${PID}" != "x" ]; then
+        # Running but not answering: a process restart stuck behind a
+        # thread in a driver looks exactly like a live fppd to pgrep.
+        local stuck
+        stuck=$(fppdStuckThreads ${PID})
+        if [ -n "${stuck}" ]; then
+            status="fail"
+            message="Not responding (PID ${PID}): stuck in the kernel (thread ${stuck}). Reboot to recover."
+        else
+            status="warn"
+            message="Running at PID ${PID} but not responding (starting, stopping, or hung)"
+        fi
     else
         status="fail"
         message="FPPD is not running"

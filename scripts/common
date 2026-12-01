@@ -414,6 +414,28 @@ fppdBinaryValid() {
     return 0
 }
 
+# Whether fppd's own API answers.  A running fppd that doesn't is starting,
+# stopping, or wedged.
+fppdAnswers() {
+    curl -s -f -m 3 -o /dev/null "http://127.0.0.1:32322/fppd/version"
+}
+
+# The tids of process $1's threads in uninterruptible sleep (state D), space
+# separated.  One that stays there is stuck in a driver: the process can be
+# neither killed nor restarted, and only a reboot ends it.
+fppdStuckThreads() {
+    local f stat tids=""
+    for f in /proc/$1/task/*/stat; do
+        stat=$(cat "$f" 2>/dev/null) || continue
+        stat="${stat##*) }"
+        if [ "${stat:0:1}" = "D" ]; then
+            f="${f%/stat}"
+            tids="$tids ${f##*/}"
+        fi
+    done
+    echo "${tids# }"
+}
+
 getSetting() {
     SETTING=$1
     if [ -f "${CFGFILE}" ]; then

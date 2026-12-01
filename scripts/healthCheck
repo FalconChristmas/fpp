@@ -107,7 +107,7 @@ PrintItemFoot() {
 HC_FPPD() {
     PrintItemHead "FPPD is running"
 
-    PID=$(pgrep fppd)
+    PID=$(pgrep -xo fppd)
     if [ ! -f "${FPPDIR}/src/fppd" ]
     then
         STATUS=0
@@ -119,10 +119,23 @@ HC_FPPD() {
         STATUS=0
         STATUSSTR="FPPD executable is damaged. Rebuild required."
 
-    elif [ "x${PID}" != "x" ]
+    elif [ "x${PID}" != "x" ] && fppdAnswers
     then
         STATUS=1
         STATUSSTR="FPPD is running at PID ${PID}"
+    elif [ "x${PID}" != "x" ]
+    then
+        # Running but not answering: a process restart stuck behind a
+        # thread in a driver looks exactly like a live fppd to pgrep.
+        STUCK=$(fppdStuckThreads ${PID})
+        if [ -n "${STUCK}" ]
+        then
+            STATUS=0
+            STATUSSTR="FPPD (PID ${PID}) is not responding: stuck in the kernel (thread ${STUCK}). Reboot to recover."
+        else
+            STATUS=2
+            STATUSSTR="FPPD (PID ${PID}) is running but not responding (starting, stopping, or hung)"
+        fi
     else
         STATUS=0
         STATUSSTR="FPPD is not running"
