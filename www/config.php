@@ -764,6 +764,9 @@ $uiLevel = $settings['uiLevel'];
 
 //Set the default timezone in PHP to match the currently set system timezone
 date_default_timezone_set($settings['TimeZone']);
+// After the zone and $logDirectory are set, so its fppd.log line lands in the
+// right file with the same local time as fppd's own lines.
+NoteDeprecatedStateChangingGet();
 
 //
 // Didn't want to wait and check if ntp is synced

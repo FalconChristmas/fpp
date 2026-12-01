@@ -6350,6 +6350,4 @@ function NoteDeprecatedStateChangingGet()
         ' changes state; FPP 11 will require POST for it (docs/DEPRECATED.md)');
 }
 
-NoteDeprecatedStateChangingGet();
-
 ?>
