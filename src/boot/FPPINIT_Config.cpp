@@ -778,39 +778,59 @@ void resizeRootFS() {
     // no reason to reload now.
     exec("systemctl disable --no-reload fpp-expand-rootfs.service");
 }
+
+// Zone named by the /etc/localtime symlink: the target looks like
+// ".../usr/share/zoneinfo/America/New_York"; the zone is everything after
+// "zoneinfo/". Empty if it isn't a symlink into zoneinfo.
+static std::string localtimeZone() {
+    std::string c;
+    std::error_code ec;
+    std::filesystem::path tzTarget = std::filesystem::read_symlink("/etc/localtime", ec);
+    if (!ec) {
+        std::string t = tzTarget.string();
+        size_t pos = t.find("zoneinfo/");
+        if (pos != std::string::npos) {
+            c = t.substr(pos + 9); // strlen("zoneinfo/")
+        }
+    }
+    TrimWhiteSpace(c);
+    return c;
+}
+
 void setupTimezone() {
     std::string s;
     getRawSetting("TimeZone", s);
     TrimWhiteSpace(s);
     if (!s.empty()) {
-        // Debian 13 (trixie) no longer ships /etc/timezone -- the timezone is
+        // Debian 13 (trixie) no longer uses /etc/timezone -- the timezone is
         // tracked solely by the /etc/localtime symlink. Reading the old file
         // therefore always returned empty, so this used to run the expensive
         // `timedatectl set-timezone` (a dbus round-trip to systemd-timedated
         // that blocks ~15s on a single-core SBC) plus a backgrounded
         // `dpkg-reconfigure tzdata` on EVERY boot, and twice (fppinit start +
-        // postNetwork). Derive the current zone by reading the /etc/localtime
-        // symlink target (a single syscall, no fork) and only reconfigure when
-        // it actually differs. The target looks like
-        // ".../usr/share/zoneinfo/America/New_York"; the zone is everything
-        // after "zoneinfo/".
-        std::string c;
-        std::error_code ec;
-        std::filesystem::path tzTarget = std::filesystem::read_symlink("/etc/localtime", ec);
-        if (!ec) {
-            std::string t = tzTarget.string();
-            size_t pos = t.find("zoneinfo/");
-            if (pos != std::string::npos) {
-                c = t.substr(pos + 9); // strlen("zoneinfo/")
-            }
-        }
-        TrimWhiteSpace(c);
+        // postNetwork). Derive the current zone from the /etc/localtime
+        // symlink (a single syscall, no fork) and only reconfigure when it
+        // actually differs.
+        std::string c = localtimeZone();
         if (!isShellSafeWord(s)) {
             printf("Ignoring invalid TimeZone setting\n");
         } else if (c != s) {
             printf("Resetting timezone from %s to %s\n", c.c_str(), s.c_str());
             exec("/usr/bin/timedatectl set-timezone " + s);
             execbg("/usr/sbin/dpkg-reconfigure -f noninteractive tzdata &");
+        }
+    }
+    // timedatectl doesn't touch /etc/timezone and Pi OS images ship one
+    // (Europe/London). If present, match it to the zone actually in effect.
+    std::string zone = localtimeZone();
+    struct stat st;
+    if (!zone.empty() && lstat("/etc/timezone", &st) == 0 && S_ISREG(st.st_mode)) {
+        std::string old = GetFileContents("/etc/timezone");
+        TrimWhiteSpace(old);
+        if (old != zone) {
+            if (PutFileContents("/etc/timezone", zone + "\n")) {
+                printf("Updated /etc/timezone from '%s' to '%s'\n", old.c_str(), zone.c_str());
+            }
         }
     }
 }
