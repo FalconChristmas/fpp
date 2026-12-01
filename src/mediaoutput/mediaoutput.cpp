@@ -274,7 +274,7 @@ static std::atomic<int> volume{ 70 };
 static std::atomic<uint64_t> s_volumeRequested{ 0 };
 static std::atomic<uint64_t> s_volumeApplied{ 0 };
 #ifndef PLATFORM_OSX
-static int lastPipeWireVolume = -1;  // Track last volume to avoid redundant mute toggles (volume worker only)
+static int lastPipeWireVolume = -1;  // Last volume applied (volume worker only); -1 until the first, which always unmutes
 int getVolume() {
     return volume;
 }
@@ -618,8 +618,11 @@ static void applyVolume(int vol) {
             cmd = pwPrefix + " sh -c '" + sinkList +
                   "for s in $S; do pactl set-sink-volume $s 0%; pactl set-sink-mute $s 1; done' >/dev/null 2>&1";
             LogDebug(VB_MEDIAOUT, "Muting PipeWire output sinks: %s \n", cmd.c_str());
-        } else if (lastPipeWireVolume == 0) {
-            // Unmute and set volume together, undoing a prior 0%.
+        } else if (lastPipeWireVolume <= 0) {
+            // Unmute and set volume together, undoing a prior 0%.  Also the
+            // first volume this process applies (-1): the mute is left on the
+            // sink when an fppd that set 0 exits, and without this every later
+            // fppd played into a muted card while reporting its volume.
             cmd = pwPrefix + " sh -c '" + sinkList +
                   "for s in $S; do pactl set-sink-mute $s 0; pactl set-sink-volume $s " +
                   std::to_string(vol) + "%; done' >/dev/null 2>&1";
