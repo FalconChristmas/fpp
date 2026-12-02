@@ -839,6 +839,7 @@ void BBB48StringOutput::OverlayTestData(unsigned char* channelData,
     m_testCycle = cycleNum;
     m_testType = testType;
     m_testPercent = percentOfCycle;
+    m_testPorts.set(config);
 
     // We won't overlay the data here because we could have multiple strings
     // pointing at the same channel range so a per-port test cannot
@@ -903,7 +904,8 @@ void BBB48StringOutput::prepData(FrameData& d, unsigned char* channelData) {
             PixelString* ps = m_strings[idx];
             uint32_t newLen = ps->m_outputBytes;
             SlotSrc& sl = slots[s];
-            if (tester) {
+            // a port the test is not limited to sends its normal data
+            if (tester && m_testPorts.includes(ps->m_portNumber)) {
                 sl.buf = tester->createTestData(ps, m_testCycle, m_testPercent,
                                                 channelData, newLen);
             } else {

@@ -170,7 +170,97 @@ function readCapes($cd, $capes)
         return $('#PixelStringPixelTiming').val();
     }
 
-    function SetPixelTestPattern() {
+    // ---- Port testing -------------------------------------------------
+    // The Testing dropdown lights every port unless some ports are ticked in
+    // the first column; then only those show the test and the others keep
+    // their normal data (fppd's Output Specific test takes a "ports" list).
+    // Ticking or unticking while a test runs updates it in place.
+
+    // Ticked ports that are on screen (an expansion that is turned off hides
+    // its rows, and its ticks do not count), 0-based, ascending.
+    function GetPixelTestPorts() {
+        var ports = [];
+        $('#PixelString .pixelTestPort:checked').each(function () {
+            if ($(this).closest('tr').css('display') != 'none') {
+                ports.push(parseInt($(this).attr('data-port')));
+            }
+        });
+        return ports.sort(function (a, b) { return a - b; });
+    }
+
+    function UpdatePixelTestPortAll() {
+        var boxes = $('#PixelString .pixelTestPort').filter(function () {
+            return $(this).closest('tr').css('display') != 'none';
+        });
+        var ticked = boxes.filter(':checked').length;
+        var all = $('#PixelTestPortAll');
+        all.prop('checked', boxes.length > 0 && ticked == boxes.length);
+        all.prop('indeterminate', ticked > 0 && ticked < boxes.length);
+        $('#PixelTestPortsNote').text(ticked ? ('Ports ticked: ' + ticked) : '');
+    }
+
+    var pixelTestPortsTimer = null;
+    // Until this time (ms) a status push may still describe the test as it
+    // was before our last send, so it must not overwrite the ticks.
+    var pixelTestPortsQuietUntil = 0;
+    function PixelTestPortsChanged() {
+        UpdatePixelTestPortAll();
+        // re-issue a running test with the new ports; a short delay so a run
+        // of quick taps sends once
+        if ($('#PixelTestPatternType').val() != '0') {
+            clearTimeout(pixelTestPortsTimer);
+            pixelTestPortsTimer = setTimeout(function () {
+                pixelTestPortsTimer = null;
+                SetPixelTestPattern(true);
+            }, 300);
+        }
+    }
+
+    function PixelTestPortAllChanged() {
+        var on = $('#PixelTestPortAll').is(':checked');
+        $('#PixelString .pixelTestPort').each(function () {
+            if ($(this).closest('tr').css('display') != 'none') {
+                $(this).prop('checked', on);
+            }
+        });
+        PixelTestPortsChanged();
+    }
+
+    // Follow the ports of a test that is running (started on another tab or
+    // device, or before the table was rebuilt).  Only a change of the test is
+    // applied, so it never undoes ticks made while nothing is running.
+    var pixelTestPortsApplied = null;
+    function ApplyPixelTestPortsFromStatus(force) {
+        if (typeof lastStatusJSON === 'undefined' || !lastStatusJSON) return;
+        // fppd pushes status every second.  While a tick is waiting to be
+        // sent, or a send may not be reflected yet, a push can describe the
+        // test as it was and would undo the tick.  Skip it without recording
+        // it, so the first push after things settle is applied.
+        if (!force && (pixelTestPortsTimer !== null || Date.now() < pixelTestPortsQuietUntil)) return;
+        var tm = lastStatusJSON.testMode;
+        var key = tm ? JSON.stringify(tm) : '';
+        if (key === pixelTestPortsApplied && !force) return;
+        pixelTestPortsApplied = key;
+        if (!tm || !tm.enabled || tm.mode != 'Outputs' ||
+            ['BBB Pixel Strings', 'DPI Pixels'].indexOf(String(tm.outputs)) === -1) {
+            return;
+        }
+        var ports = Array.isArray(tm.ports) ? tm.ports.map(Number) : [];
+        $('#PixelString .pixelTestPort').each(function () {
+            $(this).prop('checked', ports.indexOf(parseInt($(this).attr('data-port'))) !== -1);
+        });
+        UpdatePixelTestPortAll();
+    }
+
+    // fromTicks: re-issued because the ticks changed.  Unticking the last
+    // port then lights nothing, rather than jumping to every port, which is
+    // what walking the ports one at a time needs.  Choosing a pattern with
+    // nothing ticked still tests every port, as it always has.
+    function SetPixelTestPattern(fromTicks) {
+        clearTimeout(pixelTestPortsTimer);
+        pixelTestPortsTimer = null;
+        // two status pushes' worth: one may already be on its way
+        pixelTestPortsQuietUntil = Date.now() + 2000;
         var val = $("#PixelTestPatternType").val();
         if (val != "0") {
             <? if ($settings['BeaglePlatform']) { ?>
@@ -179,7 +269,12 @@ function readCapes($cd, $capes)
                 var outputType = "DPI Pixels";
             <? } ?>
 
-            var data = '{"command":"Test Start","multisyncCommand":false,"multisyncHosts":"","args":["2000","Output Specific","' + outputType + '","' + val + '"]}';
+            var args = ["2000", "Output Specific", outputType, val];
+            var ports = GetPixelTestPorts();
+            if (ports.length || fromTicks === true) {
+                args.push(JSON.stringify({ ports: ports }));
+            }
+            var data = JSON.stringify({ command: "Test Start", multisyncCommand: false, multisyncHosts: "", args: args });
             $.post("api/command", data
             ).done(function (data) {
             }).fail(function () {
@@ -232,9 +327,11 @@ function readCapes($cd, $capes)
         var result = "";
         result += "<thead>";
         result += "<tr>";
+        result += "<th class='pixelTestPortCell' title='Ports to test. With none ticked, Testing lights every port.'>";
+        result += "<input type='checkbox' class='form-check-input' id='PixelTestPortAll' aria-label='Test all ports' onchange='PixelTestPortAllChanged();'></th>";
         result += "<th>Port</th>";
-        result += "<th>Protocol</th>";
-        result += "<th>&nbsp;</th>";
+        result += "<th class='pixelProtocolCell'>Protocol</th>";
+        result += "<th class='pixelVStringCell'>&nbsp;</th>";
         result += "<th>Description</th>";
         result += "<th>Start<br>Channel</th>";
         result += "<th>Pixel<br>Count</th>";
@@ -504,16 +601,23 @@ function readCapes($cd, $capes)
         if (groupCount == 0) {
             groupCount = 1;
         }
+        // One test tick box per physical port: on its first string row, and
+        // not again on a smart receiver's B-F rows (they share the port).
+        result += "<td class='pixelTestPortCell'>";
+        if (!sid && !oid) {
+            result += "<input type='checkbox' class='form-check-input pixelTestPort' data-port='" + port + "' aria-label='Test port " + hwLabel + "' onchange='PixelTestPortsChanged();'>";
+        }
+        result += "</td>";
         if (sid) {
-            result += "<td>&nbsp;<span style='display: none;' data-bs-html='true' class='vsPortLabel'>" + hwLabel + "" + portPfx + ")</span></td>";
-            result += "<td><input type='hidden' class='vsProtocol' value='" + protocol + "'</td>";
-            result += "<td><button ";
+            result += "<td>&nbsp;<span data-bs-html='true' class='vsPortLabel d-none'>" + hwLabel + "" + portPfx + ")</span></td>";
+            result += "<td class='pixelProtocolCell'><input type='hidden' class='vsProtocol' value='" + protocol + "'></td>";
+            result += "<td class='pixelVStringCell'><button ";
             result += "class='circularButton circularButton-sm circularVirtualStringButton circularDeleteButton' onClick='removeVirtualString(this);'></button></td>";
         }
         else {
-            result += "<td class='vsPortLabel' align='center' data-bs-html='true' title=''>" + hwLabel + "" + portPfx + ")</td>";
-            result += "<td>" + pixelOutputProtocolSelect(protocols, protocol) + "</td>";
-            result += "<td ><button ";
+            result += "<td class='vsPortLabel text-center' data-bs-html='true' title=''>" + hwLabel + "" + portPfx + ")</td>";
+            result += "<td class='pixelProtocolCell'>" + pixelOutputProtocolSelect(protocols, protocol) + "</td>";
+            result += "<td class='pixelVStringCell'><button ";
             result += "class='circularButton circularButton-sm circularButton-visible circularVirtualStringButton circularAddButton' onClick='addVirtualString(this);'></button></td>";
         }
 
@@ -1697,7 +1801,7 @@ function readCapes($cd, $capes)
                 $('#' + type + '_Output_0_' + (port + x + 2) + '_0').show();
                 $('#' + type + '_Output_0_' + (port + x + 3) + '_0').show();
                 var o = port + x;
-                var str = "<tr id='ROW_RULER_DIFFERENTIAL_" + o + "'><td colSpan='15'>";
+                var str = "<tr id='ROW_RULER_DIFFERENTIAL_" + o + "'><td colSpan='16'>";
                 str += "<div class='d-flex align-items-center gap-2' style='font-size:0.7em; white-space: nowrap;'>";
                 str += "<hr class='m-0' style='flex:0 0 40px;'><span>Differential Receiver: ";
 
@@ -1807,7 +1911,7 @@ function readCapes($cd, $capes)
                         break;
                     }
                 }
-                var str = "<tr id='ROW_RULER_DIFFERENTIAL_" + port + "_" + x + "'><td colSpan='15'><hr></td></tr>";
+                var str = "<tr id='ROW_RULER_DIFFERENTIAL_" + port + "_" + x + "'><td colSpan='16'><hr></td></tr>";
                 for (var y = 0; y < 4; y++) {
                     var hwLabel = GetStringHWLabel(port + y);
                     str += pixelOutputTableRow(type, protocols, protocol, x, (port + y), 0, '', 1, 0, 1, 0, 'RGB', 0, 0, 0, 100, "1.0", label, hwLabel);
@@ -1944,7 +2048,7 @@ function readCapes($cd, $capes)
                         if (needsABreak || (o == 0 && IsDifferential(subType, o)) || IsDifferentialExpansion(inExpansion, expansionType, o) || IsExpansion(subType, o)) {
                             var groupLabel = GetGroupLabel(subType, o);
                             if (groupLabel != '') {
-                                str += "<tr><td colspan='15'><h2 class='divider'><span>" + groupLabel + "</span></h2></td></tr>";
+                                str += "<tr><td colspan='16'><h2 class='divider'><span>" + groupLabel + "</span></h2></td></tr>";
                             }
                             if (IsExpansion(subType, o)) {
                                 expansionType = port["expansionType"];
@@ -1954,7 +2058,7 @@ function readCapes($cd, $capes)
                                         expansionType = 0;
                                     }
                                 }
-                                str += "<tr><td colSpan='2'><hr></td>";
+                                str += "<tr><td colSpan='3'><hr></td>";
                                 str += "<td></td>";
                                 str += "<td style='font-size:0.7em; text-align:left; white-space: nowrap;'>Expansion Type: ";
 
@@ -1972,7 +2076,7 @@ function readCapes($cd, $capes)
                                 expansionEnd = o + ExpansionGroupCount(o);
                             }
                             if (IsDifferential(subType, o) || IsDifferentialExpansion(inExpansion, expansionType, o)) {
-                                str += "<tr id='ROW_RULER_DIFFERENTIAL_" + o + "'><td colSpan='15'>";
+                                str += "<tr id='ROW_RULER_DIFFERENTIAL_" + o + "'><td colSpan='16'>";
                                 str += "<div class='d-flex align-items-center gap-2' style='font-size:0.7em; white-space: nowrap;'>";
                                 str += "<hr class='m-0' style='flex:0 0 40px;'><span>Differential Receiver: ";
 
@@ -2062,7 +2166,7 @@ function readCapes($cd, $capes)
                                     pfx = "F";
                                 }
                                 if (l != 0) {
-                                    str += "<tr id='ROW_RULER_DIFFERENTIAL_" + o + "_" + l + "'><td colSpan='15'><hr></td></tr>";
+                                    str += "<tr id='ROW_RULER_DIFFERENTIAL_" + o + "_" + l + "'><td colSpan='16'><hr></td></tr>";
                                 }
 
                                 for (var sr = 0; sr < 4; sr++) {
@@ -2124,6 +2228,8 @@ function readCapes($cd, $capes)
 
                     $('#PixelString tbody').append(str);
                     UpdateProtocolColumnVisibility();
+                    // a rebuilt table has no ticks: take them from a running test
+                    ApplyPixelTestPortsFromStatus(true);
 
                     expansions.forEach(function (r) {
                         PixelStringExpansionTypeChanged(r);
@@ -2954,6 +3060,9 @@ function readCapes($cd, $capes)
         if (typeof SyncTestModeSelect === 'function') {
             SyncTestModeSelect('PixelTestPatternType', ['BBB Pixel Strings', 'DPI Pixels']);
         }
+        if (typeof OnSystemStatusChange === 'function') {
+            OnSystemStatusChange(function () { ApplyPixelTestPortsFromStatus(false); });
+        }
         loadPixelStringOutputs();
         // keep the max-fps estimate live as color order / null nodes / etc. change
         $('#PixelString').on('change', 'input, select', CalculatePixelStringMaxFPS);
@@ -3122,6 +3231,7 @@ function readCapes($cd, $capes)
                             <option value='6'>Blue Fade</option>
                             <option value='7'>White Fade</option>
                         </select>
+                        <small id='PixelTestPortsNote' class='text-muted ms-1' title='Only the ticked ports show the test. Untick them all to test every port.'></small>
                     </div>
                 </div>
             </div>

@@ -229,6 +229,9 @@ public:
             config["outputs"] = args[2];
             int v = std::stoi(args[3], nullptr, 10);
             config["type"] = v;
+            // optional output-specific JSON.  Pixel string outputs read
+            // {"ports": [0, 4, ...]} (0-based port numbers) to show the test
+            // on just those ports; the rest keep their normal data.
             if (args.size() > 4) {
                 config["config"] = LoadJsonFromString(args[4]);
             }
@@ -636,6 +639,13 @@ Json::Value ChannelTester::GetStatusJson(void) {
     }
     if (!LoadJsonFromString(cfg, result) || !result.isObject())
         return Json::Value();
+    // The per-output blob can be large (a PWM board's whole config), but the
+    // ports an Output Specific test is limited to are small and let the Pixel
+    // Strings page show which ports are lit.
+    if (result.isMember("config") && result["config"].isObject() &&
+        result["config"].isMember("ports") && result["config"]["ports"].isArray()) {
+        result["ports"] = result["config"]["ports"];
+    }
     result.removeMember("config");
     return result;
 }

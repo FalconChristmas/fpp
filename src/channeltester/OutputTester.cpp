@@ -24,20 +24,43 @@ OutputTester::OutputTester() {
 }
 OutputTester::~OutputTester() {
 }
+// The extra config with its "ports" list taken out, to tell a change of
+// ports from a change of anything else.
+static Json::Value WithoutPorts(const Json::Value& v) {
+    Json::Value r = v;
+    if (r.isObject()) {
+        r.removeMember("ports");
+    }
+    return r;
+}
+
 int OutputTester::Init(Json::Value config) {
-    // a test (re)started counts its cycles from 0: the string testers and the
-    // outputs key their start off cycle 0
-    cycleCount = 0;
-    startMS = GetMonotonicTimeMS();
-    outputTypes.clear();
-    testType = JsonInt(config, "type");
+    int newType = JsonInt(config, "type");
+    std::set<std::string> newOutputs;
     std::string s = JsonString(config, "outputs");
     if (s != "--ALL--" && s != "") {
-        outputTypes.insert(s);
+        newOutputs.insert(s);
     }
-    if (config.isMember("config")) {
-        extraConfig = config["config"];
+    // A test started without a config has none: a re-issued Test Start
+    // reuses this object, so keeping the last one would keep, for example,
+    // the ports an earlier test was limited to.
+    Json::Value newExtra = config.isMember("config") ? config["config"] : Json::Value();
+
+    // A (re)started test counts its cycles from 0: the string testers and the
+    // outputs key their start off cycle 0.  The exception is a test that only
+    // changes which ports it lights (the Pixel Strings page re-issues it as
+    // ports are ticked): it keeps its place, so a fade or the Port Number
+    // colour carries on instead of starting over on every tick.
+    bool portsOnly = m_testEnabled && newType == testType && newOutputs == outputTypes &&
+                     JsonInt(config, "cycleMS") == m_cycleMS &&
+                     WithoutPorts(newExtra) == WithoutPorts(extraConfig);
+    if (!portsOnly) {
+        cycleCount = 0;
+        startMS = GetMonotonicTimeMS();
     }
+    testType = newType;
+    outputTypes = newOutputs;
+    extraConfig = newExtra;
     return TestPatternBase::Init(config);
 }
 int OutputTester::SetupTest(void) {
