@@ -492,7 +492,7 @@
                                     <i class='fas fa-fw fa-volume-down'></i>
                                 </button>
                                 <input type="range" min="0" max="100" class="slider" id="remoteVolumeSlider"
-                                    title="remoteVolumeSlider" oninput="RemoteVolumeControlChange(this.value)">
+                                    aria-label="remoteVolumeSlider" oninput="RemoteVolumeControlChange(this.value)">
                                 <button class='volumeButton buttons' onClick="IncrementVolume();"
                                     aria-label="IncrementVolume">
                                     <i class='fas fa-fw fa-volume-up'></i>
@@ -704,7 +704,7 @@
                                                         </button>
                                                         <input type="range" min="0" max="100" class="slider" id="slider"
                                                             aria-label="VolumeSlider"
-                                                            title="Master volume. Uses a perceptual (cubic) scale, so the number is not a percentage of amplitude: 70 is about -9 dB and 50 about -18 dB. Per-output trim lives in the PipeWire Audio Groups settings and multiplies with this."
+                                                            title="Master volume, on a perceptual scale: 70 is about -9 dB, 50 about -18 dB."
                                                             oninput="VolumeControlChange(this.value)">
                                                         <button class='volumeButton buttons'
                                                             onClick="IncrementVolume();" aria-label="IncrementVolume">

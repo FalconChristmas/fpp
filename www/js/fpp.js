@@ -2498,6 +2498,15 @@ function InitToolTip (tooltipTriggerEl) {
 				}
 			}, 3000);
 		});
+
+		// A slider's tooltip sits over the value it is setting (the
+		// status page's volume number): put it away once the value
+		// starts to move, by mouse, touch or keys.
+		if (tooltipTriggerEl.matches('input[type="range"]')) {
+			tooltipTriggerEl.addEventListener('input', () => {
+				bootstrap.Tooltip.getInstance(tooltipTriggerEl)?.hide();
+			});
+		}
 	}
 
 	return tooltipInstance;
