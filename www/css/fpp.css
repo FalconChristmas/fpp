@@ -1903,6 +1903,7 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 }
 .playlistEntryWarningIcon,
 .schPlaylistWarning,
+.schDateTimeWarning,
 .cmdTmplWarning {
 	cursor: help;
 	color: var(--bs-warning);

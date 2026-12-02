@@ -38,6 +38,9 @@ error_reporting(E_ALL);
         });
     </script>
     <script>
+        // Player's local date (fppd's "today"), not the browser's.
+        var schedulePlayerToday = '<?= date('Y-m-d') ?>';
+
         // Populates a schedule row's Command dropdown via the shared
         // FillInCommandTemplate/LoadCommandList path (categorized + UI-level
         // filtered), then removes "Start Playlist" from THIS row only --
@@ -428,6 +431,7 @@ error_reporting(E_ALL);
                                     $(input).parent().find('.holidays').val('Christmas');
                                     $(input).parent().find('.holidays').show();
                                     $(input).parent().find('.dateOffset').show();
+                                    ValidateScheduleRow($(input).closest('tr'));
                                 }
                             }).appendTo(buttonPane).addClass("ui-datepicker-clear ui-state-default ui-priority-primary ui-corner-all");
 
@@ -436,6 +440,8 @@ error_reporting(E_ALL);
                                 click: function () {
                                     $(input).datepicker('setDate', new Date());
                                     $('.ui-datepicker').hide();
+                                    // setDate fires no change event.
+                                    ValidateScheduleRow($(input).closest('tr'));
                                 }
                             }).appendTo(buttonPane).addClass("ui-datepicker-clear ui-state-default ui-priority-primary ui-corner-all");
                         }, 1);
@@ -450,10 +456,8 @@ error_reporting(E_ALL);
             var isValid = true;
 
             // Remove previous warnings
-            var hadWarning = $(row).find('.schPlaylistWarning').remove().length > 0;
-            $(row).find('.schPlaylist').removeClass('inputWarning');
-            $(row).find('.schSequence').removeClass('inputWarning');
-            $(row).find('.cmdTmplCommand').removeClass('inputWarning');
+            var hadWarning = $(row).find('.schPlaylistWarning, .schDateTimeWarning').remove().length > 0;
+            $(row).find('.schPlaylist, .schSequence, .cmdTmplCommand, .schEndDate, .schEndTime').removeClass('inputWarning');
 
             if (schType == 'playlist') {
                 var playlistVal = $(row).find('.schPlaylist').val();
@@ -496,10 +500,53 @@ error_reporting(E_ALL);
                 }
             }
 
-            if (hadWarning || $(row).find('.schPlaylistWarning').length)
+            // Warn only, like a playlist with problems: still savable.
+            ScheduleRowDateTimeProblems(row).forEach(function (p) {
+                var field = $(row).find(p.field);
+                field.addClass('inputWarning');
+                WarningIcon([], p.text, 'schDateTimeWarning').insertAfter(field);
+            });
+
+            if (hadWarning || $(row).find('.schPlaylistWarning, .schDateTimeWarning').length)
                 QueueScheduleWarningToolTips();
 
             return isValid;
+        }
+
+        // "YYYY-MM-DD" with a real year, else null.  A holiday/yearless end
+        // makes fppd's DateInRange() repeat the range yearly: not checked.
+        function ScheduleDatedDay(val) {
+            var d = (val || '').replace(/\//g, '-');
+            return /^\d{4}-\d{2}-\d{2}$/.test(d) && d.substr(0, 4) != '0000' ? d : null;
+        }
+
+        // The ways a row will never run: [{ field: selector, text: tooltip }].
+        function ScheduleRowDateTimeProblems(row) {
+            var problems = [];
+            var start = ScheduleDatedDay($(row).find('.schStartDate').val());
+            var end = ScheduleDatedDay($(row).find('.schEndDate').val());
+
+            if (start && end && end < start) {
+                problems.push({ field: '.schEndDate', text: 'End Date is before Start Date, so this will never run. Check the year.' });
+            } else if (start && end && end < schedulePlayerToday && $(row).find('.schEnable').is(':checked')) {
+                // A disabled expired row is usually last season's, kept on purpose.
+                problems.push({ field: '.schEndDate', text: 'End Date has passed, so this will not run again.' });
+            }
+
+            // Equal Start/End Time = zero-length window, never plays
+            // (Scheduler.cpp endTime <= now).  Both fields share one format,
+            // so compare text; offsets only matter for sun times.  Commands
+            // fire at Start Time, so skip them.
+            if ($(row).find('.schType').val() != 'command') {
+                var startTime = $(row).find('.schStartTime').val();
+                if (startTime && startTime == $(row).find('.schEndTime').val() &&
+                    (!/dawn|sunrise|sunset|dusk/i.test(startTime) ||
+                        $(row).find('.schStartTimeOffset').val() == $(row).find('.schEndTimeOffset').val())) {
+                    problems.push({ field: '.schEndTime', text: 'Start and End Time are the same, so this will never play. For all day, end at ' + Convert24HToUIFormat('24:00:00') + '.' });
+                }
+            }
+
+            return problems;
         }
 
         // Loading or saving the schedule validates every row: one sweep of
@@ -586,6 +633,7 @@ error_reporting(E_ALL);
             } else {
                 $(item).val("0:00:00");
             }
+            ValidateScheduleRow($(item).closest('tr'));
         }
 
         function DateChanged(item) {
@@ -612,6 +660,7 @@ error_reporting(E_ALL);
                 $(item).parent().find('.dateOffset').hide();
                 $(item).parent().find('.dateOffset input').val(0);
             }
+            ValidateScheduleRow($(item).closest('tr'));
         }
 
         function CloneSelectedEntry() {
@@ -633,6 +682,7 @@ error_reporting(E_ALL);
                 $(item).parent().find('.date').hide();
                 $(item).parent().find('.dateOffset').show();
             }
+            ValidateScheduleRow($(item).closest('tr'));
         }
 
         var userHolidays = [];
@@ -1265,7 +1315,8 @@ error_reporting(E_ALL);
                                             <i class="rowGripIcon fpp-icon-grip"></i>
                                         </div>
                                     </td>
-                                    <td class='center'><input class='schEnable' type='checkbox' /></td>
+                                    <td class='center'><input class='schEnable' type='checkbox'
+                                            onChange='ValidateScheduleRow($(this).closest("tr"));' /></td>
                                     <td><input class='date schStartDate' type='text' size='9'
                                             onChange='DateChanged(this);' />
                                         <span class='offset dateOffset startDateOffset'><br><input
@@ -1323,7 +1374,7 @@ error_reporting(E_ALL);
                                     </td>
                                     <td><input class='time schStartTime' type='text' size='6'
                                             onChange='TimeChanged(this);' />
-                                        <span class='offset startOffset'><br><input class='schStartTimeOffset'
+                                        <span class='offset startOffset'><br><input class='schStartTimeOffset' onChange='ValidateScheduleRow($(this).closest("tr"));'
                                                 type='number' size='4' value='0' min='-120' max='120'>min</span>
                                     </td>
                                     <td><select class='schType' onChange='ScheduleEntryTypeChanged(this);'>
@@ -1370,7 +1421,7 @@ error_reporting(E_ALL);
                                     <td>
                                         <input class='time schEndTime' type='text' size='6'
                                             onChange='TimeChanged(this);' />
-                                        <span class='offset endOffset'><br>+<input class='schEndTimeOffset'
+                                        <span class='offset endOffset'><br>+<input class='schEndTimeOffset' onChange='ValidateScheduleRow($(this).closest("tr"));'
                                                 type='number' size='4' value='0' min='-120' max='120'>min</span>
                                     </td>
                                     <td class=''>
