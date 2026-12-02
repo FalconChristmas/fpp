@@ -21,6 +21,10 @@
 #include "channeloutput/ChannelOutputSetup.h"
 
 OutputTester::OutputTester() {
+    // ChannelTester reuses a running pattern only when its name matches the
+    // new test's mode.  Without this every Test Start built a new tester, so
+    // re-issuing a test with only different ports restarted the pattern.
+    m_testPatternName = "Outputs";
 }
 OutputTester::~OutputTester() {
 }

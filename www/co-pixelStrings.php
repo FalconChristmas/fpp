@@ -323,33 +323,6 @@ function readCapes($cd, $capes)
         return (tRow.find('.vsPixelCount').length != 0) && (tRow.css('display') != 'none');
     }
 
-    function pixelOutputTableHeader() {
-        var result = "";
-        result += "<thead>";
-        result += "<tr>";
-        result += "<th class='pixelTestPortCell' title='Ports to test. With none ticked, Testing lights every port.'>";
-        result += "<input type='checkbox' class='form-check-input' id='PixelTestPortAll' aria-label='Test all ports' onchange='PixelTestPortAllChanged();'></th>";
-        result += "<th>Port</th>";
-        result += "<th class='pixelProtocolCell'>Protocol</th>";
-        result += "<th class='pixelVStringCell'>&nbsp;</th>";
-        result += "<th>Description</th>";
-        result += "<th>Start<br>Channel</th>";
-        result += "<th>Pixel<br>Count</th>";
-        result += "<th>Group<br>Count</th>";
-        result += "<th>End<br>Channel</th>";
-        result += "<th>Direction</th>";
-        result += "<th>Color<br>Order</th>";
-        result += "<th>Start<br>Nulls</th>";
-        result += "<th>End<br>Nulls</th>";
-        result += "<th>Zig<br>Zag</th>";
-        result += "<th>Bright-<br>ness</th>";
-        result += "<th>Gamma</th>";
-        result += "</tr>\n";
-        result += "</thead>";
-
-        return result;
-    }
-
     // Hide the Protocol column unless some port on this cape offers more than
     // one protocol.  A ws281x-only cape (all the BBB48String ones, DPI) would
     // otherwise get a column containing nothing but the word WS2811.  Driven
@@ -2059,7 +2032,9 @@ function readCapes($cd, $capes)
                                     }
                                 }
                                 str += "<tr><td colSpan='3'><hr></td>";
-                                str += "<td></td>";
+                                // hidden along with the Protocol column, so the
+                                // select stays under Description either way
+                                str += "<td class='pixelProtocolCell'></td>";
                                 str += "<td style='font-size:0.7em; text-align:left; white-space: nowrap;'>Expansion Type: ";
 
 
@@ -3282,9 +3257,10 @@ function readCapes($cd, $capes)
                             <table id='PixelString' class='fppSelectableRowTable fppStickyTheadTable'>
                                 <thead>
                                     <tr>
+                                        <th class='pixelTestPortCell' title='Ports to test. With none ticked, Testing lights every port.'><input type='checkbox' class='form-check-input' id='PixelTestPortAll' aria-label='Test all ports' onchange='PixelTestPortAllChanged();'></th>
                                         <th>Port</th>
-                                        <th>Protocol</th>
-                                        <th>&nbsp;</th>
+                                        <th class='pixelProtocolCell'>Protocol</th>
+                                        <th class='pixelVStringCell'>&nbsp;</th>
                                         <th>Description</th>
                                         <th>Start<br>Channel</th>
                                         <th>Pixel<br>Count</th>
