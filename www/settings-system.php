@@ -126,10 +126,135 @@ function ResetConfigDone() {
 
 
 <?if ($showOSSecurity) {?>
+function MarkOSPasswordDirty() {
+    $('#osPasswordSaveStatus')
+        .removeClass('text-muted')
+        .addClass('text-warning')
+        .html('Not applied yet &ndash; click "Save OS Password".');
+}
+
+function SetOSPasswordStatus(html, cssClass) {
+    $('#osPasswordSaveStatus')
+        .removeClass('text-muted text-warning')
+        .addClass(cssClass || 'text-muted')
+        .html(html);
+}
+
+function SaveOSPasswordSettings() {
+    var enable = $('#osPasswordEnable').val();
+    var password = $('#osPassword').val();
+    var passwordVerify = $('#osPasswordVerify').val();
+
+    if (enable == '1') {
+        if (password != passwordVerify) {
+            DialogError('OS Password', 'The password and the verification do not match.');
+            return;
+        }
+
+        if (!ValidatePassword(password)) {
+            return;
+        }
+    }
+
+    var $btn = $('#saveOSPasswordBtn');
+    $btn.prop('disabled', true);
+    SetOSPasswordStatus('<i class="fas fa-spinner fa-spin"></i> Saving...');
+
+    function saveFailed(key) {
+        $btn.prop('disabled', false);
+        SetOSPasswordStatus('');
+        if (enable == '0') {
+            // Put the dropdown back to what is still live so choosing
+            // 'No Password' again retries the disable.
+            $('#osPasswordEnable').val(liveOSPasswordEnable);
+            settings['osPasswordEnable'] = liveOSPasswordEnable;
+            if (typeof window['UpdateosPasswordEnableChildren'] === 'function') {
+                window['UpdateosPasswordEnableChildren'](0);
+            }
+            $('.osPasswordEnableChild').show();
+        }
+        DialogError('Save Setting', 'Failed to save ' + key + ' setting.');
+    }
+
+    function applyOSPasswordEnable() {
+        SetOSPasswordStatus('<i class="fas fa-spinner fa-spin"></i> Applying...');
+        $.ajax({
+            url: 'api/settings/osPasswordEnable',
+            data: '' + enable,
+            method: 'PUT',
+            success: function () {
+                settings['osPasswordEnable'] = enable;
+                liveOSPasswordEnable = enable;
+                $btn.prop('disabled', false);
+                SetOSPasswordStatus('OS password saved.', 'text-success');
+            },
+            error: function () { saveFailed('osPasswordEnable'); }
+        });
+    }
+
+    if (enable == '1') {
+        // Write the password FIRST so the settings file already holds the chosen
+        // password by the time it is applied. skipBackup avoids generating a
+        // configuration backup here; the osPasswordEnable save below generates the
+        // single backup covering both values. skipApply avoids running chpasswd
+        // twice (once for the value, once for the enable).
+        $.ajax({
+            url: 'api/settings/osPassword?skipBackup=1&skipApply=1',
+            data: '' + password,
+            method: 'PUT',
+            success: function () {
+                settings['osPassword'] = password;
+                applyOSPasswordEnable();
+            },
+            error: function () { saveFailed('osPassword'); }
+        });
+    } else {
+        $.jGrowl('Disabling the OS password...', { themeState: 'success' });
+        applyOSPasswordEnable();
+    }
+}
+
+// The enable flag as loaded, i.e. what is live.
+var liveOSPasswordEnable = '0';
+
 $( document ).ready(function() {
+    liveOSPasswordEnable = $('#osPasswordEnable').val();
+
     if ($('#osPasswordEnable').val() == '1') {
         $('.osPasswordEnableChild').show();
+    } else {
+        $('.osPasswordEnableChild').hide();
     }
+
+    // Replace the auto-generated onChange handlers for the OS password settings
+    // so they stage the value instead of saving it immediately.
+    $.each(['osPasswordEnable', 'osPassword', 'osPasswordVerify'], function (i, name) {
+        window[name + 'Changed'] = function () {
+            settings[name] = $('#' + name).val();
+
+            if (typeof window['Update' + name + 'Children'] === 'function') {
+                window['Update' + name + 'Children'](0);
+            }
+
+            if (name == 'osPasswordEnable') {
+                if ($('#osPasswordEnable').val() == '1') {
+                    $('.osPasswordEnableChild').show();
+                } else {
+                    $('.osPasswordEnableChild').hide();
+
+                    if (liveOSPasswordEnable == '1') {
+                        SaveOSPasswordSettings();
+                    } else {
+                        // Backed out of enabling before saving; nothing to apply.
+                        SetOSPasswordStatus('');
+                    }
+                    return;
+                }
+            }
+
+            MarkOSPasswordDirty();
+        };
+    });
 });
 <?}?>
 
@@ -149,7 +274,7 @@ if ($showOSSecurity) {
 <?
     PrintSetting('osPasswordEnable');
     ?>
-    <div class='row osPasswordEnableChild d-none'>
+    <div class='row osPasswordEnableChild' style='display: none;'>
         <div class="printSettingLabelCol col-md-4 col-lg-3 col-xxxl-2">
             <div class='description'><i class="fas fa-fw fa-nbsp ui-level-0"></i>Username
             </div>
@@ -159,7 +284,16 @@ if ($showOSSecurity) {
 <?
     PrintSetting('osPassword');
     PrintSetting('osPasswordVerify');
-
+    ?>
+    <div class='row osPasswordEnableChild' style='display: none;'>
+        <div class="printSettingLabelCol col-md-4 col-lg-3 col-xxxl-2"></div>
+        <div class='printSettingFieldCol col-md'>
+            <input type='button' class='buttons btn-success' id='saveOSPasswordBtn'
+                value='Save OS Password' onClick='SaveOSPasswordSettings();'>
+            <span id='osPasswordSaveStatus' class='ms-2 text-muted'></span>
+        </div>
+    </div>
+<?
     if ($uiLevel >= 1) {
         ?>
     <br>
