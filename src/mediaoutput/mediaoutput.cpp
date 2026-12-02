@@ -383,7 +383,7 @@ static std::set<std::string> nonFppOutputSinkNames() {
     // writes); jsoncpp throws on those, and this runs at startup from
     // setVolume(), so a throw terminated fppd.  Take what can be read.
     try {
-    if (LoadJsonFromFile(path, root, JsonRoot::Object) && root.isMember("groups")) {
+    if (FileExists(path) && LoadJsonFromFile(path, root, JsonRoot::Object) && root.isMember("groups")) {
         for (const auto& grp : root["groups"]) {
             if (!grp.get("enabled", false).asBool() || !grp.isMember("members")) {
                 continue;
@@ -415,12 +415,14 @@ static std::set<std::string> nonFppOutputSinkNames() {
 
 // Whether any AES67 or Opus RTP sender is configured.  Read from the config
 // files, not the managers: the volume restore at startup can run before they
-// have loaded theirs.
+// have loaded theirs.  Usually neither file exists (feature not set up), so
+// check first: LoadJsonFromFile() LogErr's a missing file.
 static bool networkSendersConfigured() {
     for (const char* file : { "/pipewire-aes67-instances.json", "/pipewire-opus-rtp-instances.json" }) {
+        const std::string path = FPP_DIR_CONFIG(file);
         Json::Value root;
         try {
-            if (!LoadJsonFromFile(FPP_DIR_CONFIG(file), root, JsonRoot::Object) || !root.isMember("instances")) {
+            if (!FileExists(path) || !LoadJsonFromFile(path, root, JsonRoot::Object) || !root.isMember("instances")) {
                 continue;
             }
             for (const auto& inst : root["instances"]) {
