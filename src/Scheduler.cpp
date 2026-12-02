@@ -540,6 +540,10 @@ void Scheduler::doCountdown(const std::time_t now, const std::time_t itemTime, c
 
 void Scheduler::RunCountdownPresets(const std::vector<CountdownPreset>& presets) {
     for (const auto& preset : presets) {
+        // Countdown presets are opt-in: skip the undefined ones without a warning.
+        if (!CommandManager::INSTANCE.HasPreset(preset.name)) {
+            continue;
+        }
         std::map<std::string, std::string> keywords;
         keywords["PLAYLIST_NAME"] = preset.playlist;
         CommandManager::INSTANCE.TriggerPreset(preset.name, keywords);
