@@ -5681,13 +5681,15 @@ int GStreamerOutput::Close(void) {
     // see ClearSlot()'s ownership check).
     StreamSlotManager::Instance().ClearSlot(m_streamSlot, this);
 
-    // Per-track CMA trend line -- after every Close() (not just when
-    // m_pipeline was set), including failed-Start cycles, so a slow leak can
-    // be correlated with build/teardown count instead of only track count.
+    // Per-track CMA trend line -- after every Close() of a video output (not
+    // just when m_pipeline was set), including failed-Start cycles, so a slow
+    // leak can be correlated with build/teardown count instead of only track
+    // count.  Not for sound: it uses no CMA, and a Pi with RAM to spare lends
+    // CMA to page cache, so CmaFree after an mp3 only follows the cache.
     // At info only when free CMA reaches a new low by a MB or more: a leak
     // still shows as a run of those, and a show looping one clip all night
     // doesn't write a line to the SD card at every pass.
-    {
+    if (!m_videoOut.empty() && m_videoOut != "--Disabled--") {
         static std::atomic<long> lowestFreeKB{ LONG_MAX };
         long cmaFreeKB = ReadMeminfoKB("CmaFree");
         long cmaTotalKB = ReadMeminfoKB("CmaTotal");
