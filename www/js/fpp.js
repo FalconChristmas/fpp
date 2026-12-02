@@ -1744,9 +1744,10 @@ function ConfirmOSPasswordEnable () {
 
 	if ((value == '1' && password == '') || value == '0') {
 		$('#osPassword').val('falcon');
+		//One save carries the seeded credential - the verification holds the same
+		//value and must not go through a second save (and backup) of its own.
 		window['osPasswordChanged']();
 		$('#osPasswordVerify').val('falcon');
-		window['osPasswordVerifyChanged']();
 		password = 'falcon';
 	}
 
@@ -1765,7 +1766,9 @@ function CheckOSPassword () {
 
 	if (password == passwordVerify) {
 		if (ValidatePassword(password)) {
-			window['osPasswordVerifyChanged']();
+			//The password and its verification are one credential, and a single
+			//save is what applies it - writing the verification as well would put
+			//the same change through the backup path twice.
 			window['osPasswordChanged']();
 		}
 	} else {
@@ -1780,7 +1783,9 @@ function CheckOSPasswordVerify () {
 
 	if (password == passwordVerify) {
 		if (ValidatePassword(password)) {
-			window['osPasswordVerifyChanged']();
+			//The verification can only be valid alongside the password, which holds
+			//the credential - and a valid agreeing pair is the state worth saving,
+			//once, through the credential's own save.
 			window['osPasswordChanged']();
 		}
 	} else {
