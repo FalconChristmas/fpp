@@ -171,10 +171,11 @@ function readCapes($cd, $capes)
     }
 
     // ---- Port testing -------------------------------------------------
-    // The Testing dropdown lights every port unless some ports are ticked in
-    // the first column; then only those show the test and the others keep
-    // their normal data (fppd's Output Specific test takes a "ports" list).
-    // Ticking or unticking while a test runs updates it in place.
+    // The Testing dropdown lights the ports ticked in the Test column (the
+    // last one); the others keep their normal data (fppd's Output Specific
+    // test takes a "ports" list).  Choosing a pattern with nothing ticked
+    // ticks every port, so the boxes always show what is lit.  Ticking or
+    // unticking while a test runs updates it in place.
 
     // Ticked ports that are on screen (an expansion that is turned off hides
     // its rows, and its ticks do not count), 0-based, ascending.
@@ -245,17 +246,18 @@ function readCapes($cd, $capes)
             ['BBB Pixel Strings', 'DPI Pixels'].indexOf(String(tm.outputs)) === -1) {
             return;
         }
-        var ports = Array.isArray(tm.ports) ? tm.ports.map(Number) : [];
+        // a test with no "ports" list lights every port
+        var ports = Array.isArray(tm.ports) ? tm.ports.map(Number) : null;
         $('#PixelString .pixelTestPort').each(function () {
-            $(this).prop('checked', ports.indexOf(parseInt($(this).attr('data-port'))) !== -1);
+            $(this).prop('checked', ports === null || ports.indexOf(parseInt($(this).attr('data-port'))) !== -1);
         });
         UpdatePixelTestPortAll();
     }
 
     // fromTicks: re-issued because the ticks changed.  Unticking the last
-    // port then lights nothing, rather than jumping to every port, which is
-    // what walking the ports one at a time needs.  Choosing a pattern with
-    // nothing ticked still tests every port, as it always has.
+    // port then lights nothing, as the boxes show.  Choosing a pattern with
+    // nothing ticked ticks every port first: it tests every port, as it
+    // always has, and the boxes now say so.
     function SetPixelTestPattern(fromTicks) {
         clearTimeout(pixelTestPortsTimer);
         pixelTestPortsTimer = null;
@@ -271,6 +273,16 @@ function readCapes($cd, $capes)
 
             var args = ["2000", "Output Specific", outputType, val];
             var ports = GetPixelTestPorts();
+            if (!ports.length && fromTicks !== true) {
+                $('#PixelString .pixelTestPort').each(function () {
+                    if ($(this).closest('tr').css('display') != 'none') {
+                        $(this).prop('checked', true);
+                    }
+                });
+                UpdatePixelTestPortAll();
+                // sent without a list: every port, as before ticks existed
+                // (and the status reports no list, which ticks them all)
+            }
             if (ports.length || fromTicks === true) {
                 args.push(JSON.stringify({ ports: ports }));
             }
@@ -574,13 +586,6 @@ function readCapes($cd, $capes)
         if (groupCount == 0) {
             groupCount = 1;
         }
-        // One test tick box per physical port: on its first string row, and
-        // not again on a smart receiver's B-F rows (they share the port).
-        result += "<td class='pixelTestPortCell'>";
-        if (!sid && !oid) {
-            result += "<input type='checkbox' class='form-check-input pixelTestPort' data-port='" + port + "' aria-label='Test port " + hwLabel + "' onchange='PixelTestPortsChanged();'>";
-        }
-        result += "</td>";
         if (sid) {
             result += "<td>&nbsp;<span data-bs-html='true' class='vsPortLabel d-none'>" + hwLabel + "" + portPfx + ")</span></td>";
             result += "<td class='pixelProtocolCell'><input type='hidden' class='vsProtocol' value='" + protocol + "'></td>";
@@ -610,6 +615,14 @@ function readCapes($cd, $capes)
         result += "<td><input type='number' class='vsZigZag' size='3' value='" + zigZag + "' min='0' max='1600' onkeypress='preventNonNumericalInput(event)'></td>";
         result += pixelOutputTableInputBrightness(brightness);
         result += "<td><input type='number' class='vsGamma' size='3' value='" + gamma + "' min='0.1' max='5.0' step='0.01'></td>";
+        // One test tick box per physical port, in the last column (beside the
+        // Testing dropdown above the table): on its first string row, and not
+        // again on a smart receiver's B-F rows (they share the port).
+        result += "<td class='pixelTestPortCell text-center'>";
+        if (!sid && !oid) {
+            result += "<input type='checkbox' class='form-check-input pixelTestPort' data-port='" + port + "' aria-label='Test port " + hwLabel + "' title='Test this port' onchange='PixelTestPortsChanged();'>";
+        }
+        result += "</td>";
         result += "</tr>\n";
 
         return result;
@@ -2031,7 +2044,7 @@ function readCapes($cd, $capes)
                                         expansionType = 0;
                                     }
                                 }
-                                str += "<tr><td colSpan='3'><hr></td>";
+                                str += "<tr><td colSpan='2'><hr></td>";
                                 // hidden along with the Protocol column, so the
                                 // select stays under Description either way
                                 str += "<td class='pixelProtocolCell'></td>";
@@ -2042,7 +2055,7 @@ function readCapes($cd, $capes)
                                 str += "<option value='-1'" + (expansionType == -1 ? " selected" : "") + ">None</option>";
                                 str += "<option value='0'" + (expansionType == 0 ? " selected" : "") + ">Standard</option>";
                                 str += "<option value='1'" + (expansionType == 1 ? " selected" : "") + ">Differential</option>";
-                                str += "</select></td><td colSpan='11'><hr></td>";
+                                str += "</select></td><td colSpan='12'><hr></td>";
                                 str += "</tr>";
                                 if (expansionType == -1) {
                                     expansions.push(o);
@@ -3206,7 +3219,7 @@ function readCapes($cd, $capes)
                             <option value='6'>Blue Fade</option>
                             <option value='7'>White Fade</option>
                         </select>
-                        <small id='PixelTestPortsNote' class='text-muted ms-1' title='Only the ticked ports show the test. Untick them all to test every port.'></small>
+                        <small id='PixelTestPortsNote' class='text-muted ms-1' title='Only the ticked ports show the test.'></small>
                     </div>
                 </div>
             </div>
@@ -3257,7 +3270,6 @@ function readCapes($cd, $capes)
                             <table id='PixelString' class='fppSelectableRowTable fppStickyTheadTable'>
                                 <thead>
                                     <tr>
-                                        <th class='pixelTestPortCell' title='Ports to test. With none ticked, Testing lights every port.'><input type='checkbox' class='form-check-input' id='PixelTestPortAll' aria-label='Test all ports' onchange='PixelTestPortAllChanged();'></th>
                                         <th>Port</th>
                                         <th class='pixelProtocolCell'>Protocol</th>
                                         <th class='pixelVStringCell'>&nbsp;</th>
@@ -3273,6 +3285,7 @@ function readCapes($cd, $capes)
                                         <th>Zig<br>Zag</th>
                                         <th>Bright-<br>ness</th>
                                         <th>Gamma</th>
+                                        <th class='pixelTestPortCell' title='Ports to test. Choosing a Testing pattern with none ticked ticks them all.'>Test<br><input type='checkbox' class='form-check-input' id='PixelTestPortAll' aria-label='Test all ports' onchange='PixelTestPortAllChanged();'></th>
                                     </tr>
                                 </thead>
                                 <tbody>
