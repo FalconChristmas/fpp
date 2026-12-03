@@ -729,6 +729,108 @@ std::string sanitizeMediaName(std::string mediaName) {
 }
 
 /*
+ * The one-entry playlist a bare sequence or media name plays (Start/Insert
+ * Playlist accept those as well as saved playlists), into root, and the
+ * file it plays into *path.  False for any other name: a saved playlist.
+ * warn reports an fseq whose media can't be found; the prepare-ahead for an
+ * insert passes false and leaves that to the load when the insert starts.
+ */
+static bool GeneratedPlaylistJSON(const std::string& tmpFilename, Json::Value& root, std::string* path, bool warn) {
+    if (endsWith(tmpFilename, ".fseq")) {
+        std::string seqFile = FPP_DIR_SEQUENCE("/" + tmpFilename);
+        if (path)
+            *path = seqFile;
+
+        root["name"] = tmpFilename;
+        root["repeat"] = 0;
+        root["loopCount"] = 0;
+
+        std::string mediaName;
+        FSEQFile* src = FSEQFile::openFSEQFile(seqFile);
+        if (src && !src->getVariableHeaders().empty()) {
+            for (auto& head : src->getVariableHeaders()) {
+                if ((head.code[0] == 'm') && (head.code[1] == 'f')) {
+                    const auto& data = head.getData();
+                    if (data.empty()) {
+                        continue;
+                    }
+                    const char* d = (const char*)data.data();
+                    size_t len = strnlen(d, data.size());
+                    if (len == 0) {
+                        continue;
+                    }
+                    std::string raw(d, len);
+                    size_t pos = raw.find_last_of("/\\");
+                    if (pos == std::string::npos) {
+                        mediaName = raw;
+                    } else {
+                        mediaName = raw.substr(pos + 1);
+                    }
+                    std::string tmpMedia = sanitizeMediaName(mediaName);
+                    if (tmpMedia == "" && warn) {
+                        std::string w = "fseq \"" + tmpFilename + "\" lists a media file of \"" + mediaName + "\" but it can not be found";
+
+                        WarningHolder::AddWarningTimeout(60, 24, w);
+                        LogDebug(VB_PLAYLIST, "%s\n", w.c_str());
+                    }
+                    // Set the Media to the correct name
+                    mediaName = tmpMedia;
+                }
+            }
+        }
+
+        if (src)
+            delete src;
+
+        Json::Value mp(Json::arrayValue);
+        Json::Value pe;
+        if (mediaName.empty()) {
+            pe["type"] = "sequence";
+            LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s\n", tmpFilename.c_str());
+        } else {
+            pe["type"] = "both";
+            pe["mediaName"] = mediaName;
+            LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s/%s\n", tmpFilename.c_str(), mediaName.c_str());
+        }
+
+        pe["enabled"] = 1;
+        pe["playOnce"] = 0;
+        pe["sequenceName"] = tmpFilename;
+        pe["videoOut"] = "--Default--";
+
+        mp.append(pe);
+        root["mainPlaylist"] = mp;
+        return true;
+    }
+
+    std::string ext = GetFileExtension(tmpFilename);
+    if (IsExtensionAudio(ext) || IsExtensionVideo(ext)) {
+        if (path)
+            *path = IsExtensionAudio(ext) ? FPP_DIR_MUSIC("/" + tmpFilename) : FPP_DIR_VIDEO("/" + tmpFilename);
+
+        root["name"] = tmpFilename;
+        root["repeat"] = 0;
+        root["loopCount"] = 0;
+
+        Json::Value mp(Json::arrayValue);
+        Json::Value pe;
+
+        pe["type"] = "media";
+        pe["mediaName"] = tmpFilename;
+
+        LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s\n", tmpFilename.c_str());
+
+        pe["enabled"] = 1;
+        pe["playOnce"] = 0;
+        pe["videoOut"] = "--Default--";
+        mp.append(pe);
+        root["mainPlaylist"] = mp;
+        return true;
+    }
+    return false;
+}
+
+/*
  *
  */
 int Playlist::Load(const std::string& filename) {
@@ -749,104 +851,12 @@ int Playlist::Load(const std::string& filename) {
 
         // Whether this load synthesizes a one-entry playlist from a bare
         // media file rather than loading a saved .json playlist.  Captured
-        // here from the branch taken (a saved playlist could itself be named
-        // "something.fseq", so the filename alone cannot decide below).
-        bool generated = false;
-        if (endsWith(tmpFilename, ".fseq")) {
-            generated = true;
-            m_filename = FPP_DIR_SEQUENCE("/" + tmpFilename);
-
-            root["name"] = tmpFilename;
-            root["repeat"] = 0;
-            root["loopCount"] = 0;
-
-            std::string mediaName;
-            FSEQFile* src = FSEQFile::openFSEQFile(m_filename);
-            if (src && !src->getVariableHeaders().empty()) {
-                for (auto& head : src->getVariableHeaders()) {
-                    if ((head.code[0] == 'm') && (head.code[1] == 'f')) {
-                        const auto& data = head.getData();
-                        if (data.empty()) {
-                            continue;
-                        }
-                        const char* d = (const char*)data.data();
-                        size_t len = strnlen(d, data.size());
-                        if (len == 0) {
-                            continue;
-                        }
-                        std::string raw(d, len);
-                        size_t pos = raw.find_last_of("/\\");
-                        if (pos == std::string::npos) {
-                            mediaName = raw;
-                        } else {
-                            mediaName = raw.substr(pos + 1);
-                        }
-                        std::string tmpMedia = sanitizeMediaName(mediaName);
-                        if (tmpMedia == "") {
-                            std::string warn = "fseq \"" + tmpFilename + "\" lists a media file of \"" + mediaName + "\" but it can not be found";
-
-                            WarningHolder::AddWarningTimeout(60, 24, warn);
-                            LogDebug(VB_PLAYLIST, "%s\n", warn.c_str());
-                            mediaName = "";
-                        }
-                        // Set the Media to the correct name
-                        mediaName = tmpMedia;
-                    }
-                }
-            }
-
-            if (src)
-                delete src;
-
-            Json::Value mp(Json::arrayValue);
-            Json::Value pe;
-            if (mediaName.empty()) {
-                pe["type"] = "sequence";
-                LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s\n", tmpFilename.c_str());
-            } else {
-                pe["type"] = "both";
-                pe["mediaName"] = mediaName;
-                LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s/%s\n", tmpFilename.c_str(), mediaName.c_str());
-            }
-
-            pe["enabled"] = 1;
-            pe["playOnce"] = 0;
-            pe["sequenceName"] = tmpFilename;
-            pe["videoOut"] = "--Default--";
-
-            mp.append(pe);
-            root["mainPlaylist"] = mp;
-
-        } else {
-            if (IsExtensionAudio(GetFileExtension(tmpFilename)) || IsExtensionVideo(GetFileExtension(tmpFilename))) {
-                generated = true;
-                if (IsExtensionAudio(GetFileExtension(tmpFilename)))
-                    m_filename = FPP_DIR_MUSIC("/" + filename);
-                else
-                    m_filename = FPP_DIR_VIDEO("/" + filename);
-
-                root["name"] = tmpFilename;
-                root["repeat"] = 0;
-                root["loopCount"] = 0;
-
-                Json::Value mp(Json::arrayValue);
-                Json::Value pe;
-
-                pe["type"] = "media";
-                pe["mediaName"] = tmpFilename;
-
-                LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s\n", tmpFilename.c_str());
-
-                pe["enabled"] = 1;
-                pe["playOnce"] = 0;
-                pe["videoOut"] = "--Default--";
-                mp.append(pe);
-                root["mainPlaylist"] = mp;
-
-            } else {
-                m_filename = FPP_DIR_PLAYLIST("/" + filename + ".json");
-                root = LoadJSON(m_filename);
-            }
+        // here from how the name was loaded (a saved playlist could itself be
+        // named "something.fseq", so the filename alone cannot decide below).
+        bool generated = GeneratedPlaylistJSON(tmpFilename, root, &m_filename, true);
+        if (!generated) {
+            m_filename = FPP_DIR_PLAYLIST("/" + filename + ".json");
+            root = LoadJSON(m_filename);
         }
         int rc = Load(root);
         // NB: Load(Json) runs Cleanup() first, which resets
@@ -1890,7 +1900,12 @@ void Playlist::PrepareInsertedPlaylist() {
         m_status == FPP_STATUS_STOPPING_NOW) {
         return;
     }
-    Json::Value root = LoadJSON(FPP_DIR_PLAYLIST("/" + m_insertedPlaylist + ".json"));
+    // A bare sequence or media name plays a playlist made on the fly (see
+    // Load()); there is no playlist file to read for it.
+    Json::Value root;
+    if (!GeneratedPlaylistJSON(m_insertedPlaylist, root, nullptr, false)) {
+        root = LoadJSON(FPP_DIR_PLAYLIST("/" + m_insertedPlaylist + ".json"));
+    }
     if (!root.isObject() || PlaylistRandomSetting(root.get("random", 0)) > 0) {
         return;
     }
