@@ -5121,10 +5121,34 @@ function GeneratePipeWireInputGroupsConfig($inputGroups, $outputGroups)
                 if (empty($sourceTarget))
                     continue;
             } elseif ($mbrType === 'aes67_receive') {
-                $instanceId = isset($mbr['instanceId']) ? $mbr['instanceId'] : '';
-                if (empty($instanceId))
+                $aesInstId = isset($mbr['instanceId']) ? intval($mbr['instanceId']) : 0;
+                if ($aesInstId <= 0)
                     continue;
-                $sourceTarget = $instanceId;
+                // Resolve instance ID to PipeWire node name.  fppd publishes the
+                // receive stream as aes67_<slug>_recv (AES67Manager::SafeNodeName);
+                // the bare instance ID is not a node name.
+                $aesCfgFile = $settings['mediaDirectory'] . "/config/pipewire-aes67-instances.json";
+                $sourceTarget = '';
+                if (file_exists($aesCfgFile)) {
+                    $aesCfg = json_decode(file_get_contents($aesCfgFile), true);
+                    if ($aesCfg && isset($aesCfg['instances'])) {
+                        foreach ($aesCfg['instances'] as $ai) {
+                            if (isset($ai['id']) && intval($ai['id']) === $aesInstId && !empty($ai['enabled'])) {
+                                // Slug the raw name so it matches SafeNodeName() byte for byte.
+                                $aesRawName = isset($ai['name']) ? strval($ai['name']) : '';
+                                $sourceTarget = 'aes67_' . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($aesRawName)) . '_recv';
+                                if (empty($mbrName)) {
+                                    $mbrName = PwConfSanitize($aesRawName) . ' (AES67)';
+                                    $loopbackName = "fpp_loopback_ig{$groupId}_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($mbrName));
+                                    $loopbackDesc = "$mbrName → $groupName";
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (empty($sourceTarget))
+                    continue;
             } elseif ($mbrType === 'opus_rtp_receive') {
                 $opusInstId = isset($mbr['instanceId']) ? intval($mbr['instanceId']) : 0;
                 if ($opusInstId <= 0)
