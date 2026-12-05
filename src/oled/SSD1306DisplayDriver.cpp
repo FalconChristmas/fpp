@@ -68,11 +68,21 @@ static void waitForI2CDevice(const char* path) {
 }
 
 bool SSD1306DisplayDriver::initialize(int& i2cBus) {
-    waitForI2CDevice(I2C_DEV_PATH);
-    if (init_i2c_dev2(I2C_DEV_PATH, SSD1306_OLED_ADDR) != 0) {
-        LogErr(VB_GENERAL, "(Main)i2c: could not open %s for the display at 0x%02x\n", I2C_DEV_PATH, SSD1306_OLED_ADDR);
+    std::string path = I2C_DEV_PATH;   // platform default (/dev/i2c-1 on Pi, /dev/i2c-2 on BBB)
+
+    // Optional override from FPP Settings
+    int busOverride = getRawSettingInt("OLED_I2C_Bus", -1);
+    if (busOverride >= 0) {
+        path = "/dev/i2c-" + std::to_string(busOverride);
+        LogInfo(VB_GENERAL, "OLED using configured I2C bus %d (%s)\n", busOverride, path.c_str());
+    }
+
+    waitForI2CDevice(path.c_str());
+    if (init_i2c_dev2(path.c_str(), SSD1306_OLED_ADDR) != 0) {
+        LogErr(VB_GENERAL, "(Main)i2c: could not open %s for the display at 0x%02x\n", path.c_str(), SSD1306_OLED_ADDR);
         return false;
     }
+
     if (ledType && display_Init_seq()) {
 #ifdef PLATFORM_BBB
         // was not able to configure the led on I2C2, lets see if
@@ -99,7 +109,8 @@ bool SSD1306DisplayDriver::initialize(int& i2cBus) {
         return false;
 #endif
     }
-    i2cBus = I2C_DEV_2.i2c_dev_path[strlen(I2C_DEV_2.i2c_dev_path) - 1] - '0';
+
+    i2cBus = path.back() - '0';   // extract bus number from the path we actually used
     setTextSize(1);
     if (ledType == 2 || ledType == 4 || ledType == 6 || ledType == 8 || ledType == 10 || ledType == 35) {
         ::setRotation(2);
