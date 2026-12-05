@@ -32,7 +32,7 @@
 <ul>
     <li><b>Type</b> (dropdown) — The kind of entry. Choices come from <code>playlistEntryTypes.json</code> (deprecated types hidden):
         <b>Sequence and Media</b> (<code>both</code> — default), <b>Sequence Only</b>, <b>Media Only</b>, <b>Pause</b>, <b>Playlist</b> (nest another playlist), <b>FPP Command</b>, <b>Script</b>, <b>Branch</b> (conditional jump), <b>Dynamic</b> (entries from a file/plugin/URL at play time), <b>Image</b> (pixel overlay), <b>URL</b> (GET/POST), and <b>Remap</b> (add/remove channel remaps). The form below changes to match the chosen type.</li>
-    <li><b>Auto-Select Matching Media/Sequence</b> (checkbox, checked) — When you pick a sequence, the matching audio/video with the same base name is auto-selected, and vice versa. It also tries the <code>mf</code> header inside the .fseq via <code>api/sequence/{val}/meta</code>.</li>
+    <li><b>Auto-Select Matching Media/Sequence</b> (checkbox, checked) — When you pick a sequence, the matching audio/video with the same base name is auto-selected, and vice versa. It also tries the <code>mf</code> header inside the .fseq via <code>api/sequence/{val}/meta</code>. Opening <b>Edit</b> on an entry shows what it was saved with: nothing is auto-selected until you change a field, and a media file you pick yourself isn't overwritten.</li>
     <li><b>Hide sequences already in playlist</b> (checkbox) — Filters the sequence dropdown to only files not yet used in this playlist.</li>
 </ul>
 

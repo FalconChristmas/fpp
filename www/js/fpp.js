@@ -4739,6 +4739,12 @@ function AssignPlaylistEditorFPPCommandArgsFromList (row, c) {
 	}
 }
 
+// Set while EditPlaylistEntry() fills the form, so Auto-Select Matching
+// (SequenceChanged/MediaChanged) doesn't replace the entry's saved values.
+var playlistEntryAutoMatchPaused = false;
+// Bumped per sequence-media lookup and on each Edit, so a late reply is ignored.
+var playlistEntryMediaLookup = 0;
+
 function EditPlaylistEntry () {
 	if (!$('#tblPlaylistDetails').find('.playlistSelectedEntry').length) {
 		DialogError(
@@ -4748,8 +4754,16 @@ function EditPlaylistEntry () {
 		return;
 	}
 
-	//$("#playlistEntryProperties").get(0).scrollIntoView();
+	playlistEntryAutoMatchPaused = true;
+	playlistEntryMediaLookup++;
+	try {
+		LoadPlaylistEntryIntoForm();
+	} finally {
+		playlistEntryAutoMatchPaused = false;
+	}
+}
 
+function LoadPlaylistEntryIntoForm () {
 	var row = $('#tblPlaylistDetails').find('.playlistSelectedEntry');
 	var type = $(row).find('.entryType').html();
 	var pet = playlistEntryTypes[type];
