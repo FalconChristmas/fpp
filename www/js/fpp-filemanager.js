@@ -554,9 +554,7 @@ function LoadSequenceFPS () {
 // name as given then with the characters uploads strip removed).
 // Returns the match, false when there is none, or null when it can't tell.
 function FindSequenceMedia (name) {
-	// fppd's regex spelled out in ASCII: JS \w and \s also match Unicode
-	// spaces, which fppd's (and the upload's) strip
-	var clean = name.replace(/[^A-Za-z0-9_ \t\n\v\f\r\-~,;\[\]().]/g, '');
+	var clean = SanitizedMediaName(name);
 	var lname = name.toLowerCase();
 	var lclean = clean.toLowerCase();
 	var caseOnly = false;
@@ -1627,28 +1625,12 @@ function AddFilesToPlaylist (type, files) {
 					duration += (1.0 * seqInfo.NumFrames * seqInfo.StepTime) / 1000;
 				}
 
-				if (
-					seqInfo.hasOwnProperty('variableHeaders') &&
-					seqInfo.variableHeaders.hasOwnProperty('mf')
-				) {
-					var mf = seqInfo.variableHeaders.mf.split(/[\\/]/).pop();
-					if (mediaFiles.hasOwnProperty(mf)) {
-						mediaFile = mf;
-					} else {
-						mf = mf.replace(/\.[^/.]+$/, '');
-						if (mediaFiles.hasOwnProperty(mf + '.mp3')) {
-							mediaFile = mf + '.mp3';
-						} else if (mediaFiles.hasOwnProperty(mf + '.MP3')) {
-							mediaFile = mf + '.MP3';
-						} else if (mediaFiles.hasOwnProperty(mf + '.mp4')) {
-							mediaFile = mf + '.mp4';
-						} else if (mediaFiles.hasOwnProperty(mf + '.MP4')) {
-							mediaFile = mf + '.MP4';
-						}
-					}
-
-					if (mediaFile != '') etype = 'both';
-				}
+				mediaFile = MediaForSequence(
+					files[i],
+					seqInfo.variableHeaders ? seqInfo.variableHeaders.mf : null,
+					Object.keys(mediaFiles)
+				);
+				if (mediaFile != '') etype = 'both';
 			} else if (type == 'Music' || type == 'Videos') {
 				etype = 'media';
 
@@ -1659,8 +1641,8 @@ function AddFilesToPlaylist (type, files) {
 					duration = mediaInfo[files[i]].duration;
 				}
 
-				var sf = files[i].replace(/\.[^/.]+$/, '.fseq');
-				if (sequenceFiles.hasOwnProperty(sf)) {
+				var sf = SequenceForMedia(files[i], Object.keys(sequenceFiles));
+				if (sf != '') {
 					etype = 'both';
 					mediaFile = files[i];
 					files[i] = sf;

@@ -9926,6 +9926,83 @@ function PlayFileInBrowser (dir, file) {
 	});
 }
 
+// A file name without its last extension.
+function PlaylistFileBaseName (name) {
+	return name.replace(/\.[^./\\]+$/, '');
+}
+
+function PlaylistFileExt (name) {
+	var i = name.lastIndexOf('.');
+	return i < 0 ? '' : name.substring(i + 1).toLowerCase();
+}
+
+// The extensions fppd plays (AUDIO_EXTS and VIDEO_EXTS in mediaoutput.cpp).
+var PLAYLIST_MEDIA_EXTS = [
+	'mp3', 'ogg', 'm4a', 'm4p', 'wav', 'au', 'wma', 'flac', 'aac',
+	'mp4', 'avi', 'mov', 'mkv', 'mpg', 'mpeg'
+];
+
+// A media file name as an upload stores it, and as fppd looks for it: keeps
+// ASCII letters, digits, whitespace and _-~,;[](). (JS \w and \s would also
+// keep Unicode, which fppd's regex doesn't).
+function SanitizedMediaName (name) {
+	return name.replace(/[^A-Za-z0-9_ \t\n\v\f\r\-~,;\[\]().]/g, '');
+}
+
+// Auto-matching of sequences and media, for the playlist editor and File
+// Manager's Add To Playlist. The media a sequence names in its 'mf' header (a
+// path, as xLights writes it) first, as named and then as an upload stores
+// it; then a media file with that name or the sequence's and any extension
+// fppd plays. Names are compared case-sensitively: a case-only match, which
+// Sequence Info accepts on an exFAT media partition, isn't paired.
+function MediaForSequence (sequence, mf, mediaNames) {
+	var bases = [];
+	mf = typeof mf === 'string' ? mf.split(/[\\/]/).pop() : '';
+	if (mf != '') {
+		var clean = SanitizedMediaName(mf);
+		if (mediaNames.indexOf(mf) >= 0) return mf;
+		if (clean != '' && mediaNames.indexOf(clean) >= 0) return clean;
+		bases.push(PlaylistFileBaseName(mf), PlaylistFileBaseName(clean));
+	}
+	bases.push(PlaylistFileBaseName(sequence));
+	for (var b = 0; b < bases.length; b++) {
+		if (bases[b] == '') continue;
+		var found = mediaNames.filter(function (name) {
+			return (
+				PlaylistFileBaseName(name) == bases[b] &&
+				PLAYLIST_MEDIA_EXTS.indexOf(PlaylistFileExt(name)) >= 0
+			);
+		});
+		if (found.length) return found.sort(PlaylistMediaPreference)[0];
+	}
+	return '';
+}
+
+// Several files with the same name: .mp3, then .mp4, then the others by name,
+// so the pick doesn't depend on the order a list is in.
+function PlaylistMediaPreference (a, b) {
+	var rank = function (name) {
+		var i = ['mp3', 'mp4'].indexOf(PlaylistFileExt(name));
+		return i < 0 ? 2 : i;
+	};
+	return rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function SequenceForMedia (media, sequenceNames) {
+	var base = PlaylistFileBaseName(media);
+	if (base == '') return '';
+	for (var i = 0; i < sequenceNames.length; i++) {
+		var name = sequenceNames[i];
+		if (
+			PlaylistFileExt(name) == 'fseq' &&
+			PlaylistFileBaseName(name) == base
+		) {
+			return name;
+		}
+	}
+	return '';
+}
+
 function FileCopyRenameError (data, newFile) {
 	if (data && data.status == 'File exists')
 		return 'A file named "' + EscapeHtml(newFile) + '" already exists. Delete or rename it first.';

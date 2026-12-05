@@ -137,6 +137,10 @@ if (!isset($simplifiedPlaylist)) {
 
     }
 
+    function OptionValues(select) {
+        return $(select + ' option').map(function () { return this.value; }).get();
+    }
+
     function MediaChanged() {
         if ($('#autoSelectMatches').is(':checked') == false)
             return;
@@ -147,15 +151,10 @@ if (!isset($simplifiedPlaylist)) {
         if (value == null) {
             return;
         }
-        value = value.replace(/\.flac|\.ogg|\.mp3|\.mp4|\.mov|\.m4a|\.aac/i, "");
 
-        var seq = document.getElementsByClassName("arg_sequenceName")[0];
-        if (seq) {
-            for (var i = 0; i < seq.length; i++) {
-                if (seq.options[i].value.replace(/\.fseq/i, "") == value)
-                    $('.arg_sequenceName').val(seq.options[i].value);
-            }
-        }
+        var seq = SequenceForMedia(value, OptionValues('.arg_sequenceName'));
+        if (seq != '')
+            $('.arg_sequenceName').val(seq);
     }
 
     function SequenceChanged() {
@@ -169,14 +168,9 @@ if (!isset($simplifiedPlaylist)) {
             return;
         }
 
-        var value = val.replace(/\.fseq/i, "");
-        var media = document.getElementsByClassName("arg_mediaName")[0];
-        if (media) {
-            for (var i = 0; i < media.length; i++) {
-                if (media.options[i].value.replace(/\.ogg|\.mp3|\.mp4|\.mov|\.m4a|\.aac/i, "") == value)
-                    $('.arg_mediaName').val(media.options[i].value);
-            }
-        }
+        var match = MediaForSequence(val, null, OptionValues('.arg_mediaName'));
+        if (match != '')
+            $('.arg_mediaName').val(match);
 
         var lookup = ++playlistEntryMediaLookup;
         var mediaBefore = $('.arg_mediaName').val();
@@ -192,26 +186,11 @@ if (!isset($simplifiedPlaylist)) {
                     $('.arg_mediaName').val() != mediaBefore) {
                     return;
                 }
-                var media = document.getElementsByClassName("arg_mediaName")[0];
-                if ((typeof data["variableHeaders"] === 'object') &&
-                    (typeof data["variableHeaders"]["mf"] === 'string')) {
-                    var mfHeader = data["variableHeaders"]["mf"];
-                    var idx = mfHeader.lastIndexOf("/");
-                    if (idx >= 0) {
-                        mfHeader = mfHeader.substring(idx + 1);
-                    }
-                    idx = mfHeader.lastIndexOf("\\");
-                    if (idx >= 0) {
-                        mfHeader = mfHeader.substring(idx + 1);
-                    }
-
-                    if (media) {
-                        for (var i = 0; i < media.length; i++) {
-                            if (media.options[i].value == mfHeader) {
-                                $('.arg_mediaName').val(media.options[i].value);
-                            }
-                        }
-                    }
+                if (typeof data["variableHeaders"] === 'object') {
+                    var match = MediaForSequence(val, data["variableHeaders"]["mf"],
+                        OptionValues('.arg_mediaName'));
+                    if (match != '')
+                        $('.arg_mediaName').val(match);
                 }
             }
         });
