@@ -293,6 +293,14 @@ function list_plugin_entries($menu)
                     // No branch upgrade or major version (requires OS upgrade) - hide banner
                     $('#upgradeFlag').hide();
                 }
+                // The banner changes the page height, but this check runs
+                // after the pinned toolbar and floating table headers were
+                // measured. Re-measure so their clones don't cover the
+                // buttons at the top of the page (e.g. Add on Command
+                // Presets and Scheduler) until a resize happens to do it.
+                if (typeof refreshStickyLayoutForBanner === 'function') {
+                    refreshStickyLayoutForBanner();
+                }
             });
             </script>
             <div id='updateInProgressFlag' class="alert detract" style="display: none;"><div class="d-flex flex-wrap align-items-center gap-2">
