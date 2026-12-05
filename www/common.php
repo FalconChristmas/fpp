@@ -5641,12 +5641,40 @@ function DoJsonBackupToUSB()
  */
 function GenerateBackupComment($setting_name, $setting_value)
 {
-    $backup_comment = "FPP Settings - ";
+    //Credential settings are announced without their value: the comment is
+    //stored in the backup file and echoed back through the backup lists, and a
+    //password is exactly the sort of value that should not be displayed there.
+    //The verification half of a pair is the confirmation of the same credential,
+    //so the entry names the credential, not the field that happened to fire.
+    $credential_name = $setting_name;
+    if ($setting_name == 'passwordVerify') {
+        $credential_name = 'password';
+    } else if ($setting_name == 'osPasswordVerify') {
+        $credential_name = 'osPassword';
+    }
+
     //Read in the setting JSON file to assist with generating backup comment in relation to what setting was changed
-    $settings_json = json_decode(file_get_contents("./settings.json"), true);
+    $settings_json = json_decode(@file_get_contents(__DIR__ . "/settings.json"), true);
+
+    $is_credential = is_array($settings_json)
+        && isset($settings_json['settings'][$setting_name]['type'])
+        && $settings_json['settings'][$setting_name]['type'] === 'password';
+
+    // Fail safe: unreadable/missing metadata, or a credential-looking name that
+    // isn't declared as type=password, must never leak a value into a comment.
+    if (!$is_credential && preg_match('/pass|psk|pat|secret|token/i', $setting_name)) {
+        $is_credential = true;
+    }
+
+    if ($is_credential) {
+        //The credential's value is deliberately not part of the comment.
+        return "FPP Settings - Setting " . $credential_name . " was set.";
+    }
+
+    $backup_comment = "FPP Settings - ";
     //Try find  the setting name passed via Params in this array
-    if (is_array($settings_json) && array_key_exists($setting_name, $settings_json['settings'])) {
-        if (array_key_exists('description', $settings_json['settings'][$setting_name])) {
+    if (is_array($settings_json) && isset($settings_json['settings'][$setting_name])) {
+        if (isset($settings_json['settings'][$setting_name]['description'])) {
             $settings_description = $settings_json['settings'][$setting_name]['description'];
 
             $backup_comment .= $settings_description . " setting was set to ( " . $setting_value . " ).";
