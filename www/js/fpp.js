@@ -3736,6 +3736,8 @@ function PopulatePlaylistItemDuration (row, editMode) {
 }
 
 function AddPlaylistEntry (mode) {
+	// The form is being saved: a lookup still out must not change it afterwards.
+	playlistEntryMediaLookup++;
 	if (mode && !$('#tblPlaylistDetails').find('.playlistSelectedEntry').length) {
 		DialogError(
 			'No playlist item selected',
