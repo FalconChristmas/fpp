@@ -140,6 +140,8 @@ if (!isset($simplifiedPlaylist)) {
     function MediaChanged() {
         if ($('#autoSelectMatches').is(':checked') == false)
             return;
+        if (playlistEntryAutoMatchPaused)
+            return;
 
         var value = $('.arg_mediaName').val();
         if (value == null) {
@@ -159,6 +161,8 @@ if (!isset($simplifiedPlaylist)) {
     function SequenceChanged() {
         if ($('#autoSelectMatches').is(':checked') == false)
             return;
+        if (playlistEntryAutoMatchPaused)
+            return;
 
         var val = $('.arg_sequenceName').val();
         if (val == null) {
@@ -174,11 +178,20 @@ if (!isset($simplifiedPlaylist)) {
             }
         }
 
+        var lookup = ++playlistEntryMediaLookup;
+        var mediaBefore = $('.arg_mediaName').val();
         $.ajax({
             dataType: "json",
             url: "api/sequence/" + encodeURIComponent(val) + "/meta",
             async: true,
             success: function (data) {
+                // Too late: a newer lookup or a loaded entry replaced this one,
+                // or the sequence or media was picked again meanwhile.
+                if (lookup != playlistEntryMediaLookup ||
+                    $('.arg_sequenceName').val() != val ||
+                    $('.arg_mediaName').val() != mediaBefore) {
+                    return;
+                }
                 var media = document.getElementsByClassName("arg_mediaName")[0];
                 if ((typeof data["variableHeaders"] === 'object') &&
                     (typeof data["variableHeaders"]["mf"] === 'string')) {
