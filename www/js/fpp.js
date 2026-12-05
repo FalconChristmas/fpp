@@ -488,6 +488,19 @@ function common_ViewPortChange () {
 	float_fppStickyThead();
 }
 
+// A global banner can appear well after the page has laid out: menu.inc
+// starts the update-available check on a 500 ms timer, so the pinned toolbar
+// offsets and floatThead's cloned header are measured before the banner
+// pushes the table down. Nothing re-measures then, so the opaque clone sits
+// on top of .tablePageHeader and covers its buttons until the window is
+// resized. Call this after showing or hiding any banner that changes page
+// height (on the next frame, once the new layout has been applied).
+function refreshStickyLayoutForBanner () {
+	requestAnimationFrame(function () {
+		common_ViewPortChange();
+	});
+}
+
 function SetTablePageHeader_ZebraPin () {
 	//console.log('running zebra pin');
 	//if Zebra pin already exists destroy it

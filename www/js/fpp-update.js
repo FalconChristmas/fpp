@@ -33,6 +33,7 @@ var fppUpdateModalOpen = false;
 var fppUpdateModalTimer = null;
 var fppUpdateModalSawCompletion = false;
 var fppUpdateModalFirstLoad = true;
+var fppUpdateMenuBannerVisible = false;
 
 // Called the moment this browser starts an update, so the header icon,
 // banner, and about.php sections react instantly instead of waiting for the
@@ -571,6 +572,21 @@ function FPPUpdate_Render(activity) {
 			$rebuild.remove();
 		} else {
 			$rebuild.show();
+		}
+	}
+
+	// These banners live in the page flow, so showing or hiding one moves the
+	// table under the pinned toolbar and floatThead's clone. Re-measure when
+	// that changes, or the clone covers the toolbar buttons until a resize.
+	// (The update-available banner is refreshed from its own event handler in
+	// menu.inc; this tracks the progress and rebuild banners owned here.)
+	var menuBannerVisible =
+		$('#updateInProgressFlag').is(':visible') ||
+		$('#compileFPPDBanner').is(':visible');
+	if (menuBannerVisible !== fppUpdateMenuBannerVisible) {
+		fppUpdateMenuBannerVisible = menuBannerVisible;
+		if (typeof refreshStickyLayoutForBanner === 'function') {
+			refreshStickyLayoutForBanner();
 		}
 	}
 
