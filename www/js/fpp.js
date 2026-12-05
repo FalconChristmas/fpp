@@ -1718,8 +1718,8 @@ function CheckPassword () {
 			window['passwordChanged']();
 		}
 	} else {
-		//Leave both fields alone so the user can correct whichever one is wrong
-		//without retyping the whole thing. Save/validation will catch mismatches.
+		$('#passwordVerify').val('');
+		$('#passwordVerify').focus();
 	}
 }
 
@@ -1733,8 +1733,8 @@ function CheckPasswordVerify () {
 			window['passwordChanged']();
 		}
 	} else {
-		//Leave both fields alone so the user can correct whichever one is wrong
-		//without retyping the whole thing. Save/validation will catch mismatches.
+		$('#password').val('');
+		$('#password').focus();
 	}
 }
 
@@ -1772,8 +1772,8 @@ function CheckOSPassword () {
 			window['osPasswordChanged']();
 		}
 	} else {
-		//Leave both fields alone so the user can correct whichever one is wrong
-		//without retyping the whole thing. Save/validation will catch mismatches.
+		$('#osPasswordVerify').val('');
+		$('#osPasswordVerify').focus();
 	}
 }
 
@@ -1789,8 +1789,8 @@ function CheckOSPasswordVerify () {
 			window['osPasswordChanged']();
 		}
 	} else {
-		//Leave both fields alone so the user can correct whichever one is wrong
-		//without retyping the whole thing. Save/validation will catch mismatches.
+		$('#osPassword').val('');
+		$('#osPassword').focus();
 	}
 }
 
