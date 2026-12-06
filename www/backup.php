@@ -350,6 +350,8 @@ function doRestore($restore_Area, $restore_Data, $restore_Filepath, $restore_kee
             //Remove the platform key as it's not used for anything yet
             unset($file_contents_decoded['platform']);
             unset($file_contents_decoded['fpp_backup_version']);
+            unset($file_contents_decoded['fpp_version']);
+            unset($file_contents_decoded['fpp_config_version']);
             unset($file_contents_decoded['backup_comment']);
             unset($file_contents_decoded['backup_taken']);
 
@@ -2008,6 +2010,7 @@ function CollectBackupFromFolder($root, $comment)
     }
     $backup_data['backup_comment'] = $comment;
     $backup_data['fpp_backup_version'] = $fpp_backup_format_version;
+    //No fpp_version / fpp_config_version: these files may come from another box, not this one
     $backup_data['backup_taken'] = time();
     //The files as they were, never redacted: an empty password in them is one
     //that player had, not one a backup blanked (see doRestore()'s 'protected').
@@ -2062,6 +2065,14 @@ function performBackup($area = "all", $allowDownload = true, $backupComment = "U
         $tmp_settings_data['backup_trigger_source'] = $backupTriggerSource;
         //Lastly insert the backup system version (moved from doBackupDownload to here)
         $tmp_settings_data['fpp_backup_version'] = $fpp_backup_format_version;
+        //Where these settings came from: the exact FPP build and its config version. Added after the 10.5
+        //release, for future use - nothing reads them yet, and older backups don't have them, so a missing
+        //value means "unknown", never "current"
+        $tmp_settings_data['fpp_version'] = getFPPVersion();
+        $config_version = collectFppConfigVersion();
+        if (!is_null($config_version)) {
+            $tmp_settings_data['fpp_config_version'] = $config_version;
+        }
         //Add the current UNIX epoc time, representing the time the backup as taken, may make it easier in the future to calculate when the backup was taken
         $tmp_settings_data['backup_taken'] = time();
 
@@ -2589,6 +2600,21 @@ function preventPromptUserBrowserDownloadBackup()
  * Extracts the FPP Major version
  * @return array|mixed|string|string[]
  */
+/**
+ * This box's config version (/etc/fpp/config_version: the last upgrade/<n> script applied), or null if unknown
+ *
+ * @return int|null
+ */
+function collectFppConfigVersion()
+{
+    $file = "/etc/fpp/config_version";
+    if (!is_readable($file)) {
+        return null;
+    }
+    $version = trim(file_get_contents($file));
+    return ctype_digit($version) ? intval($version) : null;
+}
+
 function collectFppMajorVersion()
 {
     //First try get the FPP version and break it down so we can get the major version
