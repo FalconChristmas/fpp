@@ -1597,11 +1597,14 @@ function readCapes($cd, $capes)
         return false;
     }
     function SupportsFalconV4SmartReceivers(subType) {
-        // send-only config packets work on any BBShiftString or BBB48String cape
+        // send-only config packets work on any BBShiftString or BBB48String cape.
+        // BBB48String capes' string configs leave "driver" out (it is the default
+        // driver), so fall back to that default rather than requiring the key.
         var subType = GetPixelStringCapeFileName();
         var val = KNOWN_CAPES[subType];
-        if (val && val.hasOwnProperty("driver")) {
-            return val["driver"] == "BBShiftString" || val["driver"] == "BBB48String";
+        if (val) {
+            var driver = val["driver"] || DEFAULT_STRING_DRIVER;
+            return driver == "BBShiftString" || driver == "BBB48String";
         }
         return false;
     }
