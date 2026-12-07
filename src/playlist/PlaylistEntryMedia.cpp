@@ -76,6 +76,7 @@ PlaylistEntryMedia::~PlaylistEntryMedia() {
         std::lock_guard<std::mutex> lock(m_mediaOutputLock);
         out = m_mediaOutput;
         m_mediaOutput = nullptr;
+        m_hasMediaOutput = false;
     }
     delete out;
 }
@@ -309,6 +310,7 @@ int PlaylistEntryMedia::StartPlaying(void) {
         // are holding m_playlistMutex.  Same rationale as CloseMediaOutput.
         MediaOutputBase* failed = m_mediaOutput;
         m_mediaOutput = 0;
+        m_hasMediaOutput = false;
         lock.unlock();
         delete failed;
         FinishPlay();
@@ -417,15 +419,12 @@ uint64_t PlaylistEntryMedia::GetElapsedMS() {
     if (paused >= 0) {
         return paused;
     }
-    // The output can be deleted by CloseMediaOutput() on another thread, so
-    // only test the pointer under its lock -- the fields come from the status
-    // snapshot below, exactly as GetConfig() does.
-    bool hasMediaOutput;
-    {
-        std::lock_guard<std::mutex> lock(m_mediaOutputLock);
-        hasMediaOutput = (m_mediaOutput != nullptr);
-    }
-    if (!hasMediaOutput) {
+    // Not m_mediaOutputLock: this is called with it held, from inside
+    // Process(), by a timecode plugin asking for the playlist position, and
+    // the lock is not recursive (issue #3245).  The output itself isn't
+    // touched -- the fields come from the status snapshot below -- so
+    // whether there is one is all that is needed.
+    if (!m_hasMediaOutput.load()) {
         return 0;
     }
     MediaOutputStatus status;
@@ -579,6 +578,7 @@ int PlaylistEntryMedia::OpenMediaOutput(void) {
     {
         std::lock_guard<std::mutex> lock(m_mediaOutputLock);
         m_mediaOutput = out;
+        m_hasMediaOutput = true;
     }
 
     LogDebug(VB_PLAYLIST, "PlaylistEntryMedia::OpenMediaOutput() - Complete\n");
@@ -609,6 +609,7 @@ int PlaylistEntryMedia::CloseMediaOutput(void) {
     // same duration.
     MediaOutputBase* out = m_mediaOutput;
     m_mediaOutput = NULL;
+    m_hasMediaOutput = false;
     lock.unlock();
 
     if (multiSync->isMultiSyncEnabled())
@@ -704,17 +705,11 @@ Json::Value PlaylistEntryMedia::GetConfig(void) {
     result["mediaFilename"] = m_mediaFilename;
     result["streamSlot"] = m_streamSlot;
 
-    // Only need the pointer's non-null-ness here (the actual fields come
-    // from the already-copied "status" above), but the pointer itself can
-    // be deleted concurrently by CloseMediaOutput(), so check it under the
-    // lock rather than dereferencing/testing it unguarded.
-    bool hasMediaOutput;
-    {
-        std::lock_guard<std::mutex> lock(m_mediaOutputLock);
-        hasMediaOutput = (m_mediaOutput != nullptr);
-    }
-
-    if (hasMediaOutput) {
+    // Only whether there is an output: the fields come from the status
+    // copied above.  Not m_mediaOutputLock, for the reason GetElapsedMS()
+    // gives: a plugin's sync hook asking for the playlist's info runs inside
+    // Process(), which holds it (issue #3245).
+    if (m_hasMediaOutput.load()) {
         result["status"] = status.status.load();
         result["secondsElapsed"] = status.secondsElapsed;
         result["subSecondsElapsed"] = status.subSecondsElapsed;
@@ -808,6 +803,7 @@ void PlaylistEntryMedia::Resume() {
             WarningHolder::AddWarningTimeout(60, 30, "Could not start media " + m_mediaOutput->m_mediaFilename);
             failed = m_mediaOutput;
             m_mediaOutput = nullptr;
+            m_hasMediaOutput = false;
         }
 
         // Whether Start() above succeeded or failed, the pause is over:
