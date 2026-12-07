@@ -599,7 +599,7 @@ int main(int argc, char* argv[]) {
             TrimWhiteSpace(a);
             if (a.starts_with("active") || e.starts_with("enabled")) {
                 std::string iface = argv[2];
-                if (FindTetherWIFIAdapater() != iface && !iface.starts_with("usb") && !iface.starts_with("lo") && waitForInterfacesUp(10)) {
+                if (FindTetherWIFIAdapater() != iface && !iface.starts_with("usb") && !iface.starts_with("lo") && !isVPNTunnelInterface(iface) && waitForInterfacesUp(10)) {
                     exec("rm -f /etc/systemd/network/10-" + FindTetherWIFIAdapater() + ".network");
                     exec("rm -f " + FPP_MEDIA_DIR + "/tmp/wifi-*.ascii");
                     exec("systemctl stop hostapd.service");

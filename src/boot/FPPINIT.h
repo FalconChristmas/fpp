@@ -109,6 +109,15 @@ void handleRebootActions();
 // Networking (defined in FPPINIT_Network.cpp)
 // ---------------------------------------------------------------------------
 std::string FindTetherWIFIAdapater();
+// True for a virtual VPN/overlay tunnel interface (Tailscale/Headscale
+// "tailscale*", generic WireGuard "wg*", ZeroTier "zt*", NetBird "wt*", plain
+// "tun*"). Such an interface keeps an address whenever its client is running,
+// even with no real uplink -- a Tailscale CGNAT 100.64/10 address, say, sits on
+// tailscale0 when the box has fallen off the network entirely -- so the
+// fallback-AP (tethering) logic must not treat one as a live connection.
+// Matched by name, not address range: an ISP can legitimately hand out
+// 100.64/10 via carrier-grade NAT on a real uplink.
+bool isVPNTunnelInterface(const std::string& nm);
 void setupNetwork(bool fullReload = false);
 void consumePendingDhcpLeaseReset();
 void handleBootDelay();
