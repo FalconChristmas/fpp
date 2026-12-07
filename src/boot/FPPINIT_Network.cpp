@@ -721,6 +721,16 @@ static bool isUpstreamAddress(const std::string& addr) {
     return !startsWith(addr, "169.254.") && addr != "192.168.6.2" && addr != "192.168.7.2" && addr != "192.168.8.1";
 }
 
+// A virtual VPN/overlay tunnel interface carries an address as long as its
+// client runs, independent of whether any real uplink exists, so it must not
+// count as a live network connection when deciding the fallback AP. See the
+// declaration in FPPINIT.h for why this is matched by name, not address range.
+bool isVPNTunnelInterface(const std::string& nm) {
+    return startsWith(nm, "tailscale") || startsWith(nm, "tun") ||
+           startsWith(nm, "wg") || startsWith(nm, "zt") ||
+           startsWith(nm, "wt");
+}
+
 // Check if there are any network interfaces that could potentially receive NTP time
 // Returns true if there's at least one interface with a "real" IP address that could reach NTP servers
 // Excludes loopback, USB gadget, and tethering interfaces
@@ -1504,7 +1514,7 @@ void maybeEnableTethering() {
                 continue;
             }
             std::string nm = ifa->ifa_name;
-            if (startsWith(nm, "usb") || startsWith(nm, "lo")) {
+            if (startsWith(nm, "usb") || startsWith(nm, "lo") || isVPNTunnelInterface(nm)) {
                 continue;
             }
             if (ifa->ifa_addr->sa_family == AF_INET) { // check it is IP4
