@@ -107,6 +107,9 @@ private:
     MediaOutputStatus* m_slotStatus; // per-slot status pointer
     MediaOutputBase* m_mediaOutput;
     std::mutex m_mediaOutputLock;
+    // m_mediaOutput != nullptr, written under m_mediaOutputLock and read without it
+    // by getters a MultiSync plugin hook re-enters from inside Process() (#3245).
+    std::atomic<bool> m_hasMediaOutput{ false };
 
     std::atomic<uint64_t> m_duration;
 
