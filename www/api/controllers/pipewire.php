@@ -2404,7 +2404,17 @@ function InputGroupRoutingNodeName($ig)
 // An fppd stream that fans out to several buses has one per bus, named by its
 // source; one that feeds a single bus has none (it connects straight to the
 // bus), and the name then matches nothing in the graph.
-// KEEP IN SYNC with GeneratePipeWireInputGroupsConfig().
+//
+// This is the one place the name is derived.  GeneratePipeWireInputGroupsConfig()
+// emits it, and every lookup -- the volume and mute APIs, the level restore,
+// the status view and the control facade -- calls this, so they cannot drift.
+// It is built from the member's own saved fields only, never from the
+// AES67/Opus RTP/VBAN instance a member points at: every caller has the member
+// record, and renaming an instance must not rename the loopback its saved
+// levels are set on.  The name is sanitized the way the generator sanitizes its
+// whole input, so a quote or backslash in it slugs the same on both sides.
+// KEEP IN SYNC with restoreInputGroupSendAndPathLevels() in
+// src/boot/FPPINIT_Audio.cpp, which mirrors it in C++.
 function InputGroupMemberLoopbackName($groupId, $mbr, $memberIndex)
 {
     if ((isset($mbr['type']) ? $mbr['type'] : '') === 'fppd_stream') {
@@ -2412,7 +2422,7 @@ function InputGroupMemberLoopbackName($groupId, $mbr, $memberIndex)
     } else {
         $slug = isset($mbr['name']) ? $mbr['name'] : "Member $memberIndex";
     }
-    return "fpp_loopback_ig{$groupId}_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($slug));
+    return "fpp_loopback_ig{$groupId}_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower(PwConfSanitize(strval($slug))));
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2980,13 +2990,7 @@ function PipeWireEntityStates($nodes, $targets)
         if (isset($ig['members'])) {
             foreach ($ig['members'] as $idx => $mbr) {
                 $mbrType = isset($mbr['type']) ? $mbr['type'] : '';
-                if ($mbrType === 'fppd_stream') {
-                    $sourceId = isset($mbr['sourceId']) ? $mbr['sourceId'] : 'fppd_stream_1';
-                    $slug = preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($sourceId));
-                } else {
-                    $slug = preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower(isset($mbr['name']) ? $mbr['name'] : "Member $idx"));
-                }
-                $loopback = "fpp_loopback_ig{$igId}_{$slug}";
+                $loopback = InputGroupMemberLoopbackName($igId, $mbr, $idx);
                 $state = null;
                 foreach (array($loopback, "output.$loopback", "input.$loopback") as $cand) {
                     if (isset($nodes[$cand])) {
@@ -5062,8 +5066,7 @@ function GeneratePipeWireInputGroupsConfig($inputGroups, $outputGroups)
                 // Create a loopback that captures the tee's monitor and
                 // plays into this input group's combine-stream.
                 $teeName = "fpp_tee_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($sourceId));
-                $streamSlug = preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($sourceId));
-                $loopbackName = "fpp_loopback_ig{$groupId}_{$streamSlug}";
+                $loopbackName = InputGroupMemberLoopbackName($groupId, $mbr, $mi);
                 $loopbackDesc = "$mbrName → $groupName";
 
                 $volume = isset($mbr['volume']) ? floatval($mbr['volume']) / 100.0 : 1.0;
@@ -5095,8 +5098,12 @@ function GeneratePipeWireInputGroupsConfig($inputGroups, $outputGroups)
                 continue;
             }
 
-            $loopbackName = "fpp_loopback_ig{$groupId}_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($mbrName));
-            $loopbackDesc = "$mbrName → $groupName";
+            // The node name every level lookup derives the same way.  An
+            // unnamed AES67/Opus RTP/VBAN member is labelled after its instance
+            // below, in the description only: the name stays the one
+            // InputGroupMemberLoopbackName() gives, or no lookup would find it.
+            $loopbackName = InputGroupMemberLoopbackName($groupId, $mbr, $mi);
+            $mbrLabel = strval($mbrName);
 
             // Determine the source node target
             $sourceTarget = '';
@@ -5131,19 +5138,24 @@ function GeneratePipeWireInputGroupsConfig($inputGroups, $outputGroups)
                 $sourceTarget = '';
                 if (file_exists($aesCfgFile)) {
                     $aesCfg = json_decode(file_get_contents($aesCfgFile), true);
-                    if ($aesCfg && isset($aesCfg['instances'])) {
+                    if ($aesCfg && isset($aesCfg['instances']) && is_array($aesCfg['instances'])) {
                         foreach ($aesCfg['instances'] as $ai) {
-                            if (isset($ai['id']) && intval($ai['id']) === $aesInstId && !empty($ai['enabled'])) {
-                                // Slug the raw name so it matches SafeNodeName() byte for byte.
-                                $aesRawName = isset($ai['name']) ? strval($ai['name']) : '';
-                                $sourceTarget = 'aes67_' . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($aesRawName)) . '_recv';
-                                if (empty($mbrName)) {
-                                    $mbrName = PwConfSanitize($aesRawName) . ' (AES67)';
-                                    $loopbackName = "fpp_loopback_ig{$groupId}_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($mbrName));
-                                    $loopbackDesc = "$mbrName → $groupName";
-                                }
+                            if (!is_array($ai) || !isset($ai['id']) || intval($ai['id']) !== $aesInstId)
+                                continue;
+                            // A missing field takes the default AES67Manager::LoadConfig()
+                            // gives it, so this agrees with the node fppd creates.
+                            $aesEnabled = isset($ai['enabled']) ? !empty($ai['enabled']) : true;
+                            $aesMode = isset($ai['mode']) ? $ai['mode'] : 'send';
+                            // fppd only runs a receive pipeline for these modes.
+                            if (!$aesEnabled || ($aesMode !== 'receive' && $aesMode !== 'both'))
                                 break;
+                            // Slug the raw name so it matches SafeNodeName() byte for byte.
+                            $aesRawName = isset($ai['name']) ? strval($ai['name']) : 'AES67';
+                            $sourceTarget = 'aes67_' . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($aesRawName)) . '_recv';
+                            if ($mbrLabel === '') {
+                                $mbrLabel = PwConfSanitize($aesRawName) . ' (AES67)';
                             }
+                            break;
                         }
                     }
                 }
@@ -5157,20 +5169,26 @@ function GeneratePipeWireInputGroupsConfig($inputGroups, $outputGroups)
                 $opusCfgFile = $settings['mediaDirectory'] . "/config/pipewire-opus-rtp-instances.json";
                 $sourceTarget = '';
                 if (file_exists($opusCfgFile)) {
-                    // Read here, after the top-of-function sanitize: the
-                    // instance name is written into a comment and a string.
-                    $opusCfg = PwConfSanitize(json_decode(file_get_contents($opusCfgFile), true));
-                    if ($opusCfg && isset($opusCfg['instances'])) {
+                    $opusCfg = json_decode(file_get_contents($opusCfgFile), true);
+                    if ($opusCfg && isset($opusCfg['instances']) && is_array($opusCfg['instances'])) {
                         foreach ($opusCfg['instances'] as $oi) {
-                            if (isset($oi['id']) && intval($oi['id']) === $opusInstId && !empty($oi['enabled'])) {
-                                $sourceTarget = 'opusrtp_' . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($oi['name'])) . '_recv';
-                                if (empty($mbrName)) {
-                                    $mbrName = $oi['name'] . ' (Opus RTP)';
-                                    $loopbackName = "fpp_loopback_ig{$groupId}_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($mbrName));
-                                    $loopbackDesc = "$mbrName → $groupName";
-                                }
+                            if (!is_array($oi) || !isset($oi['id']) || intval($oi['id']) !== $opusInstId)
+                                continue;
+                            // Missing fields take OpusRTPManager::LoadConfig()'s
+                            // defaults, and fppd only receives in these modes.
+                            $opusEnabled = isset($oi['enabled']) ? !empty($oi['enabled']) : true;
+                            $opusMode = isset($oi['mode']) ? $oi['mode'] : 'send';
+                            if (!$opusEnabled || ($opusMode !== 'receive' && $opusMode !== 'both'))
                                 break;
+                            // Slugged from the raw name, as fppd does; only the
+                            // label, written into a comment and a string, is
+                            // sanitized.
+                            $opusRawName = isset($oi['name']) ? strval($oi['name']) : 'Opus RTP';
+                            $sourceTarget = 'opusrtp_' . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($opusRawName)) . '_recv';
+                            if ($mbrLabel === '') {
+                                $mbrLabel = PwConfSanitize($opusRawName) . ' (Opus RTP)';
                             }
+                            break;
                         }
                     }
                 }
@@ -5198,10 +5216,8 @@ function GeneratePipeWireInputGroupsConfig($inputGroups, $outputGroups)
                                 if ($vMode !== 'receive' && $vMode !== 'both')
                                     break;
                                 $sourceTarget = VBANNodeName($vi['name'], 'recv');
-                                if (empty($mbrName)) {
-                                    $mbrName = $vi['name'] . ' (VBAN)';
-                                    $loopbackName = "fpp_loopback_ig{$groupId}_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($mbrName));
-                                    $loopbackDesc = "$mbrName → $groupName";
+                                if ($mbrLabel === '') {
+                                    $mbrLabel = $vi['name'] . ' (VBAN)';
                                 }
                                 break;
                             }
@@ -5213,6 +5229,7 @@ function GeneratePipeWireInputGroupsConfig($inputGroups, $outputGroups)
             } else {
                 continue;
             }
+            $loopbackDesc = "$mbrLabel → $groupName";
 
             // Per-member volume (0-100 → 0.0-1.0), respecting mute flag
             $isMuted = isset($mbr['mute']) && $mbr['mute'] === true;
@@ -6810,6 +6827,9 @@ function SaveAES67Instances()
 // a group until it has been saved.  The rebuild below is still what starts the
 // stream for real once it has a group.
 //
+// The same goes for a receive instance and the input groups that take it as a
+// member -- see InputGroupsConfigChanged().
+//
 // Generation is pure, so compare first and only pay for the rebuild (which
 // restarts the PipeWire stack and fppd) when the graph actually changes.
 // Editing an already-wired instance's bitrate, ptime or multicast address does
@@ -6840,7 +6860,7 @@ function RebuildAudioGraphForSenderChange()
 
     $destConf = "/etc/pipewire/pipewire.conf.d/97-fpp-audio-groups.conf";
     $curConf = file_exists($destConf) ? file_get_contents($destConf) : '';
-    if ($newConf === $curConf) {
+    if ($newConf === $curConf && !InputGroupsConfigChanged($gd['groups'])) {
         return false; // wiring unchanged -- nothing to restart
     }
 
@@ -6851,6 +6871,30 @@ function RebuildAudioGraphForSenderChange()
     ApplyPipeWireAudioGroups();
     ob_end_clean();
     return true;
+}
+
+// The receive side of the same coupling.  An AES67 or Opus RTP receive member of
+// an input group targets aes67_<slug>_recv / opusrtp_<slug>_recv, so renaming,
+// enabling, disabling or changing the mode of a receive instance changes the
+// input-groups conf (96) while leaving the output-groups conf (97) alone.
+// Compared the way ApplyPipeWireAudioGroups() regenerates it, which is what
+// the rebuild runs, so a true here is a conf that rebuild will rewrite.
+function InputGroupsConfigChanged($outputGroups)
+{
+    global $settings;
+
+    $igFile = $settings['mediaDirectory'] . "/config/pipewire-input-groups.json";
+    if (!file_exists($igFile)) {
+        return false;
+    }
+    $igData = json_decode(file_get_contents($igFile), true);
+    if (!is_array($igData) || !isset($igData['inputGroups']) || empty($igData['inputGroups'])) {
+        return false;
+    }
+    ob_start();
+    $igConf = GeneratePipeWireInputGroupsConfig($igData['inputGroups'], $outputGroups);
+    ob_end_clean();
+    return $igConf !== @file_get_contents("/etc/pipewire/pipewire.conf.d/96-fpp-input-groups.conf");
 }
 
 // Run an fppd command over fppd's own HTTP API and report what happened.

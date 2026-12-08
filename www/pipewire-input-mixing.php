@@ -745,13 +745,14 @@
                         '<a href="pipewire-video-inputs.php">Configure Video Inputs</a></span>';
                 }
             } else if (type === 'aes67_receive') {
-                // Dropdown populated from AES67 receive instances
+                // Dropdown populated from AES67 receive instances.  "both"
+                // counts: fppd runs a receive pipeline for it too.
                 var recvInstances = availableAES67Instances.filter(function (inst) {
-                    return inst.mode === 'receive' && inst.enabled;
+                    return (inst.mode === 'receive' || inst.mode === 'both') && inst.enabled;
                 });
                 if (recvInstances.length > 0) {
                     html += '<select class="form-select form-select-sm" style="width:auto;" ' +
-                        'onchange="UpdateMemberField(' + groupIdx + ',' + memberIdx + ',\'instanceId\',this.value)">';
+                        'onchange="SelectReceiveInstance(' + groupIdx + ',' + memberIdx + ',this.value); RenderAll();">';
                     html += '<option value="">-- Select AES67 receive --</option>';
                     recvInstances.forEach(function (inst) {
                         var sel = (mbr.instanceId == inst.id) ? ' selected' : '';
@@ -766,11 +767,11 @@
                 }
             } else if (type === 'opus_rtp_receive') {
                 var opusRecvInstances = availableOpusRTPInstances.filter(function (inst) {
-                    return inst.mode === 'receive' && inst.enabled;
+                    return (inst.mode === 'receive' || inst.mode === 'both') && inst.enabled;
                 });
                 if (opusRecvInstances.length > 0) {
                     html += '<select class="form-select form-select-sm" style="width:auto;" ' +
-                        'onchange="UpdateMemberField(' + groupIdx + ',' + memberIdx + ',\'instanceId\',this.value)">';
+                        'onchange="SelectReceiveInstance(' + groupIdx + ',' + memberIdx + ',this.value); RenderAll();">';
                     html += '<option value="">-- Select Opus RTP receive --</option>';
                     opusRecvInstances.forEach(function (inst) {
                         var sel = (mbr.instanceId == inst.id) ? ' selected' : '';
@@ -792,7 +793,7 @@
                 });
                 if (vbanRecvInstances.length > 0) {
                     html += '<select class="form-select form-select-sm w-auto" ' +
-                        'onchange="UpdateMemberField(' + groupIdx + ',' + memberIdx + ',\'instanceId\',this.value)">';
+                        'onchange="SelectReceiveInstance(' + groupIdx + ',' + memberIdx + ',this.value); RenderAll();">';
                     html += '<option value="">-- Select VBAN receive --</option>';
                     vbanRecvInstances.forEach(function (inst) {
                         var sel = (mbr.instanceId == inst.id) ? ' selected' : '';
@@ -1001,6 +1002,28 @@
 
             // Clear stale channel mapping when device changes
             delete mbr.channelMapping;
+        }
+
+        // AES67 / Opus RTP / VBAN receive member.  An unnamed member is given
+        // its instance's name, as a capture member is given its card's: the
+        // loopback is named after the member, so this keeps two such members
+        // of one bus apart, and a later rename of the instance leaves the
+        // member (and the levels saved against it) where they are.
+        function SelectReceiveInstance(groupIdx, memberIdx, instanceId) {
+            var mbr = inputGroups.inputGroups[groupIdx].members[memberIdx];
+            mbr.instanceId = instanceId;
+
+            var lists = {
+                aes67_receive: [availableAES67Instances, ' (AES67)'],
+                opus_rtp_receive: [availableOpusRTPInstances, ' (Opus RTP)'],
+                vban_receive: [availableVBANInstances, ' (VBAN)']
+            };
+            var entry = lists[mbr.type];
+            if (!entry || mbr.name) return;
+            var inst = entry[0].find(function (i) { return i.id == instanceId; });
+            if (inst && inst.name) {
+                mbr.name = (inst.name + entry[1]).substring(0, 30);
+            }
         }
 
         function SelectPWSource(groupIdx, memberIdx, nodeName) {

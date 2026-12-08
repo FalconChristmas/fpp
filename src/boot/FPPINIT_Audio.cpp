@@ -1236,9 +1236,17 @@ static void restoreInputGroupSendAndPathLevels(const Json::Value& inputGroups) {
                 if (!mbr.isObject() || muted(mbr)) {
                     continue;
                 }
+                // InputGroupMemberLoopbackName() in pipewire.php: the member's
+                // own name, never its instance's, with the characters
+                // PwConfSanitize() strips removed before it is slugged.
                 std::string slug = mbr["type"].isString() && mbr["type"].asString() == "fppd_stream"
                                        ? (mbr["sourceId"].isString() ? mbr["sourceId"].asString() : "fppd_stream_1")
                                        : (mbr["name"].isString() ? mbr["name"].asString() : "Member " + std::to_string(mi));
+                slug.erase(std::remove_if(slug.begin(), slug.end(), [](char c) {
+                               const unsigned char u = static_cast<unsigned char>(c);
+                               return u < 0x20 || u == 0x7f || c == '"' || c == '\\';
+                           }),
+                           slug.end());
                 const std::string loopback = "fpp_loopback_ig" + std::to_string(groupId) + "_" + normalizeCardIdForNode(slug);
                 std::vector<const PipeWireStreamNode*> found, fallback;
                 for (const auto& n : nodes) {

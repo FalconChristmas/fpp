@@ -720,17 +720,12 @@ function PWCtl_SetMemberMute()
 // Input groups (mix buses)
 /////////////////////////////////////////////////////////////////////////////
 
-function pwctl_input_member_loopback_names($groupId, $member)
+// The name comes from InputGroupMemberLoopbackName() in pipewire.php, the one
+// derivation the config generator shares, so this cannot drift from the node
+// the generator emits.
+function pwctl_input_member_loopback_names($groupId, $member, $memberIndex)
 {
-    $type = isset($member['type']) ? $member['type'] : '';
-    if ($type === 'fppd_stream') {
-        $sourceId = isset($member['sourceId']) ? $member['sourceId'] : 'fppd_stream_1';
-        $slug = pwctl_norm($sourceId);
-        $base = "fpp_loopback_ig{$groupId}_{$slug}";
-    } else {
-        $mbrName = isset($member['name']) ? $member['name'] : 'Member';
-        $base = "fpp_loopback_ig{$groupId}_" . pwctl_norm($mbrName);
-    }
+    $base = InputGroupMemberLoopbackName($groupId, $member, $memberIndex);
     return array($base, "input.$base", "output.$base");
 }
 
@@ -740,7 +735,7 @@ function pwctl_build_input_group_view($ig, $liveNodes)
     $members = array();
     if (isset($ig['members']) && is_array($ig['members'])) {
         foreach ($ig['members'] as $idx => $m) {
-            $names = pwctl_input_member_loopback_names($igId, $m);
+            $names = pwctl_input_member_loopback_names($igId, $m, $idx);
             $running = false;
             foreach ($names as $n) {
                 if (isset($liveNodes[$n])) {
@@ -878,7 +873,7 @@ function PWCtl_SetInputMemberVolume()
     $member = &$ref[1];
 
     $type = isset($member['type']) ? $member['type'] : '';
-    $names = pwctl_input_member_loopback_names($id, $member);
+    $names = pwctl_input_member_loopback_names($id, $member, $memberIndex);
     $applied = pwctl_set_channelmix_volume($names, $linear);
 
     $member['volume'] = $vol;
@@ -946,7 +941,7 @@ function PWCtl_SetInputMemberMute()
 
     // Loopback nodes have no mute prop — mute by driving channelmix.volume to
     // 0, unmute by restoring the saved member volume.
-    $names = pwctl_input_member_loopback_names($id, $member);
+    $names = pwctl_input_member_loopback_names($id, $member, $memberIndex);
     $savedVol = isset($member['volume']) ? intval($member['volume']) : 100;
     $linear = $mute ? 0.0 : round($savedVol / 100.0, 3);
     $applied = pwctl_set_channelmix_volume($names, $linear);
