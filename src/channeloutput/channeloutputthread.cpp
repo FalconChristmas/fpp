@@ -291,6 +291,21 @@ void RunChannelOutputThread(void) {
         // created just before shutdown stopped the output; touch nothing
         return;
     }
+    if (ThreadIsRunning) {
+        // Another output thread is still in its loop: only one may be.  A
+        // starter that finds the thread in its idle wait gives it 10 ms to
+        // say it is staying, and past that takes it for one on its way out
+        // and spawns a replacement.  A thread woken and then kept off the CPU
+        // longer than that (a busy single-core BeagleBone) carries on all the
+        // same, for the start it was woken for, and the replacement ran
+        // beside it: each pass reads and sends a frame, so sequences ran up
+        // to twice as fast until fppd restarted.  A thread that does exit
+        // clears ThreadIsRunning before it lets go of outputThreadLock, which
+        // a real replacement waits on above, so one seeing it set here is
+        // never needed.
+        LogInfo(VB_CHANNELOUT, "Channel output thread already running; not starting another\n");
+        return;
+    }
     outputThreadId = std::this_thread::get_id();
     struct ClearThreadId {
         // Only our own id: this runs after outputThreadLock is released, by
