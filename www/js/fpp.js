@@ -12,6 +12,13 @@ gblCurrentPlaylistEntrySeq = '';
 gblCurrentPlaylistEntrySong = '';
 gblCurrentLoadedPlaylist = '';
 gblCurrentLoadedPlaylistCount = 0;
+// Status-page playlist auto-scroll state. When the user scrolls the active
+// entry out of view we stop following it (so we don't yank them back on every
+// status poll), and resume once the active entry is scrolled back into view.
+// See UpdateCurrentEntryPlaying() / EnsurePlaylistAutoScrollListener().
+var gblPlaylistAutoScrollUserOverride = false;
+var gblPlaylistAutoScrollIgnoreEvent = false;
+var gblPlaylistAutoScrollListenerReady = false;
 gblNavbarMenuVisible = 0;
 gblStatusRefreshSeconds = 5;
 gblCurrentBootstrapViewPort = '';
@@ -7303,6 +7310,11 @@ function parseStatus (jsonStatus) {
 					"<strong>'" + EscapeHtml(jsonStatus.current_sequence) + "'</strong>";
 			}
 			var repeatMode = jsonStatus.repeat_mode;
+			// A genuinely new playlist resumes auto-follow (a manual scroll-away
+			// only suppresses following within the same playlist).
+			if (gblCurrentLoadedPlaylist != currentPlaylist.playlist) {
+				gblPlaylistAutoScrollUserOverride = false;
+			}
 			if (
 				gblCurrentLoadedPlaylist != currentPlaylist.playlist ||
 				gblCurrentPlaylistIndex != currentPlaylist.index ||
@@ -7723,20 +7735,74 @@ function GetUniverseBytesReceived () {
 		});
 }
 
+// Is the given playlist entry row currently within the visible area of the
+// status-page playlist scroll container? Uses viewport rects so it is correct
+// regardless of the row's offsetParent.
+function PlaylistRowVisibleInScroller (index) {
+	var scroller = document.getElementById('playlistOuterScroll');
+	var row = document.getElementById('playlistRow' + index);
+	if (!scroller || !row) {
+		return false;
+	}
+	var s = scroller.getBoundingClientRect();
+	var r = row.getBoundingClientRect();
+	return r.bottom > s.top && r.top < s.bottom;
+}
+
+// Attach (once) a scroll listener that lets a manual scroll suppress the
+// auto-follow: follow the active entry only while the user keeps it in view.
+function EnsurePlaylistAutoScrollListener () {
+	if (gblPlaylistAutoScrollListenerReady) {
+		return;
+	}
+	var scroller = document.getElementById('playlistOuterScroll');
+	if (!scroller) {
+		return;
+	}
+	scroller.addEventListener('scroll', function () {
+		if (gblPlaylistAutoScrollIgnoreEvent) {
+			// This scroll came from our own auto-follow below, not the user.
+			return;
+		}
+		gblPlaylistAutoScrollUserOverride = !PlaylistRowVisibleInScroller(
+			gblCurrentPlaylistIndex
+		);
+	});
+	gblPlaylistAutoScrollListenerReady = true;
+}
+
 function UpdateCurrentEntryPlaying (index, lastIndex) {
 	$('#tblPlaylistDetails tr').removeClass('PlaylistRowPlaying');
 	$('#tblPlaylistDetails td').removeClass('PlaylistPlayingIcon');
 
 	if (index >= 0 && $('#playlistRow' + index).length) {
-		if (!$('#playlistRow' + index).hasClass('PlaylistRowPlaying')) {
-			if (settings['playlistAutoScroll'] > 0) {
-				var topPos = document.getElementById('playlistRow' + index).offsetTop;
-				document.getElementById('playlistOuterScroll').scrollTop = topPos + 100;
+		// Only recenter when auto-scroll is enabled, the user hasn't scrolled
+		// away, and the active entry isn't already visible. The last check keeps
+		// a steady show from re-scrolling on every status poll.
+		if (
+			settings['playlistAutoScroll'] > 0 &&
+			!gblPlaylistAutoScrollUserOverride &&
+			!PlaylistRowVisibleInScroller(index)
+		) {
+			var scroller = document.getElementById('playlistOuterScroll');
+			var row = document.getElementById('playlistRow' + index);
+			if (scroller && row) {
+				var s = scroller.getBoundingClientRect();
+				var r = row.getBoundingClientRect();
+				// Ignore the scroll event this generates so it isn't mistaken for
+				// a manual scroll; clear the flag next tick in case no event fired.
+				gblPlaylistAutoScrollIgnoreEvent = true;
+				scroller.scrollTop += r.top - s.top - 20;
+				setTimeout(function () {
+					gblPlaylistAutoScrollIgnoreEvent = false;
+				}, 0);
 			}
 		}
 		$('#colEntryNumber' + index).addClass('PlaylistPlayingIcon');
 		$('#playlistRow' + index).addClass('PlaylistRowPlaying');
 	}
+
+	EnsurePlaylistAutoScrollListener();
 }
 
 function SetIconForCurrentPlayingEntry (index) {}
