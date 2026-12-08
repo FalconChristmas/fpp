@@ -117,6 +117,11 @@ public:
     // records all of a burst's ranges under a single lock acquisition.
     // SetBridgeData above is the two combined, for single-packet callers.
     bool WriteBridgeData(uint8_t* data, int startChannel, int len);
+    // As above, but instead of raising the generic "while a sequence is
+    // running" warning, sets warnDue to true when the data was dropped under
+    // Bridge Data Priority "Warn If Sequence Running", for a caller that
+    // raises its own naming the sender (the bridge does).
+    bool WriteBridgeData(uint8_t* data, int startChannel, int len, bool& warnDue);
     void CommitBridgeRanges(const std::vector<std::pair<uint32_t, uint32_t>>& ranges, uint64_t expireMS);
 
 private:

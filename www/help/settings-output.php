@@ -5,7 +5,7 @@
 <ul>
     <li><b>Disable Network Bridge Monitoring (E1.31/DDP/ArtNet)</b> (checkbox, Advanced) — FPP listens on bridge ports even when not in Bridge mode to warn about misconfigured lights. Check only if you run your own listener software on those ports.</li>
     <li><b>Bridge Input Source Priority</b> (checkbox, Advanced) — When multiple senders hit the same input universe, lock onto one and suppress others. For E1.31 the packet’s priority byte wins (higher priority always takes over). For ArtNet the first source wins. If the active source stops longer than the input timeout, any source can take over. DDP is unaffected.</li>
-    <li><b>Bridge Data Priority</b> (dropdown) — What to do when live bridge data arrives while a sequence is already playing. Options: <b>Warn If Sequence Running</b> = keep the sequence and log a warning; <b>Prioritize Bridge</b> = live data wins; <b>Prioritize Sequence</b> = sequence wins.</li>
+    <li><b>Bridge Data Priority</b> (dropdown) — What to do when live bridge data arrives while a sequence is already playing. Options: <b>Warn If Sequence Running</b> = the sequence wins and the bridge data is ignored, with a warning naming the protocol and sender's IP address; <b>Prioritize Bridge</b> = live data wins over the sequence; <b>Prioritize Sequence</b> = the sequence wins, as with Warn If Sequence Running but without the warning (for a player that is sent data on purpose).</li>
 </ul>
 
 <h4>Output Control</h4>

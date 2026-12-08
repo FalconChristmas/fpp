@@ -1324,22 +1324,30 @@ void Sequence::CloseSequenceFile(void) {
 }
 
 bool Sequence::WriteBridgeData(uint8_t* data, int startChannel, int len) {
-    if (this->IsSequenceRunning()) {
+    bool warnDue = false;
+    bool written = WriteBridgeData(data, startChannel, len, warnDue);
+    if (warnDue) {
+        // Called for every bridged packet, so refresh the warning at most
+        // once a second rather than taking the warnings lock (and logging)
+        // hundreds of times a second.  The 60s timeout still tracks the
+        // last packet to within a second.
+        static std::atomic<long long> lastWarnMS{ 0 };
+        long long now = GetMonotonicTimeMS();
+        long long last = lastWarnMS.load(std::memory_order_relaxed);
+        if (now - last >= 1000 && lastWarnMS.compare_exchange_strong(last, now, std::memory_order_relaxed)) {
+            WarningHolder::AddWarningTimeout(60, 11, "Received bridging data while a sequence is running; ignored");
+        }
+    }
+    return written;
+}
+
+bool Sequence::WriteBridgeData(uint8_t* data, int startChannel, int len, bool& warnDue) {
+    if (this->IsSequenceRunning() && m_prioritize_sequence_over_bridge) {
+        // "Warn If Sequence Running" sets both flags.
         if (m_warn_if_bridging) {
-            // Called for every bridged packet, so refresh the warning at most
-            // once a second rather than taking the warnings lock (and logging)
-            // hundreds of times a second.  The 60s timeout still tracks the
-            // last packet to within a second.
-            static std::atomic<long long> lastWarnMS{ 0 };
-            long long now = GetMonotonicTimeMS();
-            long long last = lastWarnMS.load(std::memory_order_relaxed);
-            if (now - last >= 1000 && lastWarnMS.compare_exchange_strong(last, now, std::memory_order_relaxed)) {
-                WarningHolder::AddWarningTimeout(60, 11, "Received bridging data while sequence is running.");
-            }
+            warnDue = true;
         }
-        if (m_prioritize_sequence_over_bridge) {
-            return false;
-        }
+        return false;
     }
 
     if (!m_bridgeData) {

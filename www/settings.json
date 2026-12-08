@@ -1243,7 +1243,7 @@
 		"bridgeDataPriority": {
 			"name": "bridgeDataPriority",
 			"description": "Bridge Data Priority",
-			"tip": "Describes how to handle if bridge data (E131 or DDP) is received while a sequence is playing.",
+			"tip": "Describes how to handle if bridge data (E1.31, DDP, ArtNet or DMX input) is received while a sequence is playing.",
 			"level": 0,
 			"gatherStats": true,
 			"reboot": 0,
