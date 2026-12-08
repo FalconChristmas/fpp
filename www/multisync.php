@@ -748,6 +748,17 @@
         }
 
         /**
+         * Rebuilds a row's address cell and data-iplist from item._ipEntries
+         * ({ip, html} per address fppd listed for the device), in that order.
+         */
+        function setRowIpEntries(item) {
+            var html = item._ipLabel + item._ipEntries.map(function (e) { return e.html; }).join('<br>');
+            item._baseIpHtml = html;
+            item.ipaddress = html + (item._extraIpHtml || '');
+            item._dataIplist = item._ipEntries.map(function (e) { return e.ip; }).join(',');
+        }
+
+        /**
          * Points a row's poll slot at a different address of the same device:
          * swaps oldIp for newIp in whichever poll list already holds it.
          */
@@ -2266,12 +2277,10 @@
                 if (seenUuids.hasOwnProperty(uuid)) {
                     // Same physical device, additional IP — merge into existing row.
                     // Do NOT add a second poll entry; one address covers the device.
-                    var mergeExtra = '<br>' + ipLink(data[i].address);
-                    if (data[i].fppModeString == 'remote') mergeExtra += star;
+                    var mergeHtml = ipLink(data[i].address);
+                    if (data[i].fppModeString == 'remote') mergeHtml += star;
                     var mergeItem = seenUuids[uuid]._item;
-                    mergeItem.ipaddress    += mergeExtra;
-                    mergeItem._baseIpHtml  += mergeExtra;
-                    mergeItem._dataIplist  += ',' + data[i].address;
+                    var mergeEntry = { ip: data[i].address, html: mergeHtml };
 
                     // The address the row landed on first is whichever one the
                     // device happened to announce first, which may be an AP or
@@ -2287,7 +2296,15 @@
                         mergeItem._dataIp = ip;
                         mergeItem._hostCtx.ip = ip;
                         mergeItem.hostname = buildHostnameCell(mergeItem._hostCtx);
+                        // List it first too: the cell otherwise shows the
+                        // device's interface order (eth0 first), so a box whose
+                        // eth0 is a controller-only network led with an address
+                        // this player can't reach (#3249).
+                        mergeItem._ipEntries.unshift(mergeEntry);
+                    } else {
+                        mergeItem._ipEntries.push(mergeEntry);
                     }
+                    setRowIpEntries(mergeItem);
                     continue;
                 }
 
@@ -2308,9 +2325,14 @@
                 rowSpans[rowID] = 1;
 
                 var ipTxt = data[i].local ? data[i].address : ipLink(data[i].address);
+                var ipLabel = '';
 
-                if ((data[i].fppModeString == 'remote') && (star != ""))
-                    ipTxt = "<small class='unicastPickerLabel'>Select IPs for Unicast Sync</small><br>" + ipTxt + star;
+                if ((data[i].fppModeString == 'remote') && (star != "")) {
+                    ipLabel = "<small class='unicastPickerLabel'>Select IPs for Unicast Sync</small><br>";
+                    ipTxt += star;
+                }
+                var ipEntries = [{ ip: data[i].address, html: ipTxt }];
+                ipTxt = ipLabel + ipTxt;
 
                 // Detail fppd already fetched from this remote over HTTP.  Every
                 // field below used to arrive only with the api/system/status poll,
@@ -2403,6 +2425,8 @@
                     _dataIp:       data[i].address,
                     _hostCtx:      hostCtx,
                     _dataIplist:   data[i].address,
+                    _ipEntries:    ipEntries,
+                    _ipLabel:      ipLabel,
                     _hostname:     hostname,
                     _isFPP:        isFPP(data[i].typeId),
                     _typeIdHex:    typeIdHex,
