@@ -132,9 +132,9 @@ if (!isset($simplifiedPlaylist)) {
         });
 
         PlaylistTypeChanged();
-        DisableButtonClass('playlistEditButton');
-        DisableButtonClass('playlistDetailsEditButton');
-
+        // No button states here: this runs from an idle callback, which on a
+        // busy browser comes after a playlist opened from its card has
+        // enabled them.  PopulateLists() disables them at load.
     }
 
     function OptionValues(select) {
