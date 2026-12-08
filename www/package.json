@@ -22,7 +22,7 @@
     "socket.io": "^4.8.1",
     "string-width": "^7.2.0",
     "strip-ansi": "^7.1.0",
-    "tar": "^8.0.0",
+    "tar": "^8.0.2",
     "yargs-parser": "^21.1.1"
   },
   "overrides": {
