@@ -484,21 +484,45 @@ function common_ViewPortChange () {
 	/* 	console.log(
 		'View port changed to: ' + gblCurrentBootstrapViewPort + ' - fixing layout'
 	); */
+	stickyLayoutMenuHeight = menuContainerHeight();
 	SetTablePageHeader_ZebraPin();
 	float_fppStickyThead();
 }
 
-// A global banner can appear well after the page has laid out: menu.inc
-// starts the update-available check on a 500 ms timer, so the pinned toolbar
-// offsets and floatThead's cloned header are measured before the banner
-// pushes the table down. Nothing re-measures then, so the opaque clone sits
-// on top of .tablePageHeader and covers its buttons until the window is
-// resized. Call this after showing or hiding any banner that changes page
-// height (on the next frame, once the new layout has been applied).
-function refreshStickyLayoutForBanner () {
-	requestAnimationFrame(function () {
-		common_ViewPortChange();
-	});
+// The pinned page header (Zebra Pin) and floatThead's cloned table header
+// work out where the table is when they are set up. Everything above the
+// page's content -- the update-available, update-in-progress, rebuild,
+// restart and reboot banners, and the menu itself -- is in
+// .fppMenuContainer, so when its height changes the table moves and they are
+// stale: the clone sits on top of .tablePageHeader and covers its buttons
+// until the window is resized. Banners come and go long after load (the
+// update check answers on a timer, an update's progress banner replaces
+// another), so rather than each one remembering to re-measure, watch the
+// container and re-measure when its height differs from the last measure.
+var stickyLayoutMenuHeight = null;
+var stickyLayoutRefreshTimer = null;
+
+function menuContainerHeight () {
+	var el = document.querySelector('.fppMenuContainer');
+	return el ? el.offsetHeight : 0;
+}
+
+function watchMenuContainerHeight () {
+	var el = document.querySelector('.fppMenuContainer');
+	if (!el || typeof ResizeObserver === 'undefined') {
+		return;
+	}
+	new ResizeObserver(function () {
+		// Trailing, so the menu's collapse animation on a phone is one
+		// re-measure and not one a frame.
+		clearTimeout(stickyLayoutRefreshTimer);
+		stickyLayoutRefreshTimer = setTimeout(function () {
+			stickyLayoutRefreshTimer = null;
+			if (menuContainerHeight() !== stickyLayoutMenuHeight) {
+				common_ViewPortChange();
+			}
+		}, 100);
+	}).observe(el);
 }
 
 function SetTablePageHeader_ZebraPin () {
@@ -592,6 +616,7 @@ function setViewPortControl () {
 	});
 	// run when page loads
 	$(window).trigger('newViewport', viewport);
+	watchMenuContainerHeight();
 }
 
 function float_fppModalStickyThead () {
