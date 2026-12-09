@@ -218,6 +218,45 @@ function list_plugin_entries($menu)
         <div class="fppMenuContainer">
             <?
             require_once(dirname(__FILE__) . "/common/mediaDiagnose.inc.php");
+            // An OS upgrade that did not finish copying (written by
+            // SD/upgradeOS-part2.sh). A UI check: fppd may not start on a part-copied OS.
+            $fpposFailed = "/etc/fpp/fppos_copy_failed";
+            // "<version>\t<what>\t<boot_id>\t<pid>"; padded, as a corrupt card can truncate it.
+            $fpposLine = file_exists($fpposFailed)
+                ? array_pad(explode("\t", trim(strtok((string) @file_get_contents($fpposFailed), "\n"))), 4, "")
+                : null;
+            if ($fpposLine !== null) {
+                $fpposVersion = trim($fpposLine[0]);
+                $fpposWhat = str_replace(", ", " and the ", trim($fpposLine[1]));
+                $fpposBoot = trim($fpposLine[2]);
+                $fpposPid = intval($fpposLine[3]);
+                // boot_id, not a clock: many players have no RTC or network time.
+                $fpposRebooted = $fpposBoot != "" && $fpposBoot != trim((string) @file_get_contents("/proc/sys/kernel/random/boot_id"));
+                // "interrupted" is written for the whole copy: while the part2 that
+                // wrote it still runs, the navbar's update spinner says enough.
+                $fpposArgs = $fpposRebooted || $fpposPid <= 0 ? array()
+                    : explode("\0", (string) @file_get_contents("/proc/$fpposPid/cmdline"));
+                $fpposRunning = isset($fpposArgs[1]) && basename($fpposArgs[1]) == "upgradeOS-part2.sh";
+            }
+            if ($fpposLine !== null && !$fpposRunning) {
+                ?>
+                <div class="alert alert-danger"><b>WARNING:</b> The FPP OS upgrade<?= ($fpposVersion != "" && $fpposVersion != "unknown") ? " to " . htmlspecialchars($fpposVersion) : "" ?>
+                    <?= ($fpposWhat == "" || $fpposWhat == "interrupted")
+                        ? "stopped before it finished copying the new OS."
+                        : "failed while copying the " . htmlspecialchars($fpposWhat) . "." ?>
+                    <? if ($fpposRebooted) { ?>
+                        This player has since started on a partly copied OS. Run the OS upgrade again from the
+                        <a href="about.php">About page</a>, or reflash the card.
+                    <? } else { ?>
+                        This player's OS is incomplete. Do not reboot it: run the OS upgrade again from the
+                        <a href="about.php">About page</a>. If that fails again, reflash the card.
+                    <? } ?>
+                    If the image is not listed there, free up space first.
+                    Details are in the
+                    <a href="javascript:void(0)" onclick="TailFile('Logs', 'fpp_system_upgrades.log', 500)">upgrade log</a>.
+                </div>
+            <? }
+            unset($fpposFailed, $fpposLine, $fpposVersion, $fpposWhat, $fpposBoot, $fpposPid, $fpposRebooted, $fpposArgs, $fpposRunning);
             // A media drive /etc/fstab names that is not mounted (Settings > Storage).
             $mediaMountWhy = file_exists("/etc/fpp/rfs_version") ? MediaMountProblem($mediaDirectory) : null;
             if ($mediaMountWhy !== null) { ?>
