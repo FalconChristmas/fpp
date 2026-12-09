@@ -802,71 +802,104 @@ function ResolveCardIdToNumber($cardId)
 }
 
 /////////////////////////////////////////////////////////////////////////////
-// Helper: Query a hardware ALSA PCM sink's natively supported sample rates
-// and return the best match from $allowedRates (sorted ascending).
-//
-// We run `aplay --dump-hw-params` which prints ALSA HW parameters even
-// when no audio data exists to play.  Typical output:
-//   RATE: 48000
-//   RATE: { 44100 48000 96000 }
-//   RATE: [8000 192000]   (continuous range)
-//
-// Returns $fallbackRate if the device cannot be queried.
-function QueryAlsaCardBestRate($cardId, $allowedRates, $fallbackRate)
+// The sample rates the Audio Sample Rate setting can offer, lowest first.
+function PipeWireCandidateRates()
 {
-    // Only alphanumeric + underscore card IDs are safe as hw: path components.
+    return array(44100, 48000, 88200, 96000, 176400, 192000);
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// The candidate rates an ALSA card really runs at, or null when that cannot be
+// found out right now.
+//
+// Found by opening the card at each rate (PipeWireProbeFormatRate), not from
+// `aplay --dump-hw-params`: that reports the unrefined capability space.  A
+// McASP cape clocked from a 22.5792 MHz oscillator lists "RATE: [11025 176400]"
+// yet only ever runs 44100, 88200 or 176400 -- a 48000 open is refined to 44100.
+// Taking 48000 off that range pinned the card's adapter to a rate it cannot
+// clock, and PipeWire then resampled every cycle.
+//
+// Each format is tried in turn until one opens at all, since some cards (USB
+// interfaces) have no S16.  A card PipeWire is playing on is busy, every open
+// fails, and the answer is null: unknown, not "no rates".  Known answers are
+// cached in media/tmp, which is emptied at boot, so a swapped card is probed
+// afresh.
+function PipeWireCardRates($cardId)
+{
+    global $settings;
     if (!preg_match('/^[a-zA-Z0-9_]+$/', $cardId)) {
-        return $fallbackRate;
+        return null;
     }
-
-    // aplay exits non-zero when /dev/zero has no PCM header, but it still
-    // prints the HW params before failing.  Use a short timeout to avoid
-    // blocking if the device is busy.
-    $out = array();
-    exec('timeout 2 aplay -D ' . escapeshellarg('hw:' . $cardId)
-        . ' --dump-hw-params /dev/zero 2>&1 | head -40', $out);
-    $text = implode("\n", $out);
-
-    $deviceRates = array();
-    if (preg_match('/\bRATE\b[^\n]*\{([^}]+)\}/i', $text, $m)) {
-        // Discrete list: { 44100 48000 96000 }
-        preg_match_all('/\d+/', $m[1], $dm);
-        foreach ($dm[0] as $r) {
-            $deviceRates[] = intval($r);
-        }
-    } elseif (preg_match('/\bRATE\b[^\n]*\[(\d+)[^\d]+(\d+)\]/i', $text, $m)) {
-        // Continuous range [min max] — accept any allowed rate in range
-        $rmin = intval($m[1]);
-        $rmax = intval($m[2]);
-        foreach ($allowedRates as $r) {
-            if ($r >= $rmin && $r <= $rmax) {
-                $deviceRates[] = $r;
+    $cacheFile = $settings['mediaDirectory'] . '/tmp/audio-card-rates.json';
+    $cache = @json_decode(@file_get_contents($cacheFile), true);
+    if (!is_array($cache)) {
+        $cache = array();
+    }
+    if (isset($cache[$cardId]) && is_array($cache[$cardId])) {
+        return $cache[$cardId];
+    }
+    $rates = null;
+    foreach (array('S16LE', 'S32LE', 'S24_32LE', 'S24LE') as $fmt) {
+        $found = array();
+        $opened = false;
+        foreach (PipeWireCandidateRates() as $r) {
+            $got = PipeWireProbeFormatRate('hw:' . $cardId, $fmt, $r, 2);
+            if ($got <= 0) {
+                continue;
+            }
+            $opened = true;
+            if ($got == $r) {
+                $found[] = $r;
             }
         }
-    } elseif (preg_match('/\bRATE(?:\[\d+\])?:\s+(\d+)/i', $text, $m)) {
-        // Single rate
-        $deviceRates[] = intval($m[1]);
-    }
-
-    if (empty($deviceRates)) {
-        return $fallbackRate;
-    }
-
-    // Prefer the PipeWire graph clock rate (48000) when the device supports
-    // it — matching the graph clock avoids a graph-wide resample and is the
-    // safe choice for onboard analog DACs (e.g. Pi bcm2835), which advertise
-    // a continuous 8000–192000 range but are happiest at the graph rate.
-    // Only step up to a higher rate if 48000 is not supported.
-    if (in_array(48000, $deviceRates)) {
-        return 48000;
-    }
-    // Otherwise pick the highest allowed rate the device supports.
-    foreach (array_reverse($allowedRates) as $ar) {
-        if (in_array($ar, $deviceRates)) {
-            return $ar;
+        if ($opened) {
+            $rates = $found;
+            break;
         }
     }
-    return $fallbackRate;
+    if ($rates === null) {
+        return null;
+    }
+    $cache[$cardId] = $rates;
+    @file_put_contents($cacheFile, json_encode($cache));
+    return $rates;
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// The Audio Sample Rate setting (AudioFormat) as a rate in Hz, 0 for Default.
+// It is stored in Hz; the codes it used to store (1-3 for 44100, 4-6 for
+// 48000, 7-9 for 96000) are folded at boot by fppinit, and read the same way
+// here until then.
+function AudioFormatSettingRate($value)
+{
+    $v = intval($value);
+    if ($v >= 1 && $v <= 3) {
+        return 44100;
+    }
+    if ($v >= 4 && $v <= 6) {
+        return 48000;
+    }
+    if ($v >= 7 && $v <= 9) {
+        return 96000;
+    }
+    return $v > 0 ? $v : 0;
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// The rate to open a card's adapter at: the requested rate if the card runs it,
+// otherwise the lowest rate it does run, so the adapter matches the graph
+// clock fppinit settles on (FPPINIT_Audio.cpp follows the selected card's
+// achieved rate).  Returns $fallbackRate when the card cannot be probed.
+function QueryAlsaCardBestRate($cardId, $allowedRates, $fallbackRate)
+{
+    $rates = PipeWireCardRates($cardId);
+    if (empty($rates)) {
+        return $fallbackRate;
+    }
+    if (in_array($fallbackRate, $rates)) {
+        return $fallbackRate;
+    }
+    return min($rates);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -6218,19 +6251,15 @@ function GeneratePipeWireGroupsConfig($groups, $returnCardMap = false)
         // ── Per-device sample rate resolution ──────────────────────────────
         // Priority (highest to lowest):
         //   1. Rate already negotiated by WirePlumber for that card (from pw-dump)
-        //   2. Rate queried directly from ALSA HW params via aplay --dump-hw-params
+        //   2. Rate the card really runs, found by opening it (QueryAlsaCardBestRate)
         //   3. Global FPP AudioFormat setting as last-resort fallback
         //
         // PipeWire's allowed-rates = [ 44100 48000 96000 ] means the graph
         // clock can run at any of these.  We use the same list as candidates.
         $allowedRates = array(44100, 48000, 96000);
-        $audioFormat = isset($settings['AudioFormat']) ? intval($settings['AudioFormat']) : 0;
-        if ($audioFormat >= 7) {
-            $alsaRate = 96000;
-        } elseif ($audioFormat >= 4) {
-            $alsaRate = 48000;
-        } else {
-            $alsaRate = 44100;
+        $alsaRate = AudioFormatSettingRate(isset($settings['AudioFormat']) ? $settings['AudioFormat'] : 0);
+        if ($alsaRate <= 0) {
+            $alsaRate = 44100; // Default
         }
 
         $conf .= "# Custom FPP ALSA adapter nodes\n";

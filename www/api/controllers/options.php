@@ -42,6 +42,46 @@ function GetAudioCurrentCard()
 }
 
 /**
+ * Returns the Audio Sample Rate (AudioFormat) choices: Default, then the rates
+ * the selected output card really runs at.
+ *
+ * The rates come from opening the card (PipeWireCardRates in pipewire.php).
+ * When that cannot be done -- no card, or PipeWire is playing on it -- the
+ * long-standing 44100/48000/96000 are offered.  A stored rate the card cannot
+ * run stays in the list, marked, so saving the page does not silently change it.
+ *
+ * @return string JSON object mapping labels to rates in Hz (0 = Default).
+ */
+function GetOptions_AudioFormat()
+{
+    global $settings;
+
+    $rates = null;
+    if ($settings["Platform"] != "MacOS") {
+        $card = GetAudioCurrentCard();
+        if ($card !== '' && !ctype_digit($card) && ResolveCardIdToNumber($card) >= 0) {
+            $rates = PipeWireCardRates($card);
+        }
+    }
+    if (empty($rates)) {
+        $rates = array(44100, 48000, 96000);
+    }
+    $options = array("Default" => 0);
+    foreach ($rates as $r) {
+        $options[strval($r)] = $r;
+    }
+    $stored = isset($settings['AudioFormat']) ? $settings['AudioFormat'] : 0;
+    $current = AudioFormatSettingRate($stored);
+    if ($current > 0 && !in_array($current, $rates)) {
+        $options[$current . " (not supported by this card)"] = intval($stored);
+    } else if ($current > 0 && intval($stored) != $current) {
+        // A legacy code not yet folded at boot: keep it selectable as itself.
+        $options[strval($current)] = intval($stored);
+    }
+    return json($options);
+}
+
+/**
  * Returns the available audio mixer device options for the current card.
  *
  * @return string JSON object mapping mixer device names to themselves.
@@ -635,6 +675,8 @@ function GetOptions()
             return GetOptions_AudioMixerDevice();
         case 'AudioOutput':
             return GetOptions_AudioOutputDevice(false);
+        case 'AudioFormat':
+            return GetOptions_AudioFormat();
         case 'AudioInput':
             return GetOptions_AudioInputDevice(false);
         case 'AudioOutputList':

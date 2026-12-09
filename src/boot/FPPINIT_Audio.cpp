@@ -1926,42 +1926,31 @@ static void runAudioSetup(bool recoveryPass) {
             replaceAll(asoundrc, "card " + std::to_string(x), "card " + std::to_string(card));
         }
     }
-    // AudioFormat used to encode both a rate and a sample format (44100/S16,
-    // 44100/S32, ...), but only the rate has been used since the ALSA backend
-    // was retired -- PipeWire probes the card for the format.  The setting now
-    // offers just the rates (0 default, 1 = 44100, 4 = 48000, 7 = 96000), so
-    // fold any stored bit-depth variant onto its rate.  Without this the box
-    // keeps a value the dropdown no longer lists, which renders as no selection
-    // and silently drops to 44100 the first time the page is saved.
+    // AudioFormat (Audio Sample Rate) is stored in Hz; 0 or unset is Default,
+    // which is 44100 unless the card clocks at something else (the probe below
+    // follows the card).  It used to store codes, first rate and bit depth pairs
+    // (1-3 for 44100, 4-6 for 48000, 7-9 for 96000) and then just 1, 4 and 7,
+    // which had no room for 88200 or 176400.  Fold any stored code onto its rate
+    // so the settings page, which lists rates, shows it as selected.
     int rate = getRawSettingInt("AudioFormat", 0);
     int normalizedRate = rate;
-    if (rate >= 7) {
-        normalizedRate = 7;
-    } else if (rate >= 4) {
-        normalizedRate = 4;
-    } else if (rate >= 1) {
-        normalizedRate = 1;
+    if (rate >= 1 && rate <= 3) {
+        normalizedRate = 44100;
+    } else if (rate >= 4 && rate <= 6) {
+        normalizedRate = 48000;
+    } else if (rate >= 7 && rate <= 9) {
+        normalizedRate = 96000;
+    } else if (rate < 8000 || rate > 384000) {
+        normalizedRate = 0; // nothing a card could run: Default
     }
     if (normalizedRate != rate) {
-        printf("FPP - AudioFormat %d no longer selects a sample format; storing %d\n", rate, normalizedRate);
+        printf("FPP - AudioFormat %d is now stored as %d\n", rate, normalizedRate);
         setRawSetting("AudioFormat", std::to_string(normalizedRate));
         rate = normalizedRate;
     }
-    int pipewireSampleRate = 44100;
-    switch (rate) {
-    case 1:
-        // replaceAll(asoundrc, "rate 44100", "rate 44100");
-        break;
-    case 4:
-        replaceAll(asoundrc, "rate 44100", "rate 48000");
-        pipewireSampleRate = 48000;
-        break;
-    case 7:
-        replaceAll(asoundrc, "rate 44100", "rate 96000");
-        pipewireSampleRate = 96000;
-        break;
-    default:
-        break;
+    int pipewireSampleRate = rate > 0 ? rate : 44100;
+    if (pipewireSampleRate != 44100) {
+        replaceAll(asoundrc, "rate 44100", "rate " + std::to_string(pipewireSampleRate));
     }
     PutFileContents("/root/.asoundrc", asoundrc);
     const std::string pipewireSinkConfPath = "/etc/pipewire/pipewire.conf.d/95-fpp-alsa-sink.conf";
@@ -2070,6 +2059,24 @@ static void runAudioSetup(bool recoveryPass) {
                        cId.c_str(), chM[1].str().c_str(), quirkCh);
                 sinkConfStillValid = false;
                 break;
+            }
+        }
+    }
+    // A probe that could not open the selected card wrote no adapter for it and
+    // fell back to the configured rate for the graph clock.  The card-set tag
+    // still matches once the card does open -- after a cape EEPROM update fixes
+    // the card's driver binding, say -- so without this the conf from the failed
+    // probe is kept on every boot after, clocking the graph at a rate the card
+    // may not run.  Only the selected card: another card the probe rightly skips
+    // (IEC958 only) must not cost a probe on every boot.
+    if (usePipeWireBackend && sinkConfStillValid) {
+        std::string selectedCid = getAlsaCardId(card);
+        if (!selectedCid.empty() && selectedCid != "Dummy") {
+            std::string selectedNorm = normalizeCardIdForNode(selectedCid);
+            if (adapterCandidateCids.count(selectedNorm) && !existingAdapterCids.count(selectedNorm)) {
+                printf("FPP - PipeWire: the selected card %s has no adapter in the ALSA sink config; re-probing\n",
+                       selectedCid.c_str());
+                sinkConfStillValid = false;
             }
         }
     }
