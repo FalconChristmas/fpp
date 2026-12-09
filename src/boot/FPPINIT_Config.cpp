@@ -827,8 +827,9 @@ void setupTimezone() {
             printf("TimeZone %s is not installed (old names such as US/Eastern need tzdata-legacy)\n", s.c_str());
         } else if (c != s && !localtimeIsZone(s)) {
             printf("Resetting timezone from %s to %s\n", c.c_str(), s.c_str());
+            // timedatectl sets the link; a dpkg-reconfigure tzdata after it only
+            // renamed it (US/Eastern -> America/New_York).
             exec("/usr/bin/timedatectl set-timezone " + s);
-            execbg("/usr/sbin/dpkg-reconfigure -f noninteractive tzdata &");
         }
     }
     // timedatectl doesn't touch /etc/timezone and Pi OS images ship one
