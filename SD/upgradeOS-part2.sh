@@ -381,9 +381,11 @@ if [ "${KIOSKMODE}" = "1" ]; then
 fi
 
 #copy everything other than fstab and the persistent net names
+# Keep the box's zone, not the image's (Europe/London): fppd's scheduler follows
+# /etc/localtime live, and a failed copy is not rebooted.
 logStage "Updating root filesystem (longest step, please wait)"
 echo "Running rsync to update / (root) file system:"
-{ stdbuf --output=L --error=L rsync --outbuf=N -aAXxv bin etc lib opt root sbin usr var /mnt --delete-during --exclude=var/lib/php/sessions --exclude=etc/fstab --exclude=etc/systemd/network/10-*.network --exclude=etc/systemd/network/*-fpp-* --exclude=root/.ssh --exclude=etc/systemd/system/sysinit.target.wants/fpp-expand-rootfs.service ${SKIPFPP}; } 2> >(tee /tmp/rsync-root.err >&2)
+{ stdbuf --output=L --error=L rsync --outbuf=N -aAXxv bin etc lib opt root sbin usr var /mnt --delete-during --exclude=var/lib/php/sessions --exclude=etc/fstab --exclude=/etc/localtime --exclude=/etc/timezone --exclude=etc/systemd/network/10-*.network --exclude=etc/systemd/network/*-fpp-* --exclude=root/.ssh --exclude=etc/systemd/system/sysinit.target.wants/fpp-expand-rootfs.service ${SKIPFPP}; } 2> >(tee /tmp/rsync-root.err >&2)
 ROOTRC=$?
 wait $!
 checkCopy "root filesystem" ${ROOTRC} /tmp/rsync-root.err strict
