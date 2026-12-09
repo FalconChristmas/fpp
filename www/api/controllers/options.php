@@ -498,8 +498,14 @@ function GetOptions_TimeZone()
         return json($zones);
     }
 
+    // Leave out the old names tzdata-legacy adds (US/Eastern beside
+    // America/New_York), except the one this player is already set to.
+    $legacy = LegacyTimeZones();
+    $current = isset($settings['TimeZone']) ? $settings['TimeZone'] : '';
     foreach ($output as $zone) {
-        array_push($zones, $zone);
+        if (!isset($legacy[$zone]) || $zone === $current) {
+            array_push($zones, $zone);
+        }
     }
 
     return json($zones);

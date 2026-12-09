@@ -786,6 +786,30 @@ function IsValidTimeZone($tz)
 }
 
 /**
+ * The old zone names tzdata-legacy installs (US/Eastern, Asia/Calcutta), as a
+ * set keyed by name; empty where the package is absent.  Main tzdata ships
+ * links too (Europe/Bratislava -> Europe/Prague) that are current names, so
+ * "is a link" is not the same test.
+ */
+function LegacyTimeZones()
+{
+    static $legacy = null;
+    if ($legacy === null) {
+        $legacy = array();
+        $prefix = '/usr/share/zoneinfo/';
+        $list = '/var/lib/dpkg/info/tzdata-legacy.list';
+        if (is_readable($list)) {
+            foreach (file($list, FILE_IGNORE_NEW_LINES) as $path) {
+                if (strpos($path, $prefix) === 0) {
+                    $legacy[substr($path, strlen($prefix))] = true;
+                }
+            }
+        }
+    }
+    return $legacy;
+}
+
+/**
  * Write a single setting to the settings file, or to a plugin's config file.
  *
  * Returns true once the value is on disk (including when it was already the
