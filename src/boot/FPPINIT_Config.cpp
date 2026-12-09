@@ -797,6 +797,14 @@ static std::string localtimeZone() {
     return c;
 }
 
+// True if /etc/localtime is already the setting's zone file: US/Eastern
+// (tzdata-legacy) links to America/New_York, and tzdata's own setup rewrites
+// /etc/localtime to the real name.
+static bool localtimeIsZone(const std::string& zone) {
+    std::error_code ec;
+    return std::filesystem::equivalent("/usr/share/zoneinfo/" + zone, "/etc/localtime", ec) && !ec;
+}
+
 void setupTimezone() {
     std::string s;
     getRawSetting("TimeZone", s);
@@ -814,7 +822,10 @@ void setupTimezone() {
         std::string c = localtimeZone();
         if (!isShellSafeWord(s)) {
             printf("Ignoring invalid TimeZone setting\n");
-        } else if (c != s) {
+        } else if (!FileExists("/usr/share/zoneinfo/" + s)) {
+            // timedatectl would refuse it: skip the slow call on every boot.
+            printf("TimeZone %s is not installed (old names such as US/Eastern need tzdata-legacy)\n", s.c_str());
+        } else if (c != s && !localtimeIsZone(s)) {
             printf("Resetting timezone from %s to %s\n", c.c_str(), s.c_str());
             exec("/usr/bin/timedatectl set-timezone " + s);
             execbg("/usr/sbin/dpkg-reconfigure -f noninteractive tzdata &");
