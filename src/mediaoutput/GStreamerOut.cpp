@@ -1056,10 +1056,305 @@ static gint OnAutoplugSelect(GstElement* decodebin, GstPad*, GstCaps* caps, GstE
     return 0;
 }
 
+// The Pi 5's H.265 decoder writes only the Broadcom SAND layout (NV12_128C8:
+// 128-byte columns), which kmssink cannot show: in GStreamer 1.26 the DRM
+// modifier it hands the display leaves out the column height, and the AddFB
+// fails.  So every frame went through videoconvert to be untiled by the CPU,
+// and at 3840x2160 that cannot keep up: a 4K60 video showed about half its
+// frames, on a whole core.  The Pi 5's ISP back end (PiSP) untiles and
+// converts in hardware, and pispconvert (package gstreamer1.0-pispconvert)
+// drives it: every frame of the same video, for about a quarter of a core.
+// It goes between the decoder and the rest of the chain, so every output gets
+// linear NV12: the display takes that as it is, and the converters after it
+// (pixel overlay models, PipeWire video) no longer see a tiled frame.
+
+// The decoder's DMABuf frames, in the SAND128 layout (DRM modifier
+// 0x0700000000000004, 8- or 10-bit): what pispconvert is given.  It is never
+// given SAND frames in system memory -- see OfferSandToIsp().
+static bool CapsAreDmaSand(const GstCaps* caps) {
+    if (!caps) {
+        return false;
+    }
+    for (guint i = 0, n = gst_caps_get_size(caps); i < n; i++) {
+        const GstStructure* st = gst_caps_get_structure(caps, i);
+        const gchar* format = gst_structure_get_string(st, "format");
+        const gchar* drm = gst_structure_get_string(st, "drm-format");
+        if (format && drm && !strcmp(format, "DMA_DRM") && g_str_has_suffix(drm, ":0x0700000000000004")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The same layout in system memory: what the decoder writes when nothing
+// answered its question for a converter (see OfferSandToIsp()).
+static bool CapsAreSystemSand(const GstCaps* caps) {
+    if (!caps) {
+        return false;
+    }
+    for (guint i = 0, n = gst_caps_get_size(caps); i < n; i++) {
+        const gchar* format = gst_structure_get_string(gst_caps_get_structure(caps, i), "format");
+        if (format && (!strcmp(format, "NV12_128C8") || !strcmp(format, "NV12_10LE32_128C8"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// pispconvert installed, and a PiSP back end to run it: a Pi 4 can have the
+// package (the image is shared) but has no PiSP.
+static bool HavePispConverter() {
+    static const bool have = [] {
+        GstElementFactory* factory = gst_element_factory_find("pispconvert");
+        if (!factory) {
+            return false;
+        }
+        gst_object_unref(factory);
+        bool backend = false;
+        if (DIR* dir = opendir("/sys/bus/media/devices")) {
+            while (struct dirent* ent = readdir(dir)) {
+                if (ent->d_name[0] == '.') {
+                    continue;
+                }
+                std::string model = GetFileContents(std::string("/sys/bus/media/devices/") + ent->d_name + "/model");
+                if (model.rfind("pispbe", 0) == 0) {
+                    backend = true;
+                    break;
+                }
+            }
+            closedir(dir);
+        }
+        return backend;
+    }();
+    return have;
+}
+
+// pispconvert's colour conversion.  It always goes YUV -> RGB -> YUV, and in
+// pispconvert 1.8.0 (libpisp 1.8.0) every limited-range colour space on the
+// input side (rec709, smpte170m) wrecks the chroma -- red comes out magenta --
+// while full-range BT.601 ("jpeg") in and out comes back within a level or
+// two of the decoded picture (52 dB against a software decode, 8- and
+// 10-bit).  That round trip is a near-identity whatever the stream's real
+// colour space is, so the converter is told "jpeg" on both sides, and the
+// stream's own colorimetry is put back on the caps after it, so everything
+// downstream sees what it would have seen without the converter.
+static const char* SAND_ISP_COLORIMETRY = "1:4:0:0";  // full range, BT.601
+static const char* SAND_COLORIMETRY_KEY = "fpp-sand-colorimetry";
+
+static GstCaps* CapsWithColorimetry(const GstCaps* caps, const char* colorimetry) {
+    GstCaps* out = gst_caps_copy(caps);
+    for (guint i = 0, n = gst_caps_get_size(out); i < n; i++) {
+        GstStructure* st = gst_caps_get_structure(out, i);
+        if (colorimetry && *colorimetry) {
+            gst_structure_set(st, "colorimetry", G_TYPE_STRING, colorimetry, NULL);
+        } else {
+            gst_structure_remove_field(st, "colorimetry");
+        }
+    }
+    return out;
+}
+
+static void ReplaceCapsEvent(GstPadProbeInfo* info, GstCaps* caps) {
+    GstEvent* replacement = gst_event_new_caps(caps);
+    gst_caps_unref(caps);
+    gst_event_unref(GST_PAD_PROBE_INFO_EVENT(info));
+    GST_PAD_PROBE_INFO_DATA(info) = replacement;
+}
+
+// pispconvert does not take its output size from its input: with none given
+// downstream it fails ("no width property given").  So the size is pinned in
+// a capsfilter after it, from each caps event the decoder sends, which also
+// follows a stream that changes size.  The display can import the DMABuf
+// frames as they are; a converter downstream takes system memory instead.
+static void SetSandOutputCaps(GstElement* capsfilter, const GstCaps* inCaps) {
+    gint w = 0, h = 0;
+    const GstStructure* st = gst_caps_get_structure(inCaps, 0);
+    if (!st || !gst_structure_get_int(st, "width", &w) || !gst_structure_get_int(st, "height", &h)) {
+        return;
+    }
+    GstCaps* out = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "DMA_DRM",
+                                       "drm-format", G_TYPE_STRING, "NV12",
+                                       "width", G_TYPE_INT, w, "height", G_TYPE_INT, h,
+                                       "colorimetry", G_TYPE_STRING, SAND_ISP_COLORIMETRY, NULL);
+    gst_caps_set_features(out, 0, gst_caps_features_new("memory:DMABuf", NULL));
+    gst_caps_append(out, gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "NV12",
+                                             "width", G_TYPE_INT, w, "height", G_TYPE_INT, h,
+                                             "colorimetry", G_TYPE_STRING, SAND_ISP_COLORIMETRY, NULL));
+    g_object_set(capsfilter, "caps", out, NULL);
+    gst_caps_unref(out);
+}
+
+// Into the converter: remember the stream's colorimetry, size the output, and
+// hand the converter "jpeg".
+static GstPadProbeReturn OnSandConverterCaps(GstPad*, GstPadProbeInfo* info, gpointer capsfilter) {
+    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+    if (!event || GST_EVENT_TYPE(event) != GST_EVENT_CAPS) {
+        return GST_PAD_PROBE_OK;
+    }
+    GstCaps* caps = nullptr;
+    gst_event_parse_caps(event, &caps);
+    if (!caps || gst_caps_is_empty(caps)) {
+        return GST_PAD_PROBE_OK;
+    }
+    const gchar* colorimetry = gst_structure_get_string(gst_caps_get_structure(caps, 0), "colorimetry");
+    g_object_set_data_full(G_OBJECT(capsfilter), SAND_COLORIMETRY_KEY, g_strdup(colorimetry ? colorimetry : ""), g_free);
+    SetSandOutputCaps(GST_ELEMENT(capsfilter), caps);
+    ReplaceCapsEvent(info, CapsWithColorimetry(caps, SAND_ISP_COLORIMETRY));
+    return GST_PAD_PROBE_OK;
+}
+
+// Out of the capsfilter: the stream's own colorimetry again.
+static GstPadProbeReturn OnSandOutputCaps(GstPad*, GstPadProbeInfo* info, gpointer capsfilter) {
+    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+    if (!event || GST_EVENT_TYPE(event) != GST_EVENT_CAPS) {
+        return GST_PAD_PROBE_OK;
+    }
+    GstCaps* caps = nullptr;
+    gst_event_parse_caps(event, &caps);
+    const gchar* colorimetry = (const gchar*)g_object_get_data(G_OBJECT(capsfilter), SAND_COLORIMETRY_KEY);
+    if (caps && colorimetry) {
+        ReplaceCapsEvent(info, CapsWithColorimetry(caps, colorimetry));
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+// One pispconvert takes one PiSP back end for as long as it runs.  A Pi 5 has
+// two, shared with the camera stack, and libpisp 1.8.0 hands only one of them
+// to any one process: its device lock is a POSIX record lock, which never
+// conflicts within a process, so a second converter in fppd picks the same
+// back end and fails to start.  So a converter is started before anything
+// depends on it, and when it cannot be, the video goes the way it went
+// before: untiled by the CPU (and see OnPadAdded() for a prepared one).
+static GstElement* StartPispConverter() {
+    GstElement* convert = gst_element_factory_make("pispconvert", "vpisp");
+    if (!convert) {
+        return nullptr;
+    }
+    gst_object_ref_sink(convert);
+    if (gst_element_set_state(convert, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {
+        gst_element_set_state(convert, GST_STATE_NULL);
+        gst_object_unref(convert);
+        return nullptr;
+    }
+    return convert;
+}
+
+static void StopPispConverter(gpointer convert) {
+    gst_element_set_state(GST_ELEMENT(convert), GST_STATE_NULL);
+    gst_object_unref(convert);
+}
+
+// A decodebin's converter, started when its decoder asked what to produce
+// and waiting for the decoder's pad (AddSandConverter()); and a mark that
+// the attempt was made, so a busy ISP is not asked again for every query.
+static const char* PISP_CONVERTER_KEY = "fpp-pispconvert";
+static const char* PISP_TRIED_KEY = "fpp-pispconvert-tried";
+
+// decodebin's "autoplug-query" for a decoder that can write SAND frames.  The
+// decoder picks the form of its output once, before decodebin has exposed its
+// pad, so before anything is linked to it, and with nothing downstream it
+// picks system memory: pispconvert then copies every tiled frame in with the
+// CPU, near half a core at 4K60.  Answered with what pispconvert takes, the
+// decoder hands over its DMABuf frames instead, which the ISP reads in place.
+// Only answered once a converter has started, because a DMABuf SAND frame is
+// one that nothing else here can read.
+static gboolean OfferSandToIsp(GstElement* bin, GstPad* pad, GstElement* element, GstQuery* query, gpointer) {
+    if (GST_QUERY_TYPE(query) != GST_QUERY_CAPS || GST_PAD_DIRECTION(pad) != GST_PAD_SRC || !HavePispConverter()) {
+        return FALSE;
+    }
+    // Asked for a video decoder whose output templates name the SAND formats.
+    // `pad` is decodebin's own pad, whose template is ANY, so the decoder's
+    // factory is what says; a demuxer's ANY template would match them too.
+    GstElementFactory* factory = element ? gst_element_get_factory(element) : nullptr;
+    const gchar* klass = factory ? gst_element_factory_get_metadata(factory, GST_ELEMENT_METADATA_KLASS) : nullptr;
+    if (!klass || !strstr(klass, "Decoder") || !strstr(klass, "Video")) {
+        return FALSE;
+    }
+    static GstStaticCaps sandCaps = GST_STATIC_CAPS("video/x-raw, format=(string){ NV12_128C8, NV12_10LE32_128C8 }");
+    GstCaps* sand = gst_static_caps_get(&sandCaps);
+    bool writesSand = false;
+    for (const GList* t = gst_element_factory_get_static_pad_templates(factory); t && !writesSand; t = t->next) {
+        GstStaticPadTemplate* tmpl = (GstStaticPadTemplate*)t->data;
+        if (tmpl->direction == GST_PAD_SRC) {
+            GstCaps* caps = gst_static_caps_get(&tmpl->static_caps);
+            writesSand = !gst_caps_is_any(caps) && gst_caps_can_intersect(caps, sand);
+            gst_caps_unref(caps);
+        }
+    }
+    gst_caps_unref(sand);
+    if (!writesSand) {
+        return FALSE;
+    }
+    GstElement* convert = GST_ELEMENT(g_object_get_data(G_OBJECT(bin), PISP_CONVERTER_KEY));
+    if (!convert && !g_object_get_data(G_OBJECT(bin), PISP_TRIED_KEY)) {
+        g_object_set_data(G_OBJECT(bin), PISP_TRIED_KEY, GINT_TO_POINTER(1));
+        if ((convert = StartPispConverter())) {
+            g_object_set_data_full(G_OBJECT(bin), PISP_CONVERTER_KEY, convert, StopPispConverter);
+        }
+    }
+    if (!convert) {
+        return FALSE;
+    }
+    GstCaps* filter = nullptr;
+    gst_query_parse_caps(query, &filter);
+    GstPad* sink = gst_element_get_static_pad(convert, "sink");
+    GstCaps* accepted = gst_pad_query_caps(sink, filter);
+    gst_object_unref(sink);
+    gst_query_set_caps_result(query, accepted);
+    gst_caps_unref(accepted);
+    return TRUE;
+}
+
+// Puts pispconvert ! capsfilter ahead of `chainHead` for a decoder pad
+// carrying SAND frames, and returns the pad the decoder should link to, or
+// nullptr to link it to the chain as before.  The converter is the one
+// OfferSandToIsp() started, else one started now.
+static GstPad* AddSandConverter(GstElement* decodebin, GstElement* pipeline, GstElement* chainHead, GstCaps* caps) {
+    GstElement* convert = GST_ELEMENT(g_object_steal_data(G_OBJECT(decodebin), PISP_CONVERTER_KEY));
+    if (!pipeline || !chainHead || !CapsAreDmaSand(caps) || !HavePispConverter()) {
+        if (convert) {
+            StopPispConverter(convert);
+        }
+        return nullptr;
+    }
+    if (!convert && !(convert = StartPispConverter())) {
+        return nullptr;
+    }
+    GstElement* capsfilter = gst_element_factory_make("capsfilter", "vpispcaps");
+    if (!capsfilter) {
+        StopPispConverter(convert);
+        return nullptr;
+    }
+    SetSandOutputCaps(capsfilter, caps);
+    GstPad* sink = gst_element_get_static_pad(convert, "sink");
+    gst_pad_add_probe(sink, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, OnSandConverterCaps, capsfilter, nullptr);
+    if (GstPad* src = gst_element_get_static_pad(capsfilter, "src")) {
+        gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, OnSandOutputCaps, capsfilter, nullptr);
+        gst_object_unref(src);
+    }
+
+    gst_bin_add_many(GST_BIN(pipeline), convert, capsfilter, NULL);
+    gst_object_unref(convert);  // the bin has it now
+    bool ok = gst_element_link_pads(convert, "src0", capsfilter, "sink") && gst_element_link(capsfilter, chainHead) &&
+              gst_element_sync_state_with_parent(capsfilter) && gst_element_sync_state_with_parent(convert);
+    if (!ok) {
+        LogWarn(VB_MEDIAOUT, "GStreamer: could not put the Pi 5 ISP (pispconvert) in the video chain; untiling the video on the CPU\n");
+        for (GstElement* e : { convert, capsfilter }) {
+            gst_element_set_state(e, GST_STATE_NULL);
+            gst_bin_remove(GST_BIN(pipeline), e);  // unlinks, and drops the bin's ref
+        }
+        gst_object_unref(sink);
+        return nullptr;
+    }
+    LogInfo(VB_MEDIAOUT, "GStreamer: untiling the decoder's SAND frames with the Pi 5 ISP (pispconvert)\n");
+    return sink;
+}
+
 static void WatchDecoderChoice(GstElement* element) {
     GstElementFactory* factory = gst_element_get_factory(element);
     if (factory && strcmp(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), "decodebin") == 0) {
         g_signal_connect(element, "autoplug-select", G_CALLBACK(OnAutoplugSelect), nullptr);
+        g_signal_connect(element, "autoplug-query", G_CALLBACK(OfferSandToIsp), nullptr);
     }
 }
 
@@ -6634,6 +6929,23 @@ void GStreamerOutput::OnPadAdded(GstElement* element, GstPad* pad, gpointer user
     } else if (g_str_has_prefix(name, "video/") && self->m_videoChain) {
         GstPad* sinkPad = gst_element_get_static_pad(self->m_videoChain, "sink");
         if (sinkPad && !gst_pad_is_linked(sinkPad)) {
+            if (GstPad* convertPad = AddSandConverter(element, self->m_pipeline, self->m_videoChain, caps)) {
+                gst_object_unref(sinkPad);
+                sinkPad = convertPad;
+            } else if (CapsAreSystemSand(caps) && HavePispConverter()) {
+                // The ISP was taken.  Prepared, that is most likely by the
+                // track playing now -- the same video, when it repeats --
+                // which lets go before this one starts: so build it again
+                // then rather than play it on the CPU.
+                if (self->m_prepared) {
+                    LogDebug(VB_MEDIAOUT, "GStreamer: no Pi 5 ISP free to prepare %s; it will be built again when it starts\n",
+                             self->m_mediaFilename.c_str());
+                    self->m_pipelineFailed = true;
+                } else {
+                    LogWarn(VB_MEDIAOUT, "GStreamer: no Pi 5 ISP free (pispconvert) for %s; untiling the video on the CPU, which may not keep up\n",
+                            self->m_mediaFilename.c_str());
+                }
+            }
             GstPadLinkReturn ret = gst_pad_link(pad, sinkPad);
             if (GST_PAD_LINK_FAILED(ret)) {
                 LogErr(VB_MEDIAOUT, "GStreamer: Failed to link video pad: %d\n", ret);

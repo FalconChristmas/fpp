@@ -67,7 +67,7 @@ FPPBRANCH=${FPPBRANCH:-"master"}
 # user-supplied --os-version so the .img / .fppos filenames match what's
 # baked into the image itself).
 FPPIMAGEVER=${FPPIMAGEVER:-"2026-09"}
-FPPCFGVER="166"
+FPPCFGVER="167"
 FPPPLATFORM="UNKNOWN"
 FPPDIR=/opt/fpp
 FPPUSER=fpp
@@ -702,7 +702,9 @@ install_base_packages() {
             # place does the same for the BeagleBone images.
             PACKAGE_LIST="$PACKAGE_LIST firmware-realtek firmware-atheros firmware-brcm80211 firmware-libertas firmware-zd1211 firmware-ti-connectivity firmware-misc-nonfree zram-tools"
             if [ "$FPPPLATFORM" == "Raspberry Pi" ]; then
-                PACKAGE_LIST="$PACKAGE_LIST libva-dev smartmontools edid-decode kms++-utils"
+                # gstreamer1.0-pispconvert: the Pi 5's H.265 decoder writes a tiled
+                # format the display can't show, and the Pi 5 ISP untiles it.
+                PACKAGE_LIST="$PACKAGE_LIST libva-dev smartmontools edid-decode kms++-utils gstreamer1.0-pispconvert"
             fi
             if [ "$FPPPLATFORM" == "BeagleBone Black"  -o "$FPPPLATFORM" == "BeagleBone 64" ]; then
                 # firmware-misc-nonfree lives in Debian's non-free-firmware component.
