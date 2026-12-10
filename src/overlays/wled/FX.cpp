@@ -5171,17 +5171,19 @@ uint16_t mode_aurora(void) {
 
   AuroraWave* waves;
 
-//TODO: I am not sure this is a correct way of handling memory allocation since if it fails on 1st run
-// it will display static effect but on second run it may crash ESP since data will be nullptr
-
-  if(SEGENV.aux0 != SEGMENT.intensity || SEGENV.call == 0) {
-    //Intensity slider changed or first call
-    SEGENV.aux1 = map(SEGMENT.intensity, 0, 255, 2, W_MAX_COUNT);
-    SEGENV.aux0 = SEGMENT.intensity;
-
-    if(!SEGENV.allocateData(sizeof(AuroraWave) * SEGENV.aux1)) { // 26 on 32 segment ESP32, 9 on 16 segment ESP8266
+  // The waves live in SEGENV.data, so they are (re)built whenever there is no
+  // data as well as on the first call or an intensity change.  The effect data
+  // budget is shared by every effect running in fppd, so the allocation can
+  // fail; the intensity is only recorded once it succeeds, and the next frame
+  // retries instead of updating waves through a null pointer.
+  if(SEGENV.aux0 != SEGMENT.intensity || SEGENV.call == 0 || !SEGENV.data) {
+    //Intensity slider changed, first call, or no waves yet
+    unsigned count = map(SEGMENT.intensity, 0, 255, 2, W_MAX_COUNT);
+    if(!SEGENV.allocateData(sizeof(AuroraWave) * count)) { // 26 on 32 segment ESP32, 9 on 16 segment ESP8266
       return mode_static(); //allocation failed
     }
+    SEGENV.aux1 = count;
+    SEGENV.aux0 = SEGMENT.intensity;
 
     waves = reinterpret_cast<AuroraWave*>(SEGENV.data);
 
