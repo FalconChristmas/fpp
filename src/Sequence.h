@@ -64,6 +64,14 @@ public:
     // next one to its end.
     void SkipFrames(std::atomic_int& skip);
     void ReadSequenceData(bool forceFirstFrame = false);
+    // The output thread's read.  It takes FramesLoaded() before it sends and
+    // passes it here after: the next frame is read only if m_seqData still
+    // holds the one it sent.  An open loads the first frame itself, and an
+    // output pass already under way (an effect, an overlay, always-transmit,
+    // the idle pass after startup) sent what was there before; reading on
+    // from there put the second frame over the first before it went out.
+    uint64_t FramesLoaded() const { return m_framesLoaded.load(std::memory_order_acquire); }
+    void ReadNextSequenceData(uint64_t framesLoadedAtSend);
     void SendSequenceData(void);
     void SendBlankingData(void);
     void CloseIfOpen(const std::string& filename);
@@ -177,6 +185,9 @@ private:
     // Set by whichever thread processed the frame (normally the output
     // thread) and cleared by the bridge receive path and sequence loads.
     std::atomic<bool> m_dataProcessed;
+    // Frames ReadSequenceData() has put in m_seqData.  Advanced under
+    // m_sequenceLock; see ReadNextSequenceData().
+    std::atomic<uint64_t> m_framesLoaded{ 0 };
     int m_numSeek;
 
     int m_blankBetweenSequences;

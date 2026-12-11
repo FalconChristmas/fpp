@@ -368,6 +368,9 @@ void RunChannelOutputThread(void) {
         }
 
         doForceOutput |= forceOutput();
+        // The frame this pass sends (or, with output disabled, would have
+        // sent): the read below moves on only from that one.
+        const uint64_t framesLoaded = sequence->FramesLoaded();
         if (OutputFrames.load(relaxed) || sendWhileDisabled) {
             sendWhileDisabled = false;
             if (!sequence->isDataProcessed() || sequence->hasBridgeData()) {
@@ -402,7 +405,7 @@ void RunChannelOutputThread(void) {
                     sequence->SkipFrames(FrameSkip);
                 }
             }
-            sequence->ReadSequenceData();
+            sequence->ReadNextSequenceData(framesLoaded);
         }
         readTime = GetMonotonicTimeMicros();
 

@@ -877,6 +877,18 @@ void Sequence::SingleStepSequenceBack(void) {
     seqFlag(m_seqSingleStepBack).store(1);
 }
 
+void Sequence::ReadNextSequenceData(uint64_t framesLoadedAtSend) {
+    // Under m_sequenceLock, which every load holds, so no frame can be loaded
+    // between this check and the read.
+    std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+    if (m_framesLoaded.load(std::memory_order_relaxed) != framesLoadedAtSend) {
+        // A frame was loaded after the caller's send began.  It has not gone
+        // out yet; it goes out on the next pass.
+        return;
+    }
+    ReadSequenceData();
+}
+
 void Sequence::ReadSequenceData(bool forceFirstFrame) {
     LogExcess(VB_SEQUENCE, "ReadSequenceData()\n");
     std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
@@ -932,6 +944,7 @@ void Sequence::ReadSequenceData(bool forceFirstFrame) {
             frameLoadSignal.notify_all();
 
             data->readFrame((uint8_t*)m_seqData, FPPD_MAX_CHANNELS);
+            m_framesLoaded.fetch_add(1, std::memory_order_release);
             SetChannelOutputFrameNumber(data->frame);
             // Values for status and the playlist; nothing is published
             // through them, so no ordering is needed.
