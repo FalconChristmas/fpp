@@ -1305,6 +1305,89 @@ static gboolean OfferSandToIsp(GstElement* bin, GstPad* pad, GstElement* element
     return TRUE;
 }
 
+// Whether every structure of `caps` is in system memory.
+static bool CapsAreSystemMemoryOnly(const GstCaps* caps) {
+    if (!caps || gst_caps_is_empty(caps) || gst_caps_is_any(caps)) {
+        return false;
+    }
+    for (guint i = 0, n = gst_caps_get_size(caps); i < n; i++) {
+        GstCapsFeatures* f = gst_caps_get_features(caps, i);
+        if (f && (gst_caps_features_is_any(f) || !gst_caps_features_is_equal(f, GST_CAPS_FEATURES_MEMORY_SYSTEM_MEMORY))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// decodebin's "autoplug-query" for a hardware video decoder that can write
+// DMABuf frames, when the video chain it will be linked to reads only system
+// memory: a pixel overlay model's converter (videoconvertscale to RGB), or a
+// branch of one.  The decoder picks the form of its output before decodebin
+// has exposed its pad, with nothing linked downstream, and then picks its
+// first template: DMABuf.  The Pi 4's H.264 decoder does, and a converter
+// can't read DMABuf -- it can only pass it through.  Once linked, the chain
+// asks the decoder to change to system memory, but by then the first frame
+// may be on its way in DMABuf, and the play fails "not-negotiated" before it
+// starts.  Answered with what the chain takes, the decoder picks system
+// memory from the start.  A chain that does take DMABuf (the display, through
+// a converter in passthrough) is left to the decoder, as before.
+static gboolean OfferChainCapsToDecoder(GstElement* bin, GstPad* pad, GstElement* element, GstQuery* query) {
+    if (GST_QUERY_TYPE(query) != GST_QUERY_CAPS || GST_PAD_DIRECTION(pad) != GST_PAD_SRC || !element) {
+        return FALSE;
+    }
+    GstElementFactory* factory = gst_element_get_factory(element);
+    const gchar* klass = factory ? gst_element_factory_get_metadata(factory, GST_ELEMENT_METADATA_KLASS) : nullptr;
+    if (!klass || !strstr(klass, "Decoder") || !strstr(klass, "Video")) {
+        return FALSE;
+    }
+    bool writesDmaBuf = false;
+    for (const GList* t = gst_element_factory_get_static_pad_templates(factory); t && !writesDmaBuf; t = t->next) {
+        GstStaticPadTemplate* tmpl = (GstStaticPadTemplate*)t->data;
+        if (tmpl->direction != GST_PAD_SRC) {
+            continue;
+        }
+        GstCaps* caps = gst_static_caps_get(&tmpl->static_caps);
+        for (guint i = 0, n = gst_caps_is_any(caps) ? 0 : gst_caps_get_size(caps); i < n && !writesDmaBuf; i++) {
+            GstCapsFeatures* f = gst_caps_get_features(caps, i);
+            writesDmaBuf = f && gst_caps_features_contains(f, GST_CAPS_FEATURE_MEMORY_DMABUF);
+        }
+        gst_caps_unref(caps);
+    }
+    if (!writesDmaBuf) {
+        return FALSE;
+    }
+    // The video chain starts at the pipeline's "vq", next to the decodebin.
+    GstObject* parent = gst_object_get_parent(GST_OBJECT(bin));
+    GstElement* chainHead = (parent && GST_IS_BIN(parent)) ? gst_bin_get_by_name(GST_BIN(parent), "vq") : nullptr;
+    if (parent) {
+        gst_object_unref(parent);
+    }
+    if (!chainHead) {
+        return FALSE;
+    }
+    GstCaps* filter = nullptr;
+    gst_query_parse_caps(query, &filter);
+    GstPad* sink = gst_element_get_static_pad(chainHead, "sink");
+    GstCaps* accepted = sink ? gst_pad_query_caps(sink, filter) : nullptr;
+    if (sink) {
+        gst_object_unref(sink);
+    }
+    gst_object_unref(chainHead);
+    gboolean answered = FALSE;
+    if (CapsAreSystemMemoryOnly(accepted)) {
+        gst_query_set_caps_result(query, accepted);
+        answered = TRUE;
+    }
+    if (accepted) {
+        gst_caps_unref(accepted);
+    }
+    return answered;
+}
+
+static gboolean OnAutoplugQuery(GstElement* bin, GstPad* pad, GstElement* element, GstQuery* query, gpointer data) {
+    return OfferSandToIsp(bin, pad, element, query, data) || OfferChainCapsToDecoder(bin, pad, element, query);
+}
+
 // Puts pispconvert ! capsfilter ahead of `chainHead` for a decoder pad
 // carrying SAND frames, and returns the pad the decoder should link to, or
 // nullptr to link it to the chain as before.  The converter is the one
@@ -1354,7 +1437,7 @@ static void WatchDecoderChoice(GstElement* element) {
     GstElementFactory* factory = gst_element_get_factory(element);
     if (factory && strcmp(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), "decodebin") == 0) {
         g_signal_connect(element, "autoplug-select", G_CALLBACK(OnAutoplugSelect), nullptr);
-        g_signal_connect(element, "autoplug-query", G_CALLBACK(OfferSandToIsp), nullptr);
+        g_signal_connect(element, "autoplug-query", G_CALLBACK(OnAutoplugQuery), nullptr);
     }
 }
 
