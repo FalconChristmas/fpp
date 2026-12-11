@@ -1349,7 +1349,7 @@ static gboolean OfferChainCapsToDecoder(GstElement* bin, GstPad* pad, GstElement
         GstCaps* caps = gst_static_caps_get(&tmpl->static_caps);
         for (guint i = 0, n = gst_caps_is_any(caps) ? 0 : gst_caps_get_size(caps); i < n && !writesDmaBuf; i++) {
             GstCapsFeatures* f = gst_caps_get_features(caps, i);
-            writesDmaBuf = f && gst_caps_features_contains(f, GST_CAPS_FEATURE_MEMORY_DMABUF);
+            writesDmaBuf = f && gst_caps_features_contains(f, "memory:DMABuf");  // GST_CAPS_FEATURE_MEMORY_DMABUF, from gstreamer-allocators
         }
         gst_caps_unref(caps);
     }
