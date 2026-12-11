@@ -858,6 +858,40 @@
                 }
             }
         },
+        "Outputs": {
+            "grpDisplayTitle": "Outputs",
+            "grpDescription": "What fppd is sending and the state of the hardware that sends it: the sensors, the port monitor and the PRUs",
+            "platforms": [
+                "all"
+            ],
+            "commands": {
+                "FPPDStatusSensors": {
+                    "title": "FPPD Status and Sensors",
+                    "description": "Whether fppd is idle, playing or testing (and which test, on which channels or ports), and the board and cape sensors: input voltages, temperatures, fan speed",
+                    "cmd": "command -v jq >/dev/null || { echo \"jq is not installed\"; exit 0; }; s=$(curl -s -m 5 http://127.0.0.1:32322/fppd/status); [ -n \"$s\" ] || { echo \"fppd is not responding\"; exit 0; }; printf \"%s\" \"$s\" | jq \"{status_name, mode_name, testMode, bridging, powerBad, sensors: [.sensors[]? | .label + .formatted]}\"",
+                    "platforms": [
+                        "all"
+                    ]
+                },
+                "OutputPorts": {
+                    "title": "Output Port Monitor",
+                    "description": "Per-port enable state, current draw and eFuse trips, and the smart receivers, for the ports the cape can monitor",
+                    "cmd": "command -v jq >/dev/null || { echo \"jq is not installed\"; exit 0; }; s=$(curl -s -m 5 http://127.0.0.1:32322/fppd/ports); [ -n \"$s\" ] || { echo \"fppd is not responding\"; exit 0; }; [ \"$s\" != \"[]\" ] || { echo \"No monitored ports: no port here has an enable pin, an eFuse or current sensing\"; exit 0; }; printf \"%s\" \"$s\" | jq -c \".[]\"",
+                    "platforms": [
+                        "all"
+                    ]
+                },
+                "PRUState": {
+                    "title": "PRU State",
+                    "description": "Each remote processor, whether it is running and the firmware it was given (the pixel, panel and serial outputs run on the PRUs)",
+                    "cmd": "for r in /sys/class/remoteproc/remoteproc*; do [ -r $r/name ] || continue; echo \"$(basename $r): $(cat $r/name) state=$(cat $r/state) firmware=$(cat $r/firmware 2>/dev/null)\"; done",
+                    "platforms": [
+                        "BeagleBone Black",
+                        "BeagleBone 64"
+                    ]
+                }
+            }
+        },
         "GPIO": {
             "grpDisplayTitle": "GPIO",
             "grpDescription": "Set of tools for GPIO troubleshooting",
@@ -892,6 +926,7 @@
                     "description": "A tool to display the GPIO and pin muxing state of a system, bypassing the kernel",
                     "cmd": "pinctrl -q",
                     "platforms": [
+                        "BeagleBone Black",
                         "BeagleBone 64"
                     ]
                 }

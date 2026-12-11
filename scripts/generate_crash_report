@@ -603,7 +603,21 @@ with open(sys.argv[2], "w") as f:
         # the same output its fppd.log copy has redacted.
         { dmesg -T; journalctl -b -u fppinit -u fppoled -u fpp_postnetwork; } 2>/dev/null \
             | redact_stream > "$TEMP_DIR/tmp/boot.log" 2>/dev/null
-        
+
+        # What cape detection unpacked from the eeprom: which cape revision
+        # this is, the pinout the string driver actually uses (which shift
+        # register and PRU pin each port is on), the sensors and the buttons.
+        # Without these a "port is dark" report has to be matched to a
+        # pinout by guessing the cape revision. Nothing in them comes from
+        # the user except the serial number in cape-info.json, which the
+        # redactor takes out when serial sharing is off.
+        for file in tmp/cape-info.json tmp/cape-sensors.json tmp/cape-inputs.json tmp/strings/*.json; do
+            if [ -f "$file" ]; then
+                mkdir -p "$TEMP_DIR/$(dirname "$file")"
+                redact_copy "$file" "$TEMP_DIR/$file"
+            fi
+        done
+
         # Config directory (scrub sensitive files)
         if [ -d "config" ]; then
             mkdir -p "$TEMP_DIR/config"
