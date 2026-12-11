@@ -1388,6 +1388,137 @@ static gboolean OnAutoplugQuery(GstElement* bin, GstPad* pad, GstElement* elemen
     return OfferSandToIsp(bin, pad, element, query, data) || OfferChainCapsToDecoder(bin, pad, element, query);
 }
 
+#ifdef FPP_KMS_BRANCH_ISOLATION
+// pispconvert (libpisp 1.8.0) writes its frames into a fixed ring of
+// output-buffer-count buffers, round-robin, and hands each one downstream as
+// a new DMABuf on the same memory, with nothing to tell it when downstream is
+// done with one.  So it wrote frame N+4 into frame N's buffer whether or not
+// frame N was still held: queued, waiting to be shown, or on the display, which
+// scans a frame out of its buffer for as long as it shows it.  More than four
+// are often held between the ISP and the display (a queue, the persistent
+// display's hand-off, the frame on screen and the one waiting for the flip),
+// and the display then showed the ISP writing the next frame over the one it
+// was showing: the picture tore in the ISP's tiles.
+//
+// So each frame the ISP hands out is followed until every piece of memory
+// holding it has been freed, and before the ISP is given a frame, it waits
+// until the buffer that frame will be written into -- the one it wrote
+// output-buffer-count frames ago -- is no longer held.  It waits as a full
+// queue would: the frames ahead of it are shown and released in their time.
+// A flush or a stop wakes it.
+struct IspOutputRing {
+    std::mutex lock;
+    std::condition_variable released;
+    guint count = 0;
+    guint64 frames = 0;              // frames given to the ISP so far
+    std::vector<ino_t> written;      // by frame % count: the buffer that frame was written into
+    std::map<ino_t, int> held;       // memories alive per ISP buffer
+};
+
+static GQuark IspHoldQuark() {
+    static GQuark quark = g_quark_from_static_string("fpp-isp-output-hold");
+    return quark;
+}
+
+struct IspHold {
+    std::shared_ptr<IspOutputRing> ring;
+    ino_t buffer;
+};
+
+static void ReleaseIspHold(gpointer data) {
+    IspHold* hold = static_cast<IspHold*>(data);
+    {
+        std::lock_guard<std::mutex> l(hold->ring->lock);
+        auto it = hold->ring->held.find(hold->buffer);
+        if (it != hold->ring->held.end() && --it->second <= 0) {
+            hold->ring->held.erase(it);
+        }
+    }
+    hold->ring->released.notify_all();
+    delete hold;
+}
+
+static ino_t IspBufferOf(GstMemory* mem) {
+    struct stat st;
+    if (!mem || !gst_is_dmabuf_memory(mem) || fstat(gst_dmabuf_memory_get_fd(mem), &st) != 0) {
+        return 0;
+    }
+    return st.st_ino;
+}
+
+// The ISP's output: note which of its buffers the frame is in, and follow
+// every memory of it until it is freed.
+static GstPadProbeReturn OnIspOutput(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto ring = *static_cast<std::shared_ptr<IspOutputRing>*>(data);
+    GstBuffer* buf = GST_PAD_PROBE_INFO_BUFFER(info);
+    if (!buf) {
+        return GST_PAD_PROBE_OK;
+    }
+    std::lock_guard<std::mutex> l(ring->lock);
+    ino_t first = 0;
+    for (guint i = 0, n = gst_buffer_n_memory(buf); i < n; i++) {
+        GstMemory* mem = gst_buffer_peek_memory(buf, i);
+        ino_t id = IspBufferOf(mem);
+        if (!id || gst_mini_object_get_qdata(GST_MINI_OBJECT(mem), IspHoldQuark())) {
+            continue;
+        }
+        if (!first) {
+            first = id;
+        }
+        ring->held[id]++;
+        gst_mini_object_set_qdata(GST_MINI_OBJECT(mem), IspHoldQuark(), new IspHold{ ring, id }, ReleaseIspHold);
+    }
+    // The frame the ISP has just written is frame `frames - 1`.
+    if (ring->frames > 0 && ring->count) {
+        ring->written[(ring->frames - 1) % ring->count] = first;
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+// A frame for the ISP: wait until the buffer it will be written into is free.
+static GstPadProbeReturn OnIspInput(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    auto ring = *static_cast<std::shared_ptr<IspOutputRing>*>(data);
+    std::unique_lock<std::mutex> l(ring->lock);
+    if (!ring->count) {
+        return GST_PAD_PROBE_OK;
+    }
+    ino_t target = ring->written[ring->frames % ring->count];
+    auto start = std::chrono::steady_clock::now();
+    bool logged = false;
+    while (target && ring->held.count(target)) {
+        if (GST_PAD_IS_FLUSHING(pad)) {
+            return GST_PAD_PROBE_DROP;
+        }
+        ring->released.wait_for(l, std::chrono::milliseconds(20));
+        if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
+            LogDebug(VB_MEDIAOUT, "GStreamer: the Pi 5 ISP has waited 2 s for a frame it wrote to be released\n");
+            logged = true;
+        }
+    }
+    ring->frames++;
+    return GST_PAD_PROBE_OK;
+}
+
+static void DeleteIspRing(gpointer data) {
+    delete static_cast<std::shared_ptr<IspOutputRing>*>(data);
+}
+
+static void FollowIspOutput(GstElement* convert, GstPad* sink) {
+    auto ring = std::make_shared<IspOutputRing>();
+    guint count = 0;
+    g_object_get(convert, "output-buffer-count", &count, NULL);
+    ring->count = count;
+    ring->written.assign(count, 0);
+    if (GstPad* src = gst_element_get_static_pad(convert, "src0")) {
+        gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_BUFFER, OnIspOutput, new std::shared_ptr<IspOutputRing>(ring),
+                          DeleteIspRing);
+        gst_object_unref(src);
+    }
+    gst_pad_add_probe(sink, GST_PAD_PROBE_TYPE_BUFFER, OnIspInput, new std::shared_ptr<IspOutputRing>(ring),
+                      DeleteIspRing);
+}
+#endif
+
 // Puts pispconvert ! capsfilter ahead of `chainHead` for a decoder pad
 // carrying SAND frames, and returns the pad the decoder should link to, or
 // nullptr to link it to the chain as before.  The converter is the one
@@ -1415,6 +1546,9 @@ static GstPad* AddSandConverter(GstElement* decodebin, GstElement* pipeline, Gst
         gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, OnSandOutputCaps, capsfilter, nullptr);
         gst_object_unref(src);
     }
+#ifdef FPP_KMS_BRANCH_ISOLATION
+    FollowIspOutput(convert, sink);
+#endif
 
     gst_bin_add_many(GST_BIN(pipeline), convert, capsfilter, NULL);
     gst_object_unref(convert);  // the bin has it now
