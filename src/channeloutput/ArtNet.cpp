@@ -187,6 +187,15 @@ void ArtNetOutputData::PrepareData(unsigned char* channelData, UDPOutputMessages
         int key = ARTNET_MESSAGES_KEY;
         if (type == ARTNET_TYPE_UNICAST) {
             key = anAddress.sin_addr.s_addr;
+        } else if (type == ARTNET_TYPE_UNICAST_ARTNETPORT && perDestSocket) {
+            // UDPOutput makes this destination's socket on the ArtNet port
+            // (UDPOutput::createSocketFor), which needs the ArtNet socket:
+            // while it can't be opened (the port is taken; that warns, and
+            // retries now and then) this output is off, as it always was
+            if (CreateArtNetSocket() == -1) {
+                return;
+            }
+            key = anAddress.sin_addr.s_addr;
         } else {
             // ALL ArtNet messages must go out on the same socket
             // and the socket MUST have the source port of ARTNET_DEST_PORT

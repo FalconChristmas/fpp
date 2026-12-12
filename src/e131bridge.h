@@ -19,6 +19,17 @@ void Bridge_Initialize(std::map<int, std::function<bool(int)>>& callbacks);
 void Bridge_Shutdown(void);
 
 int CreateArtNetSocket(uint32_t addr = 0, bool allowPortChange = false);
+// A socket for sending Art-Net to one controller from the ArtNet socket's own
+// address and port, so each controller can be paced on its own socket.
+// Input on the port still all goes to the ArtNet socket.  -1 when it can't be
+// opened now (no ArtNet socket yet); try again later.  The caller owns it.
+int CreateArtNetSendSocket();
+// Whether CreateArtNetSendSocket() can work here at all (not on macOS, or a
+// kernel without reuseport steering); where it can't, Art-Net from the ArtNet
+// port goes out on the one shared socket.
+bool ArtNetSendSocketsSupported();
+// Whether the ArtNet socket is open now (without trying to open it).
+bool ArtNetSocketOpen();
 // Forget a failed attempt to open the ArtNet socket, and its warning, on a
 // config reload; whoever still needs ArtNet then retries at once.
 void ResetArtNetSocketFailure();

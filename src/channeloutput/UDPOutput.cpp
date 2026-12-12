@@ -276,6 +276,9 @@ public:
     // decision is re-attempted periodically (pacedCheckCountdown frames).
     bool paced = false;
     bool pacedChecked = false;
+    // an ordinary socket stands in for one on the ArtNet port, which could
+    // not be opened (UDPOutput::createSocketFor); frame thread only
+    bool artnetFallback = false;
     int pacedCheckCountdown = 0;
     // Serializes all use/mutation of sockets/curSocket (errCount is atomic
     // and accessed outside the lock).  A worker that outlives its frame
@@ -714,6 +717,8 @@ int UDPOutput::Init(Json::Value config) {
     enabled = config["enabled"].asInt();
     hasArtNet = false;
     bool artNetSync = config.isMember("artNetSync") && config["artNetSync"].asInt() != 0;
+    bool artNetPerDest = ArtNetSendSocketsSupported();
+    artnetPortKeys.clear();
     for (int i = 0; i < config["universes"].size(); i++) {
         Json::Value s = config["universes"][i];
         int type = s["type"].asInt();
@@ -733,6 +738,10 @@ int UDPOutput::Init(Json::Value config) {
             {
                 ArtNetOutputData* an = new ArtNetOutputData(s);
                 an->sendSync = artNetSync;
+                an->perDestSocket = artNetPerDest;
+                if (artNetPerDest && type == 3 && an->valid && an->active) {
+                    artnetPortKeys.insert(an->anAddress.sin_addr.s_addr);
+                }
                 outputs.push_back(an);
             }
             hasArtNet = true;
@@ -1035,9 +1044,10 @@ int UDPOutput::Close() {
     return ChannelOutput::Close();
 }
 
-// The shared Art-Net socket (unicast from port 6454, and broadcast) carries
-// every such controller's packets, which the outputs queue one controller
-// after another.  Sent in that order, the first controller had its frame a
+// The shared Art-Net socket carries broadcast Art-Net and, where a socket per
+// controller can't be had (macOS, a kernel without reuseport steering - see
+// CreateArtNetSendSocket), unicast from the ArtNet port for every such
+// controller, which the outputs queue one controller after another.  Sent in that order, the first controller had its frame a
 // whole send's time (tens of ms for a large show) before the last one, so a
 // display spread over several controllers tore; the last ones were also the
 // ones a frame that overran its send budget cut off; and each controller got
@@ -1448,7 +1458,7 @@ int UDPOutput::SendMessages(unsigned int socketKey, SendSocketInfo* socketInfo, 
                     // the extra socket must keep the multicast setup or the
                     // packets will egress the default route instead of the
                     // show network
-                    int s = socketInfo->sockets.size() < 5 ? createSocket(0, false, isMulticastKey(socketKey)) : -1;
+                    int s = socketInfo->sockets.size() < 5 ? createSocketFor(socketKey) : -1;
                     if (s != -1) {
                         socketInfo->sockets.push_back(s);
                     } else {
@@ -1478,7 +1488,7 @@ int UDPOutput::SendMessages(unsigned int socketKey, SendSocketInfo* socketInfo, 
                 // steady state when a frame exceeds the buffer, so only give
                 // up after consecutive no-progress attempts.  The same goes
                 // for the shared Art-Net socket, which can't spread onto more
-                // sockets and carries every type-3 controller's frame: one
+                // sockets and can carry every type-3 controller's frame: one
                 // frame can fill its buffer many times over, and counting
                 // each refill as a failure dropped the tail of the frame -
                 // always the same, last-configured controllers.  The 100ms
@@ -2059,11 +2069,26 @@ std::shared_ptr<SendSocketInfo> UDPOutput::findOrCreateSocket(unsigned int socke
     if (!lg.owns_lock()) {
         return info;
     }
+    if (info->artnetFallback && ArtNetSocketOpen()) {
+        // the ArtNet port is open now: move to a socket on it, once one can
+        // actually be had (createSocketFor without a fallback)
+        int s = createSocketFor(socketKey);
+        if (s >= 0) {
+            for (int x : info->sockets) {
+                close(x);
+            }
+            info->sockets.assign(1, s);
+            info->curSocket = 0;
+            info->artnetFallback = false;
+            // a fresh socket: pace it from scratch
+            info->pacedChecked = false;
+            info->paced = false;
+            info->pacedRate = 0;
+        }
+    }
     if (info->sockets.empty()) {
-        bool broadCast = socketKey == BROADCAST_MESSAGES_KEY;
-        bool multiCast = isMulticastKey(socketKey);
         for (int x = info->sockets.size(); x < sc; x++) {
-            int s = createSocket(0, broadCast, multiCast);
+            int s = createSocketFor(socketKey, &info->artnetFallback);
             if (s == -1) {
                 break;
             }
@@ -2153,7 +2178,32 @@ int UDPOutput::createSocket(int port, bool broadCast, bool multiCast) {
         }
         return -1;
     }
+    return setupSendSocket(sendSocket, port, broadCast, multiCast);
+}
 
+// The socket for a destination key: on the ArtNet port for a controller sent
+// Art-Net from it (type 3), so its source port is right and it can still be
+// paced on its own; an ordinary one otherwise.
+// While the ArtNet port can't be had, the Art-Net from it is off (ArtNet.cpp),
+// but anything else sent to the same controller - Art-Net from its own port,
+// E1.31 - shares the destination key and must keep going: with `fallback`,
+// such a key gets an ordinary socket then, and *fallback says so, so it can
+// be swapped for one on the port once the port is open.
+int UDPOutput::createSocketFor(unsigned int key, bool* fallback) {
+    if (artnetPortKeys.count(key)) {
+        int s = CreateArtNetSendSocket();
+        if (s >= 0) {
+            return setupSendSocket(s, 0, false, false);
+        }
+        if (!fallback) {
+            return -1;
+        }
+        *fallback = true;
+    }
+    return createSocket(0, key == BROADCAST_MESSAGES_KEY, isMulticastKey(key));
+}
+
+int UDPOutput::setupSendSocket(int sendSocket, int port, bool broadCast, bool multiCast) {
     errno = 0;
     // Disable loopback so I do not receive my own datagrams.
     char loopch = 0;

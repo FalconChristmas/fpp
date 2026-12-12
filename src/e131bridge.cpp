@@ -61,6 +61,10 @@
 #include "e131bridge.h"
 #include "SysSocket.h"
 
+#ifndef PLATFORM_OSX
+#include <linux/filter.h>
+#endif
+
 #define BRIDGE_INVALID_UNIVERSE_INDEX 0xFFFFFF
 // Cached "looked it up, not configured" marker, distinct from the
 // "never looked up" state above. Internal to the universe caches.
@@ -383,6 +387,8 @@ static std::string artnetPortWarning;
 static long long artnetFailedAt = 0;
 static constexpr long long ARTNET_RETRY_MS = 10000;
 static std::mutex artnetSocketMutex;
+// the socket's reuseport group hands all its input to it (CreateArtNetSocket)
+static bool artnetSteered = false;
 
 // Caller holds artnetSocketMutex.
 static void SetArtNetPortWarning(const std::string& msg) {
@@ -445,6 +451,12 @@ int CreateArtNetSocket(uint32_t sourceAddr, bool allowPortChange) {
     addr.sin_addr.s_addr = sourceAddr == 0 ? htonl(INADDR_ANY) : (in_addr_t)sourceAddr;
     addr.sin_port = htons(0x1936); // artnet port
     std::string warning;
+#ifndef PLATFORM_OSX
+    // Lets the per-controller Art-Net send sockets (CreateArtNetSendSocket)
+    // share this address and port.  Only sockets of this process's user can
+    // join, and each of them has to ask for it too.
+    setsockopt(artnetSockT, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable));
+#endif
     // Bind the socket to address/port
     if (bind(artnetSockT, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         std::string why = FPPstrerror(errno);
@@ -466,6 +478,21 @@ int CreateArtNetSocket(uint32_t sourceAddr, bool allowPortChange) {
         warning = "ArtNet input is off and ArtNet output is sent from another port: could not open UDP port 6454 (" + why +
                   "). Restart FPPD once the port is free.";
     }
+#ifndef PLATFORM_OSX
+    // Every unicast packet for the port comes here, never to a send socket
+    // sharing it: a reuseport group hands each packet to the member its
+    // program picks, and this one picks member 0, which is this socket - the
+    // group is created by this bind, and the socket is only closed at
+    // shutdown.  (Broadcasts go to every member; the send sockets drop theirs.)
+    struct sock_filter steer[] = { BPF_STMT(BPF_RET | BPF_K, 0) };
+    struct sock_fprog steerProg = { 1, steer };
+    if (setsockopt(artnetSockT, SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &steerProg, sizeof(steerProg)) == 0) {
+        artnetSteered = true;
+    } else {
+        LogWarn(VB_E131BRIDGE, "Could not steer ArtNet input to its socket (%s): Art-Net from the ArtNet port goes out on one shared socket\n",
+                FPPstrerror(errno));
+    }
+#endif
     artnetFailedAt = 0;
     SetArtNetPortWarning(warning);
     if (warning.empty()) {
@@ -473,6 +500,80 @@ int CreateArtNetSocket(uint32_t sourceAddr, bool allowPortChange) {
     }
     artnetSock = artnetSockT;
     return artnetSock;
+}
+
+bool ArtNetSocketOpen() {
+    return artnetSock >= 0;
+}
+
+// Whether the kernel takes the reuseport steering program the per-controller
+// send sockets depend on (Linux 4.5 and later), tried once on a throwaway
+// socket so the answer doesn't depend on whether the ArtNet socket is open yet.
+bool ArtNetSendSocketsSupported() {
+#ifdef PLATFORM_OSX
+    return false;
+#else
+    static const bool supported = []() {
+        int s = OpenSocket(AF_INET, SOCK_DGRAM, 0);
+        if (s < 0) {
+            return false;
+        }
+        int enable = 1;
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        struct sock_filter steer[] = { BPF_STMT(BPF_RET | BPF_K, 0) };
+        struct sock_fprog steerProg = { 1, steer };
+        bool ok = setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable)) == 0 &&
+                  bind(s, (struct sockaddr*)&addr, sizeof(addr)) == 0 &&
+                  setsockopt(s, SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &steerProg, sizeof(steerProg)) == 0;
+        close(s);
+        return ok;
+    }();
+    return supported;
+#endif
+}
+
+int CreateArtNetSendSocket() {
+#ifdef PLATFORM_OSX
+    return -1;
+#else
+    if (CreateArtNetSocket() < 0) {
+        return -1;
+    }
+    std::lock_guard<std::mutex> lock(artnetSocketMutex);
+    if (artnetSock < 0 || !artnetSteered) {
+        // without the steering, a send socket could be handed input meant
+        // for the bridge
+        return -1;
+    }
+    struct sockaddr_in addr;
+    socklen_t len = sizeof(addr);
+    if (getsockname(artnetSock, (struct sockaddr*)&addr, &len) != 0) {
+        return -1;
+    }
+    int s = OpenSocket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) {
+        return -1;
+    }
+    int enable = 1;
+    setsockopt(s, SOL_SOCKET, SO_NO_CHECK, (void*)&enable, sizeof enable);
+    // Drop whatever is delivered here: broadcasts reach every socket on the
+    // port, and nothing reads this one.
+    struct sock_filter dropAll[] = { BPF_STMT(BPF_RET | BPF_K, 0) };
+    struct sock_fprog dropProg = { 1, dropAll };
+    // Bound, not connect()ed: a connected socket outranks the group for
+    // packets from its peer and would take that controller's replies.
+    if (setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable)) != 0 ||
+        setsockopt(s, SOL_SOCKET, SO_ATTACH_FILTER, &dropProg, sizeof(dropProg)) != 0 ||
+        bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+        LogDebug(VB_E131BRIDGE, "Could not open an ArtNet send socket: %s\n", FPPstrerror(errno));
+        close(s);
+        return -1;
+    }
+    return s;
+#endif
 }
 
 void ResetArtNetSocketFailure() {
