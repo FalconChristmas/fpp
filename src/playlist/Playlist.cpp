@@ -1055,6 +1055,14 @@ void Playlist::SwitchToLeadOut(void) {
  *
  */
 int Playlist::Start(void) {
+    return StartInternal(false);
+}
+
+// keepStatus: Next/Prev while stopping (lead-in or lead-out). The playlist is still
+// stopping, so it stays in that status, keeps m_forceStop, and plugins are
+// told an item is "playing", not that the playlist started. m_startTime and
+// m_loop are still reset, as for any Next/Prev.
+int Playlist::StartInternal(bool keepStatus) {
     // Name it here rather than leaving that to the per-entry Init() lines
     // below: this is the line the crash-time log ring is read from first, and
     // "which playlist" is the question it is read to answer.
@@ -1073,15 +1081,19 @@ int Playlist::Start(void) {
         return 0;
     }
 
-    // Capture the pre-start status before we flip to PLAYING: the callback
-    // below distinguishes a fresh start from a restart of an already-playing
-    // playlist.
+    // Capture the pre-start status before we flip to PLAYING (keepStatus
+    // doesn't): the callback below distinguishes a fresh start from a restart
+    // of an already-playing playlist.
     PlaylistStatus origStatus = m_status;
-    m_status = FPP_STATUS_PLAYLIST_PLAYING;
+    if (!keepStatus) {
+        m_status = FPP_STATUS_PLAYLIST_PLAYING;
+    }
 
     m_startTime = GetTime();
     m_loop = 0;
-    m_forceStop = 0;
+    if (!keepStatus) {
+        m_forceStop = 0;
+    }
     // Also cleared by Cleanup(); repeated for the restart-in-place path,
     // which starts again without cleaning up.
     m_isInGlobalPause = false;
@@ -1127,7 +1139,7 @@ int Playlist::Start(void) {
         // state now, deliver after the transition completes (see
         // PlaylistTransitionGuard).
         Json::Value info = GetInfo();
-        std::string action = (origStatus == FPP_STATUS_PLAYLIST_PLAYING) ? "playing" : "start";
+        std::string action = (keepStatus || origStatus == FPP_STATUS_PLAYLIST_PLAYING) ? "playing" : "start";
         std::string sec = m_currentSectionStr;
         int pos = m_sectionPosition;
         QueuePlaylistNotification([info, action, sec, pos]() {
@@ -2817,7 +2829,14 @@ void Playlist::NextItem(void) {
     if (m_status == FPP_STATUS_IDLE) {
         return;
     }
-    if (m_status != FPP_STATUS_PLAYLIST_PLAYING) {
+    // Next works while stopping too.
+    bool stoppingInLeadIn = IsStoppingGracefullyIn("LeadIn");
+    bool stoppingInMain = IsStoppingGracefullyIn("MainPlaylist");
+    bool stoppingInLeadOut = IsStoppingGracefullyIn("LeadOut");
+    bool stoppingAfterLoopInMain = stoppingInMain &&
+                                   (m_status == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP);
+    if (m_status != FPP_STATUS_PLAYLIST_PLAYING && !stoppingInLeadIn && !stoppingInMain &&
+        !stoppingInLeadOut) {
         return;
     }
     
@@ -2825,6 +2844,17 @@ void Playlist::NextItem(void) {
     m_shouldStartGlobalPause = false;
     m_isInGlobalPause = false;
     m_loopHoldUntilMS = 0;
+
+    if ((stoppingInLeadIn || stoppingInMain) && (m_status == FPP_STATUS_STOPPING_GRACEFULLY)) {
+        // Stop Gracefully skips the rest of the lead-in and the main playlist
+        // once this entry ends: end it now, and Process() goes on to the
+        // lead-out (or idle).
+        PlaylistEntryBase* entry = CurrentEntry();
+        if (entry && entry->IsPlaying())
+            entry->Stop();
+        return;
+    }
+
     bool somewhereToGo = true;
     int pos = GetPosition();
     if (m_currentSectionStr == "LeadIn") {
@@ -2841,8 +2871,9 @@ void Playlist::NextItem(void) {
         if (pos < (m_leadIn.size() + m_mainPlaylist.size())) {
             // if not at end of main go to next item
             pos++;
-        } else if (m_repeat) {
+        } else if (m_repeat && !stoppingAfterLoopInMain) {
             // if at end of main and repeating, go to first item in main
+            // (stopping after the loop, this was the loop's last item)
             pos = m_leadIn.size() + 1;
         } else if (m_leadOut.size()) {
             // if at end of main and non-repeating, go to first in LeadOut
@@ -2871,7 +2902,7 @@ void Playlist::NextItem(void) {
         pos--;
         m_sectionPosition = 0;
         m_startPosition = pos;
-        Start();
+        StartInternal(stoppingInLeadIn || stoppingInLeadOut || stoppingAfterLoopInMain);
     }
 }
 
@@ -2892,7 +2923,9 @@ void Playlist::PrevItem(void) {
     if (m_status == FPP_STATUS_IDLE) {
         return;
     }
-    if (m_status != FPP_STATUS_PLAYLIST_PLAYING) {
+    // While stopping, Prev works only in the lead-out.
+    bool stoppingInLeadOut = IsStoppingGracefullyIn("LeadOut");
+    if (m_status != FPP_STATUS_PLAYLIST_PLAYING && !stoppingInLeadOut) {
         return;
     }
     
@@ -2904,8 +2937,10 @@ void Playlist::PrevItem(void) {
     int pos = GetPosition();
     if ((m_currentSectionStr == "LeadIn") ||
         (m_currentSectionStr == "LeadOut")) {
-        // No repeat on LeadIn/Out so just go to previous item
-        if (pos > 1)
+        // No repeat on LeadIn/Out so just go to previous item; while stopping,
+        // not back out of the lead-out into the main playlist
+        int first = stoppingInLeadOut ? (m_leadIn.size() + m_mainPlaylist.size() + 1) : 1;
+        if (pos > first)
             pos--;
     } else if (m_currentSectionStr == "MainPlaylist") {
         if (pos > (m_leadIn.size() + 1)) {
@@ -2926,7 +2961,13 @@ void Playlist::PrevItem(void) {
 
     m_sectionPosition = 0;
     m_startPosition = pos - 1;
-    Start();
+    StartInternal(stoppingInLeadOut);
+}
+
+bool Playlist::IsStoppingGracefullyIn(const char* section) {
+    return ((m_status == FPP_STATUS_STOPPING_GRACEFULLY) ||
+            (m_status == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP)) &&
+           (m_currentSectionStr == section);
 }
 
 PlaylistEntryBase* Playlist::CurrentEntry(void) {

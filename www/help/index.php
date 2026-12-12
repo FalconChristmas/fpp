@@ -39,6 +39,7 @@
             <li><b>Next</b> (<code>NextPlaylistEntry()</code> via <code>Next Playlist Item</code>) — Jumps to next entry.</li>
             <li><b>Stop Gracefully</b> (<code>StopGracefully()</code>) — Lets the current sequence finish, then stops.</li>
             <li><b>Stop After Loop</b> (<code>StopGracefullyAfterLoop()</code>) — Finishes the current Main Playlist loop, then stops (honors Lead Out).</li>
+            <li>While a playlist is stopping (either of the two buttons above), <b>Next</b> still works: with <b>Stop Gracefully</b> it ends the current entry and goes on to the Lead Out; with <b>Stop After Loop</b> it steps through the loop as usual, then to the Lead Out. In the Lead Out, <b>Previous</b> and <b>Next</b> step through it and stay within it.</li>
             <li><b>Stop Now</b> (red, <code>StopNow()</code>) — Stops immediately.</li>
         </ul>
     </li>

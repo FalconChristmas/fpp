@@ -148,6 +148,8 @@ private:
     void ReloadIfNeeded(void);
     void SwitchToMainPlaylist(void);
     void SwitchToLeadOut(void);
+    bool IsStoppingGracefullyIn(const char* section);
+    int StartInternal(bool keepStatus);
 
     bool WillStopAfterCurrent();
 
