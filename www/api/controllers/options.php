@@ -556,6 +556,19 @@ function GetOptions_VideoOutput($playlist)
                 $VideoOutputModels[$value->Name] = $value->Name;
             }
         }
+        // xLights model groups are built on first use, so the list above
+        // has only those already in use; fppd resolves any of them by name.
+        $curl = curl_init('http://localhost:32322/models?groups=true');
+        curl_setopt($curl, CURLOPT_FAILONERROR, true);
+        curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($curl, CURLOPT_CONNECTTIMEOUT_MS, 200);
+        $groups = curl_exec($curl);
+        curl_close($curl);
+        if ($groups !== false) {
+            foreach ((json_decode($groups) ?: array()) as $g) {
+                $VideoOutputModels[$g->Name] = $g->Name;
+            }
+        }
     }
     return json($VideoOutputModels);
 }

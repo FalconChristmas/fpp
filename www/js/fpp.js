@@ -14762,7 +14762,7 @@ function PrintArgInputs (tblCommand, configAdjustable, args, startCount = 1) {
 
 			$.ajax({
 				dataType: 'json',
-				url: val['contentListUrl'],
+				url: OverlayModelContentListUrl(val['contentListUrl']),
 				async: false,
 				success: function (data) {
 					if (Array.isArray(data)) {
