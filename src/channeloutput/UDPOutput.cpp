@@ -994,6 +994,61 @@ int UDPOutput::Close() {
     }
     return ChannelOutput::Close();
 }
+
+// The shared Art-Net socket (unicast from port 6454, and broadcast) carries
+// every such controller's packets, which the outputs queue one controller
+// after another.  Sent in that order, the first controller had its frame a
+// whole send's time (tens of ms for a large show) before the last one, so a
+// display spread over several controllers tore; the last ones were also the
+// ones a frame that overran its send budget cut off; and each controller got
+// its universes as one line-rate burst.  Taking one packet from each
+// destination in turn spreads all of that evenly: every controller's frame
+// finishes at about the same time and arrives at a fraction of the line rate.
+// A destination's own packets keep their order.  Called under socketMutex.
+static void InterleaveByDestination(std::vector<struct mmsghdr>& msgs) {
+    if (msgs.size() < 2) {
+        return;
+    }
+    static std::vector<std::pair<in_addr_t, std::vector<uint32_t>>> groups;
+    static std::vector<struct mmsghdr> scratch;
+    size_t used = 0;
+    for (uint32_t i = 0; i < msgs.size(); i++) {
+        in_addr_t dest = msgs[i].msg_hdr.msg_name ? ((struct sockaddr_in*)msgs[i].msg_hdr.msg_name)->sin_addr.s_addr : 0;
+        size_t g = 0;
+        // a handful of controllers, and runs of one controller's universes:
+        // check the last group first, then scan
+        if (used && groups[used - 1].first == dest) {
+            g = used - 1;
+        } else {
+            while (g < used && groups[g].first != dest) {
+                g++;
+            }
+            if (g == used) {
+                if (used == groups.size()) {
+                    groups.emplace_back();
+                }
+                groups[used].first = dest;
+                groups[used].second.clear();
+                used++;
+            }
+        }
+        groups[g].second.push_back(i);
+    }
+    if (used < 2) {
+        return;
+    }
+    scratch.clear();
+    scratch.reserve(msgs.size());
+    for (size_t round = 0; scratch.size() < msgs.size(); round++) {
+        for (size_t g = 0; g < used; g++) {
+            if (round < groups[g].second.size()) {
+                scratch.push_back(msgs[groups[g].second[round]]);
+            }
+        }
+    }
+    msgs.swap(scratch);
+}
+
 void UDPOutput::PrepData(unsigned char* channelData) {
     if (enabled) {
         std::unique_lock<std::mutex> lk(socketMutex);
@@ -1040,6 +1095,10 @@ void UDPOutput::PrepData(unsigned char* channelData) {
                 a->PrepareData(channelData, messages);
                 messages.recordKeys = nullptr;
             }
+        }
+        auto shared = messages.messages.find(ARTNET_MESSAGES_KEY);
+        if (shared != messages.messages.end()) {
+            InterleaveByDestination(shared->second);
         }
         // add any sync packets or whatever that are needed
         for (auto a : outputs) {
@@ -1374,10 +1433,16 @@ int UDPOutput::SendMessages(unsigned int socketKey, SendSocketInfo* socketInfo, 
         errno = 0;
         int oc = sendmmsg(sendSocket, &msgs[outputCount], msgCount - outputCount, MSG_DONTWAIT);
         while (oc > 0) {
-            if (paced) {
+            if (paced || socketInfo->preventClose) {
                 // making progress; for a paced socket EAGAIN is the expected
                 // steady state when a frame exceeds the buffer, so only give
-                // up after consecutive no-progress attempts.  Unpaced sockets
+                // up after consecutive no-progress attempts.  The same goes
+                // for the shared Art-Net socket, which can't spread onto more
+                // sockets and carries every type-3 controller's frame: one
+                // frame can fill its buffer many times over, and counting
+                // each refill as a failure dropped the tail of the frame -
+                // always the same, last-configured controllers.  The 100ms
+                // budget above still bounds the frame.  Other unpaced sockets
                 // keep the historical ~10-attempt bound so a congested
                 // destination cannot pin a worker for a whole frame.
                 errCount = 0;
