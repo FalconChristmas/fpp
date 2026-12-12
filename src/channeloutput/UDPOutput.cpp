@@ -651,6 +651,7 @@ int UDPOutput::Init(Json::Value config) {
     ResetArtNetSocketFailure();
     enabled = config["enabled"].asInt();
     hasArtNet = false;
+    bool artNetSync = config.isMember("artNetSync") && config["artNetSync"].asInt() != 0;
     for (int i = 0; i < config["universes"].size(); i++) {
         Json::Value s = config["universes"][i];
         int type = s["type"].asInt();
@@ -667,7 +668,11 @@ int UDPOutput::Init(Json::Value config) {
         case 3:
         case 9:
             // ArtNet types
-            outputs.push_back(new ArtNetOutputData(s));
+            {
+                ArtNetOutputData* an = new ArtNetOutputData(s);
+                an->sendSync = artNetSync;
+                outputs.push_back(an);
+            }
             hasArtNet = true;
             break;
         case 4:

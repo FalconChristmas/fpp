@@ -5504,6 +5504,7 @@ function populateUniverseData (data, reload, input) {
 		if (channelData.hasOwnProperty('pacingRate')) {
 			$('#E131PacingRate').val(channelData.pacingRate).prop('selected', true);
 		}
+		$('#E131ArtNetSync').prop('checked', channelData.artNetSync == 1);
 		UpdateSendingModeOptions();
 	}
 	UniverseCount = channelData.universes.length;
@@ -6090,6 +6091,9 @@ function postUniverseJSON (input) {
 		output.pacingRate = parseInt(
 			document.getElementById('E131PacingRate').value
 		);
+		output.artNetSync = document.getElementById('E131ArtNetSync').checked
+			? 1
+			: 0;
 	} else {
 		// input only properties
 		output.timeout = parseInt(document.getElementById('bridgeTimeoutMS').value);

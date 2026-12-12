@@ -180,7 +180,9 @@ static int ArtNetSocketFor(UDPOutputMessages& messages, unsigned int key) {
 void ArtNetOutputData::PrepareData(unsigned char* channelData, UDPOutputMessages& messages) {
     sequencePending = false;
     if (valid && active) {
-        ArtNetSocketFor(messages, ARTNET_SYNC_KEY);
+        if (sendSync) {
+            ArtNetSocketFor(messages, ARTNET_SYNC_KEY);
+        }
 
         int key = ARTNET_MESSAGES_KEY;
         if (type == ARTNET_TYPE_UNICAST) {
@@ -239,7 +241,10 @@ void ArtNetOutputData::PrepareData(unsigned char* channelData, UDPOutputMessages
     }
 }
 void ArtNetOutputData::PostPrepareData(unsigned char* channelData, UDPOutputMessages& msgs) {
-    if (valid && active && msgs.GetSocket(ARTNET_SYNC_KEY) != -1) {
+    // ArtSync is a broadcast every node on the network acts on, whoever sent
+    // the data: with two players on one network a controller could latch a
+    // frame on the other player's sync.  So it is opt-in, as in xLights.
+    if (sendSync && valid && active && msgs.GetSocket(ARTNET_SYNC_KEY) != -1) {
         for (auto msg : msgs[ARTNET_SYNC_KEY]) {
             if (msg.msg_hdr.msg_iov == &ArtNetSyncIovecs) {
                 // already added, skip

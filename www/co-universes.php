@@ -169,7 +169,7 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 							</div>
 
 						</div>
-						<div class="col-md-auto form-inline" <? if ($uiLevel < 1) { ?> style="display:none;" <? } ?>>
+						<div class="col-md-auto form-inline<? if ($uiLevel < 1) { ?> d-none<? } ?>">
 							<div><i class="fas fa-fw fa-graduation-cap ui-level-1"></i><b> Pacing:</b></div>
 							<div>
 								<select class='form-select' id="E131PacingRate" onchange="PacingRateChanged();"
@@ -184,7 +184,7 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 								</select>
 							</div>
 						</div>
-						<div class="col-md-auto form-inline" <? if ($uiLevel < 1) { ?> style="display:none;" <? } ?>>
+						<div class="col-md-auto form-inline<? if ($uiLevel < 1) { ?> d-none<? } ?>">
 							<div><i class="fas fa-fw fa-graduation-cap ui-level-1"></i><b> Sending:</b></div>
 							<div>
 								<select class='form-select' id="E131ThreadedOutput">
@@ -194,6 +194,11 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 									<option value="3">Multi-Threaded Non-Blocking</option>
 								</select>
 							</div>
+						</div>
+						<div class="col-md-auto form-inline<? if ($uiLevel < 1) { ?> d-none<? } ?>">
+							<div><i class="fas fa-fw fa-graduation-cap ui-level-1"></i><b> ArtSync:</b></div>
+							<div><input type="checkbox" id="E131ArtNetSync"
+									title="Broadcast an Art-Net ArtSync packet after each frame, so controllers that support it show every universe of the frame at the same moment. It goes to every node on the network, so leave it off when more than one player sends Art-Net there: a controller can latch a frame on another player's sync. Has no effect on E1.31 (sync is set per output with its Sync Universe) or DDP."></div>
 						</div>
 						<div class="col-md-auto form-inline">
 							<div><b>Outputs Count: </b></div>
