@@ -165,7 +165,8 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 						</div>
 						<div class="col-md-auto form-inline" style='display: none;' id="sourceInterfaceDiv">
 							<div><b>Source Interface:</b></div>
-							<div><select class='form-select' id="selE131interfaces"><? PopulateInterfaces(); ?></select>
+							<div><select class='form-select' id="selE131interfaces"
+									title="The network port E1.31 multicast and sync, Art-Net broadcast, Art-Net sent from the ArtNet port (6454) and ArtSync go out of. Set it to the port your controllers are on: these packets are sent from its address, so on the wrong port they leave with an address the controllers can't answer, or not at all."><? PopulateInterfaces(); ?></select>
 							</div>
 
 						</div>
@@ -197,7 +198,7 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 						</div>
 						<div class="col-md-auto form-inline<? if ($uiLevel < 1) { ?> d-none<? } ?>">
 							<div><i class="fas fa-fw fa-graduation-cap ui-level-1"></i><b> ArtSync:</b></div>
-							<div><input type="checkbox" id="E131ArtNetSync"
+							<div><input type="checkbox" id="E131ArtNetSync" onchange="UpdateSourceInterfaceVisibility();"
 									title="Broadcast an Art-Net ArtSync packet after each frame, so controllers that support it show every universe of the frame at the same moment. It goes to every node on the network, so leave it off when more than one player sends Art-Net there: a controller can latch a frame on another player's sync. Has no effect on E1.31 (sync is set per output with its Sync Universe) or DDP."></div>
 						</div>
 						<div class="col-md-auto form-inline">

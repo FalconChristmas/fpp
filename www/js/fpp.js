@@ -5429,11 +5429,10 @@ function IPOutputTypeChanged (item, input) {
 			var monitor = $(item).parent().parent().find('input.txtMonitor');
 			if (type == 0 || type == 2) {
 				monitor.prop('hidden', true);
-				$('#sourceInterfaceDiv').show();
 			} else {
 				monitor.prop('hidden', false);
-				//$('#sourceInterfaceDiv').hide();
 			}
+			UpdateSourceInterfaceVisibility();
 
 			var universe = $(item).parent().parent().find('input.txtUniverse');
 			if (type == 2 || type == 3 || type == 9) {
@@ -5508,7 +5507,6 @@ function populateUniverseData (data, reload, input) {
 		UpdateSendingModeOptions();
 	}
 	UniverseCount = channelData.universes.length;
-	var hasMCBC = false;
 	for (var i = 0; i < channelData.universes.length; i++) {
 		var universe = channelData.universes[i];
 		var active = universe.active;
@@ -5561,7 +5559,6 @@ function populateUniverseData (data, reload, input) {
 		}
 		if (type == 0 || type == 2) {
 			monitorDisabled = ' disabled';
-			hasMCBC = true;
 		}
 		var minNum = 1;
 		if (type == 2 || (type == 3) | (type == 9)) {
@@ -5695,7 +5692,7 @@ function populateUniverseData (data, reload, input) {
 			syncStyle +
 			"><input class='txtSyncUniverse singleDigitInput' type='number' min='0' max='63999' value='" +
 			syncUniverse.toString() +
-			"'";
+			"' onchange='UpdateSourceInterfaceVisibility();'";
 		if (type > 1) {
 			// only E1.31 supports the sync universe field
 			bodyHTML += ' disabled';
@@ -5762,16 +5759,38 @@ function populateUniverseData (data, reload, input) {
 	$('#tblUniversesBody').html(bodyHTML);
 
 	$('#txtUniverseCount').val(UniverseCount);
-	if (hasMCBC) {
-		$('#sourceInterfaceDiv').show();
-	} else {
-		$('#sourceInterfaceDiv').hide();
+	if (!input) {
+		UpdateSourceInterfaceVisibility();
 	}
 
 	SetUniverseInputNames(); // in co-universes.php
 	if (!input) {
 		CalculatePacingMaxFPS();
 	}
+}
+
+// The Source Interface is the address fppd binds its broadcast, multicast
+// and Art-Net port 6454 sockets to, and the interface multicast leaves by.
+// Show it whenever an output uses one of those: E1.31 multicast or sync,
+// Art-Net broadcast, Art-Net unicast from the ArtNet port, or ArtSync.
+// Plain unicast follows the routing table and doesn't need it.
+function UpdateSourceInterfaceVisibility () {
+	var needed = false;
+	var anyArtNet = false;
+	$('#tblUniversesBody tr').each(function () {
+		var type = parseInt($(this).find('select.universeType').val());
+		var sync = parseInt($(this).find('input.txtSyncUniverse').val()) || 0;
+		if (type == 0 || type == 2 || type == 3 || (type == 1 && sync > 0)) {
+			needed = true;
+		}
+		if (type == 2 || type == 3 || type == 9) {
+			anyArtNet = true;
+		}
+	});
+	if (anyArtNet && $('#E131ArtNetSync').is(':checked')) {
+		needed = true;
+	}
+	$('#sourceInterfaceDiv').toggle(needed);
 }
 
 function SetUniverseInputShownFields () {
