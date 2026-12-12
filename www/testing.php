@@ -82,6 +82,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 		}
 	}
 }
+
 ?>
 
 <head>
@@ -102,6 +103,32 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 
 		var modelInfos = [];
 		var lastEnabledState = 0;
+
+		// xLights model groups, listed by fppd (LoadModelGroups()).  A group's
+		// Ranges, PixelCount, SingleColor and RGBW come from fppd the first time
+		// it is picked.  activeGroup is the one being tested, or null when the
+		// Channel Range inputs say what to test.  groupPickToken moves on every
+		// change of selection, so a late reply for an older pick is ignored;
+		// groupLoading holds Test Start back while a picked group is fetched.
+		var modelGroups = [];
+		var activeGroup = null;
+		var groupPickToken = 0;
+		var groupLoading = false;
+		// The group picked on this page before a reload, and the channel set of
+		// the test running at load, so a running group test is shown again.
+		var TEST_GROUP_KEY = 'fppTestGroup';
+		var storedGroupKey = null;
+		try {
+			storedGroupKey = sessionStorage.getItem(TEST_GROUP_KEY);
+		} catch (e) { }
+		var runningChannelSet = null;
+		// Channels this player outputs, 1-based [start, end] pairs, from
+		// fpp-info.json's 0-based "channelRanges".
+		var localChannelRanges = <?= json_encode(isset($channelRanges) ? (string) $channelRanges : '') ?>
+			.split(',').map(function (r) {
+				var p = r.split('-');
+				return [parseInt(p[0]) + 1, parseInt(p[p.length - 1]) + 1];
+			}).filter(function (r) { return !isNaN(r[0]) && !isNaN(r[1]); });
 
 		// fppd runs one test at a time, but the Channel Testing and Channel Fader
 		// tabs each have their own Enable Test Mode checkbox. Remember which tab
@@ -329,7 +356,273 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 			}
 		}
 
+		// A group is tested as the list of its channel ranges.  Start/End show
+		// the span it covers, but only its members' channels are lit.
+		function UpdateFromGroup() {
+			var val = $('#groupName').val();
+			if (val === '' || !modelGroups[parseInt(val)]) {
+				// Back to the default range rather than the span the group covered.
+				ClearGroupSelection();
+				$('#modelName').prop('selectedIndex', 0);
+				UpdateStartEndFromModel();
+				return;
+			}
+			var g = modelGroups[parseInt(val)];
+			var prev = activeGroup;
+			var token = ++groupPickToken;
+			groupLoading = true;
+			PrepareGroup(g).done(function () {
+				if (token == groupPickToken) {
+					groupLoading = false;
+					ApplyGroup(g);
+					RestartTestMode();
+				}
+			}).fail(function (msg) {
+				if (token != groupPickToken) {
+					return;
+				}
+				groupLoading = false;
+				$.jGrowl(msg, { themeState: 'danger' });
+				// Show what is still being tested.
+				if (prev) {
+					$('#groupName').val(String(modelGroups.indexOf(prev)));
+					ApplyGroup(prev);
+				} else {
+					$('#groupName').val('');
+					$('#groupInfo').addClass('d-none');
+				}
+			});
+		}
+
+		// The group list comes from fppd, which also answers for each group's
+		// channels, so the two always agree.
+		function LoadModelGroups() {
+			$.ajax({
+				url: 'api/models?groups=true',
+				dataType: 'json'
+			}).done(function (data) {
+				modelGroups = ($.isArray(data) ? data : []).filter(function (g) {
+					return g && typeof g.Name === 'string';
+				}).map(function (g) {
+					return {
+						Key: g.Name,
+						Name: typeof g.DisplayName === 'string' ? g.DisplayName : g.Name,
+						MemberCount: parseInt(g.MemberCount) || 0
+					};
+				}).sort(function (a, b) {
+					return a.Name.localeCompare(b.Name, undefined, { numeric: true, sensitivity: 'base' });
+				});
+			}).always(function () {
+				var $sel = $('#groupName').empty();
+				if (modelGroups.length == 0) {
+					$sel.append($('<option></option>').val('').text('-- No model groups --')).prop('disabled', true);
+					$('#groupNone').removeClass('d-none');
+					return;
+				}
+				$sel.append($('<option></option>').val('').text('-- Select a group --'));
+				for (var i = 0; i < modelGroups.length; i++) {
+					$sel.append($('<option></option>').val(String(i)).text(modelGroups[i].Name));
+				}
+				$sel.prop('disabled', false);
+				RestoreGroupSelection();
+			});
+		}
+
+		// Fill in a group's channels from fppd, once per visit.
+		function PrepareGroup(g) {
+			var ready = $.Deferred();
+			if (g.Ranges) {
+				return ready.resolve().promise();
+			}
+			$('#groupInfo').text('Reading the group\'s channels\u2026').removeClass('d-none');
+			$.ajax({
+				url: 'api/models/' + encodeURIComponent(g.Key) + '/channels',
+				dataType: 'json'
+			}).done(function (data) {
+				if (!data || !$.isArray(data.Ranges) || data.Ranges.length == 0) {
+					ready.reject('Group ' + g.Name + ' has no channels to test.');
+					return;
+				}
+				g.Ranges = data.Ranges;
+				g.PixelCount = data.PixelCount;
+				g.SingleColor = !!data.SingleColor;
+				g.RGBW = !!data.RGBW;
+				ready.resolve();
+			}).fail(function () {
+				ready.reject('Could not read the channels of group ' + g.Name + '.');
+			});
+			return ready.promise();
+		}
+
+		// Show a prepared group as the thing being tested, without sending
+		// anything.
+		function ApplyGroup(g) {
+			activeGroup = g;
+			try {
+				sessionStorage.setItem(TEST_GROUP_KEY, g.Key);
+			} catch (e) { }
+			// The Model Name list says no model is picked, as the group list does
+			// the other way round.  The entry exists only while a group is picked.
+			if ($('#modelName option[value=""]').length == 0) {
+				$('#modelName').prepend("<option value=''>-- Select a model --</option>");
+			}
+			$('#modelName').val('');
+			$('.stringRow').hide();
+
+			var first = g.Ranges[0][0];
+			var last = g.Ranges[g.Ranges.length - 1][1];
+			$('#testModeStartChannel').val(first);
+			$('#testModeEndChannel').val(last);
+
+			// fppd's ranges already step each member by its own width, so the
+			// RGB stride is fixed at 3 while a group is picked.
+			$('#channelsPerPixel').val(3).prop('disabled', true);
+			$('#channelIncrement').val(3);
+			noticeRange = [null, null];
+			UpdateWhiteSliderState();
+			UpdateStrideNotice();
+			SetButtonIncrements();
+
+			var info = g.PixelCount + ' pixels';
+			if (g.MemberCount > 0) {
+				info += ' in ' + g.MemberCount + (g.MemberCount == 1 ? ' member' : ' members');
+			}
+			info += ', ' + g.Ranges.length + (g.Ranges.length == 1 ? ' channel range' : ' channel ranges')
+				+ ' between channels ' + first + ' and ' + last + '.';
+			if (g.RGBW) {
+				info += ' The white channel of RGBW members is not tested.';
+			}
+			if (g.SingleColor) {
+				info += ' Use the Single Channel patterns for its single colour members.';
+			}
+			$('#groupInfo').text(info).removeClass('d-none');
+		}
+
+		// After a reload, show the group again if the running test is still the
+		// one it started.
+		function RestoreGroupSelection() {
+			if (!storedGroupKey || !runningChannelSet) {
+				return;
+			}
+			var idx = -1;
+			for (var i = 0; i < modelGroups.length; i++) {
+				if (modelGroups[i].Key === storedGroupKey) {
+					idx = i;
+				}
+			}
+			if (idx < 0) {
+				return;
+			}
+			var g = modelGroups[idx];
+			// Anything picked or typed meanwhile wins over the restore.
+			var token = groupPickToken;
+			PrepareGroup(g).always(function () {
+				if (token == groupPickToken && !activeGroup) {
+					$('#groupInfo').addClass('d-none');
+				}
+			}).done(function () {
+				var set = g.Ranges.map(function (r) { return r[0] + '-' + r[1]; }).join(',');
+				if (set === runningChannelSet && token == groupPickToken && !activeGroup) {
+					$('#groupName').val(String(idx));
+					ApplyGroup(g);
+					// Nothing is sent here; the MultiSync part of the note is
+					// judged on the next change, when the command is built.
+					ShowGroupMultisyncNote(false);
+				}
+			});
+		}
+
+		function ClearGroupSelection() {
+			activeGroup = null;
+			groupPickToken++;
+			groupLoading = false;
+			try {
+				sessionStorage.removeItem(TEST_GROUP_KEY);
+			} catch (e) { }
+			$('#groupName').val('');
+			// Picking that entry itself lands on the first real one, All Local
+			// Channels, just as "-- Select a group --" does.
+			$('#modelName option[value=""]').remove();
+			$('#groupInfo').addClass('d-none');
+			$('#groupMultisyncNote').addClass('d-none');
+			$('#channelsPerPixel').prop('disabled', false);
+		}
+
+		// MultiSync sends an FPP Command to the remotes in one UDP packet, and
+		// fppd neither sends nor runs a command too large for it
+		// (MultiSync::SendFPPCommandPacket, MAX_MS_PAYLOAD = 1500 - 7 byte header).
+		// A group's channel list can be several KB, so such a group is tested on
+		// this player only.
+		var MULTISYNC_MAX_PAYLOAD = 1493;
+		function MultiSyncPayloadBytes(command, args) {
+			// arg count, empty host, then the command and each arg NUL-terminated
+			var len = 1 + 1 + new TextEncoder().encode(command).length + 1;
+			for (var i = 0; i < args.length; i++) {
+				len += new TextEncoder().encode(args[i]).length + 1;
+			}
+			return len;
+		}
+
+		// How many of the group's channels this player outputs itself.
+		function GroupLocalChannelCount(g) {
+			var count = 0;
+			for (var r = 0; r < g.Ranges.length; r++) {
+				for (var l = 0; l < localChannelRanges.length; l++) {
+					var s = Math.max(g.Ranges[r][0], localChannelRanges[l][0]);
+					var e = Math.min(g.Ranges[r][1], localChannelRanges[l][1]);
+					if (e >= s) {
+						count += e - s + 1;
+					}
+				}
+			}
+			return count;
+		}
+
+		// Say what will not light: remotes when the group is too large for
+		// MultiSync, and this player when it outputs none of the group's channels.
+		function ShowGroupMultisyncNote(localOnly) {
+			var msgs = [];
+			if (activeGroup) {
+				var remotes = $('#multisyncEnabled').is(':checked') && !localOnly;
+				if (localOnly) {
+					msgs.push('Remote players will not show this test: the group is too large'
+						+ ' to send over MultiSync.');
+				}
+				if (!remotes && localChannelRanges.length && GroupLocalChannelCount(activeGroup) == 0) {
+					msgs.push('None of its channels are output by this player, so nothing will light.');
+				}
+			}
+			$('#groupMultisyncNote').text(msgs.join(' ')).toggleClass('d-none', msgs.length == 0);
+		}
+
+		// Typing in the Channel Range, or stepping it, tests that range instead.
+		function ChannelRangeEdited() {
+			ClearGroupSelection();
+			SetTestMode();
+		}
+
+		// Changing what is tested while a test runs stops it first, so the new
+		// selection starts clean.
+		function RestartTestMode() {
+			if (lastEnabledState) {
+				var data = {
+					"command": "Test Stop",
+					"multisyncCommand": $('#multisyncEnabled').is(':checked'),
+					"multisyncHosts": "",
+					"args": []
+				};
+				$.post("api/command", JSON.stringify(data)).done(function (data) {
+					SetTestMode();
+				}).fail(function (data) {
+					DialogError("Failed to set Test Mode", "Setup failed");
+				});
+			} else {
+				SetTestMode();
+			}
+		}
+
 		function UpdateStartEndFromModel() {
+			ClearGroupSelection();
 			var val = $('#modelName').val();
 			if (val.indexOf(',') != -1) {
 				var parts = val.split(',');
@@ -405,6 +698,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 				success: function (data) {
 					if (data.enabled) {
 						ApplyTestOwnership(true);
+						runningChannelSet = data.channelSet || null;
 
 						if (data.hasOwnProperty('cycleMS')) {
 							$("#testModeCycleMSText").html(data.cycleMS);
@@ -456,6 +750,11 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 		}
 
 		function SetTestMode() {
+			// While a picked group is being read, starting or changing the test
+			// waits for it (UpdateFromGroup() sends it); stopping does not.
+			if (groupLoading && $('#testModeEnabled').is(':checked')) {
+				return;
+			}
 			var enabled = 0;
 			var mode = "singleChase";
 			var cycleMS = $('#testModeCycleMSText').html();
@@ -497,7 +796,10 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 				enabled = 1;
 			}
 
-			if (enabled || lastEnabledState) {
+			// With a group picked the command is built even when nothing is running,
+			// so the MultiSync note is judged on exactly what Enable would send.
+			var post = enabled || lastEnabledState;
+			if (post || activeGroup) {
 				var data = {
 					"command": "Test Start",
 					"multisyncCommand": $('#multisyncEnabled').is(':checked'),
@@ -505,6 +807,11 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 					"args": []
 				};
 				var channelSet = "" + startChannel + "-" + endChannel;
+				if (activeGroup) {
+					channelSet = activeGroup.Ranges.map(function (r) {
+						return r[0] + '-' + r[1];
+					}).join(',');
+				}
 				data["args"].push(cycleMS);
 
 				if (mode == "SingleChase") {
@@ -588,6 +895,15 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 					data["args"].push("#" + hexColor); //color
 				}
 
+				var groupLocalOnly = activeGroup && data.multisyncCommand &&
+					MultiSyncPayloadBytes(data.command, data.args) > MULTISYNC_MAX_PAYLOAD;
+				if (groupLocalOnly) {
+					data.multisyncCommand = false;
+				}
+				ShowGroupMultisyncNote(groupLocalOnly);
+			}
+
+			if (post) {
 				if (!enabled) {
 					data = {
 						"command": "Test Stop",
@@ -658,6 +974,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 		}
 
 		function adjustStartChannel(mult = 1, startTest = true) {
+			ClearGroupSelection();
 			var start = parseInt($('#testModeStartChannel').val());
 			var end = parseInt($('#testModeEndChannel').val());
 
@@ -685,6 +1002,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 		}
 
 		function adjustEndChannel(mult = 1, startTest = true) {
+			ClearGroupSelection();
 			var start = parseInt($('#testModeStartChannel').val());
 			var end = parseInt($('#testModeEndChannel').val());
 
@@ -1356,6 +1674,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 
 			UpdateWhiteSliderState();
 			GetTestMode();
+			LoadModelGroups();
 			RebuildDMXSliders();
 		});
 
@@ -1581,6 +1900,20 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 												</select>
 											</div>
 
+											<div class="form-group">
+												<label for="groupName"><b>Group Name:</b></label>
+												<select class='form-control' onChange='UpdateFromGroup();'
+													id='groupName' disabled>
+													<option value=''>-- Select a group --</option>
+												</select>
+												<div id='groupInfo' class='form-text text-muted d-none'></div>
+												<div id='groupMultisyncNote' class='form-text text-warning d-none'></div>
+												<div id='groupNone' class='form-text text-muted d-none'>The groups listed
+													under xLights Model Groups on Input/Output Setup &rarr;
+													<a href='pixeloverlaymodels.php'>Pixel Overlay Models</a> can be
+													tested here.</div>
+											</div>
+
 											<div class='row stringRow' style='display: none;'>
 												<div class="col-12 mb-2"><b>String Range:</b></div>
 												<div class="col-6 form-group">
@@ -1628,7 +1961,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 													<input class="form-control" type='number' min='1'
 														max='<? echo FPPD_MAX_CHANNELS; ?>'
 														value='<?= $testStartChannel ?>' id='testModeStartChannel'
-														onChange='SetTestMode();' onkeypress='this.onchange();'
+														onChange='ChannelRangeEdited();' onkeypress='this.onchange();'
 														onpaste='this.onchange();' oninput='this.onchange();'>
 												</div>
 												<div class="col-6 form-group">
@@ -1636,7 +1969,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 													<input class="form-control" type='number' min='1'
 														max='<? echo FPPD_MAX_CHANNELS; ?>'
 														value='<?= $testEndChannel ?>' id='testModeEndChannel'
-														onChange='SetTestMode();' onkeypress='this.onchange();'
+														onChange='ChannelRangeEdited();' onkeypress='this.onchange();'
 														onpaste='this.onchange();' oninput='this.onchange();'>
 												</div>
 											</div>
