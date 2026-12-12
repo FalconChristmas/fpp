@@ -96,6 +96,7 @@ static bool SameFirstScheduleArg(const Json::Value& a, const Json::Value& b) {
 Scheduler::Scheduler() :
     m_schedulerDisabled(false),
     m_loadSchedule(true),
+    m_hasEnabledEntries(false),
     m_lastLoadDate(0),
     m_lastProcTime(0),
     m_lastCommandCheckTime(0),
@@ -285,6 +286,15 @@ std::string Scheduler::GetPlaylistThatShouldBePlaying(int& repeat) {
 
 void Scheduler::ReloadScheduleFile(void) {
     m_loadSchedule = true;
+}
+
+void Scheduler::LoadScheduleIfRequested(void) {
+    if (m_loadSchedule)
+        LoadScheduleFromFile();
+}
+
+bool Scheduler::HasEnabledEntries(void) const {
+    return m_hasEnabledEntries;
 }
 
 void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t loadTime) {
@@ -1048,6 +1058,7 @@ void Scheduler::LoadScheduleFromFile(void) {
         sch = LoadJsonFromFile(SCHEDULE_FILE, JsonRoot::Array);
     }
     ClearScheduleLoadWarnings();
+    bool hasEnabledEntries = false;
     for (int i = 0; i < sch.size(); i++) {
         ScheduleEntry scheduleEntry;
         // jsoncpp throws on a wrong-typed field ("day":"7", an entry that is
@@ -1082,6 +1093,10 @@ void Scheduler::LoadScheduleFromFile(void) {
             continue;
         }
 
+        // Counted even if its playlist is missing: it may be created later.
+        if (scheduleEntry.enabled)
+            hasEnabledEntries = true;
+
         if ((scheduleEntry.enabled) &&
             (!scheduleEntry.playlist.empty()) &&
             (!FileExists(playlistFile))) {
@@ -1096,6 +1111,7 @@ void Scheduler::LoadScheduleFromFile(void) {
 
         m_Schedule.push_back(scheduleEntry);
     }
+    m_hasEnabledEntries = hasEnabledEntries;
 
     for (int i = 0; i < m_Schedule.size(); i++) {
         AddScheduledItems(&m_Schedule[i], i, loadTime);

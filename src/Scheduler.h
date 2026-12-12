@@ -66,6 +66,10 @@ public:
     std::string GetNextPlaylistStartStr();
     bool IsEnabled() const { return !m_schedulerDisabled; }
 
+    // For fppd's clock gate, which skips ScheduleProc() (and its reloads).
+    bool HasEnabledEntries() const;
+    void LoadScheduleIfRequested();
+
     std::string GetPlaylistThatShouldBePlaying(int& repeat);
     Json::Value GetInfo(void);
     Json::Value GetSchedule(void);
@@ -151,6 +155,7 @@ private:
     // Set lock-free from ScheduleProc, ReloadScheduleFile and SetTimeDelta on
     // different threads; atomic so those unsynchronized writes/reads are defined.
     std::atomic<bool> m_loadSchedule;
+    std::atomic<bool> m_hasEnabledEntries; // read lock-free by fppd's main loop
     int m_lastLoadDate;
     int m_timeDelta;
     time_t m_timeDeltaThreshold;

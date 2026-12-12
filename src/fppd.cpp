@@ -2318,6 +2318,31 @@ static void RegisterStatsOptInListener() {
     });
 }
 
+// Warning 55 only while there is something to delay: scheduler enabled and
+// an enabled entry.  Re-checked each pass so schedule saves are followed.
+static const char* const CLOCK_WARNING_TEXT = "System clock not set - scheduler start delayed until time sync";
+
+static void UpdateClockWarning(bool& clockWarningAdded) {
+    if (!scheduler->IsEnabled())
+        return;
+    scheduler->LoadScheduleIfRequested();
+    bool wanted = scheduler->HasEnabledEntries();
+    if (wanted == clockWarningAdded)
+        return;
+    if (wanted) {
+        std::time_t now = time(nullptr);
+        struct tm timeinfo;
+        localtime_r(&now, &timeinfo);
+        LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), delaying scheduler start until time sync\n",
+                timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
+        WarningHolder::AddWarning(55, CLOCK_WARNING_TEXT);
+    } else {
+        LogInfo(VB_SCHEDULE, "No enabled schedule entries, clearing scheduler start delayed warning\n");
+        WarningHolder::RemoveWarning(55, CLOCK_WARNING_TEXT);
+    }
+    clockWarningAdded = wanted;
+}
+
 void MainLoop(void) {
     RegisterShutdownHandler(ShutdownFPPDCallback);
     RegisterManualCrashReportHandler(ManualCrashReportCallback);
@@ -2437,17 +2462,14 @@ void MainLoop(void) {
         if (now >= minValidTime) {
             scheduler->CheckIfShouldBePlayingNow();
         } else {
-            struct tm timeinfo;
-            localtime_r(&now, &timeinfo);
-            if (scheduler->IsEnabled()) {
-                LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), delaying scheduler start until time sync\n",
-                        timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
-                WarningHolder::AddWarning(55, "System clock not set - scheduler start delayed until time sync");
-                clockWarningAdded = true;
-            } else {
-                // Nothing to delay: warning 19 already says the scheduler is off.
-                LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), scheduler is disabled\n",
-                        timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
+            UpdateClockWarning(clockWarningAdded);
+            if (!clockWarningAdded) {
+                // No warning 55: still log the wrong clock for support logs.
+                struct tm timeinfo;
+                localtime_r(&now, &timeinfo);
+                LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), %s\n",
+                        timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday,
+                        scheduler->IsEnabled() ? "no enabled schedule entries" : "scheduler is disabled");
             }
         }
 
@@ -2614,12 +2636,15 @@ void MainLoop(void) {
         std::time_t now = time(nullptr);
         if (now >= minValidTime) {
             if (clockWarningAdded) {
-                // clock was corrected (time sync) since startup — clear the warning
-                WarningHolder::RemoveWarning(55, "System clock not set - scheduler start delayed until time sync");
+                // clock is valid again (time sync) — clear the warning
+                WarningHolder::RemoveWarning(55, CLOCK_WARNING_TEXT);
                 clockWarningAdded = false;
             }
             MAIN_LOOP_PHASE("scheduler");
             scheduler->ScheduleProc();
+        } else if (getFPPmode() & PLAYER_MODE) {
+            MAIN_LOOP_PHASE("clock warning");
+            UpdateClockWarning(clockWarningAdded);
         }
 
         if (pushBridgeData) {
