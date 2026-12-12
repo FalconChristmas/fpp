@@ -789,19 +789,30 @@ int UDPOutput::Init(Json::Value config) {
     // thread rather than in the first frame
     clearFQCache();
     if (pacingMbps > 0 || anyPerDestPacing) {
-        if (!anyEthernetHasFQ(outInterface)) {
-            // fppinit only installs fq at boot; if the user enabled pacing
-            // since then, install it now so the setting takes effect on the
-            // fppd restart it advertises rather than silently needing a
-            // reboot.  Only interfaces with an IPv4 address can carry the
-            // routed UDP we pace - an address-less interface dedicated to a
-            // raw layer-2 output (ColorLight) keeps its default qdisc.
-            for (const auto& entry : std::filesystem::directory_iterator("/sys/class/net/")) {
-                std::string dev = entry.path().filename();
-                if (IsShowEthernetInterface(dev) && InterfaceHasRoutableIPv4(dev)) {
-                    InstallShowTrafficQdisc(dev);
-                }
+        // fppinit only installs fq at boot, and only on interfaces that had an
+        // address by then; if the user enabled pacing since, or an interface
+        // got its address late, install it now so the setting takes effect on
+        // the fppd restart it advertises rather than silently needing a
+        // reboot.  Every interface is checked on its own: one that already
+        // has fq (a second, management port) says nothing about the one the
+        // controllers are on, which would otherwise send unpaced with no
+        // sign of it beyond a log line.  Only interfaces with an IPv4 address
+        // can carry the routed UDP we pace - an address-less interface
+        // dedicated to a raw layer-2 output (ColorLight) keeps its default
+        // qdisc.
+        bool tried = false;
+        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/net/")) {
+            std::string dev = entry.path().filename();
+            if (IsShowEthernetInterface(dev) && InterfaceHasRoutableIPv4(dev) && !interfaceHasFQ(dev)) {
+                InstallShowTrafficQdisc(dev);
+                tried = true;
             }
+        }
+        // the lookups above cached "no fq" for every interface tried; forget
+        // them whatever the install reported, so the outputs ask again.  Its
+        // report means nothing here: fppd reaps its children itself
+        // (SA_NOCLDWAIT), so system() returns -1 even when tc succeeded
+        if (tried) {
             clearFQCache();
         }
         if (anyEthernetHasFQ(outInterface)) {
