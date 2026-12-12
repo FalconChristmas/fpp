@@ -2439,10 +2439,16 @@ void MainLoop(void) {
         } else {
             struct tm timeinfo;
             localtime_r(&now, &timeinfo);
-            LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), delaying scheduler start until time sync\n",
-                    timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
-            WarningHolder::AddWarning(55, "System clock not set - scheduler start delayed until time sync");
-            clockWarningAdded = true;
+            if (scheduler->IsEnabled()) {
+                LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), delaying scheduler start until time sync\n",
+                        timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
+                WarningHolder::AddWarning(55, "System clock not set - scheduler start delayed until time sync");
+                clockWarningAdded = true;
+            } else {
+                // Nothing to delay: warning 19 already says the scheduler is off.
+                LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), scheduler is disabled\n",
+                        timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
+            }
         }
 
         // If a scheduled item covered the resume, CheckIfShouldBePlayingNow()
