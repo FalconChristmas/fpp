@@ -1483,20 +1483,17 @@ int UDPOutput::SendMessages(unsigned int socketKey, SendSocketInfo* socketInfo, 
         errno = 0;
         int oc = sendmmsg(sendSocket, &msgs[outputCount], msgCount - outputCount, MSG_DONTWAIT);
         while (oc > 0) {
-            if (paced || socketInfo->preventClose) {
-                // making progress; for a paced socket EAGAIN is the expected
-                // steady state when a frame exceeds the buffer, so only give
-                // up after consecutive no-progress attempts.  The same goes
-                // for the shared Art-Net socket, which can't spread onto more
-                // sockets and can carry every type-3 controller's frame: one
-                // frame can fill its buffer many times over, and counting
-                // each refill as a failure dropped the tail of the frame -
-                // always the same, last-configured controllers.  The 100ms
-                // budget above still bounds the frame.  Other unpaced sockets
-                // keep the historical ~10-attempt bound so a congested
-                // destination cannot pin a worker for a whole frame.
-                errCount = 0;
-            }
+            // making progress: only consecutive attempts that get nothing
+            // out count towards giving up.  A frame bigger than the socket
+            // buffer fills it many times over - the steady state for a paced
+            // socket, and for an unpaced one whenever the link is slower than
+            // the burst - and counting each refill as a failure dropped the
+            // tail of every frame: the same universes, frame after frame.
+            // The 100ms budget above still bounds how long a worker spends on
+            // one destination; a destination that can't keep up then loses
+            // whole frames (it is skipped while busy) rather than always the
+            // same end of each.
+            errCount = 0;
             outputCount += oc;
             std::this_thread::sleep_for(std::chrono::microseconds(100));
             oc = sendmmsg(sendSocket, &msgs[outputCount], msgCount - outputCount, MSG_DONTWAIT);
