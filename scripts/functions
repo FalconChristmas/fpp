@@ -274,6 +274,12 @@ function ComputeMakeParallelism() {
                         CPUS=1
                     fi
                 fi
+            elif [[ ${MEMORY} -lt 700000 ]]; then
+                # 1GB Pi 3/Pi 4 with 256MB CMA (~650MB): -j3 plus a running
+                # fppd can exhaust RAM on zram-only boxes.
+                if [[ ${CPUS} -gt 2 ]]; then
+                    CPUS=2
+                fi
             elif [[ ${MEMORY} -lt 1000000 ]]; then
                 if [[ ${CPUS} -gt 3 ]]; then
                     CPUS=3
