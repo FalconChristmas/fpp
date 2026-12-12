@@ -195,7 +195,18 @@ ServerTokens Prod
 
     # Proxy rules
     RewriteRule ^fppd/(.*)$ http://localhost:32322/fppd/$1 [P]
+    # A model name reaches fppd as the client escaped it.  mod_rewrite
+    # matches the decoded path, so $1 turned %2B back into '+', which fppd
+    # reads as a space, and a decoded %3F ended the path: a model or group
+    # named "a+b" or "a?b" could not be read.  These two pass the raw path
+    # from the request line instead (NE: it is already escaped), so a '+' the
+    # client sent unescaped still means what it did.  The plain rule after
+    # each is the fallback.
+    RewriteCond %{THE_REQUEST} ^\S+\s/api/overlays/([^\s?]*)
+    RewriteRule ^overlays/(.*)$ http://localhost:32322/overlays/%1 [P,NE]
     RewriteRule ^overlays/(.*)$ http://localhost:32322/overlays/$1 [P]
+    RewriteCond %{THE_REQUEST} ^\S+\s/api/models([^\s?]*)
+    RewriteRule ^models(.*)$ http://localhost:32322/models%1 [P,NE]
     RewriteRule ^models(.*)$ http://localhost:32322/models$1 [P]
     RewriteRule ^commands(.*)$ http://localhost:32322/commands$1 [P]
     RewriteRule ^command(.*)$ http://localhost:32322/command$1 [P]
@@ -372,6 +383,19 @@ ProxyPassReverse /fppdws ws://localhost:32322/fppdws
   # Add trailing slash to /proxy/<IP> if missing
    RewriteCond %{REQUEST_URI} ^/proxy/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$
    RewriteRule ^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$ /proxy/$1/ [R=301,L]
+
+  # A private-subnet device's API, passed on with the path as the client
+  # escaped it (NE: it is already escaped).  The rules after these hand on the
+  # decoded path, which turned %2B into '+' (read as a space) and cut the path
+  # at a %3F, so another player's model or group with '+' or '?' in its name
+  # could not be reached.  Every private address's /api was already proxied,
+  # by its own rule or the generic ones at the end, to the same place.
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(192\.168\.\d{1,3}\.\d{1,3})/api/?([^\s?]*)
+   RewriteRule ^(192\.168\.\d{1,3}\.\d{1,3})/api/?(.*)$ http://%1/api/%2 [P,L,NE]
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(10\.\d{1,3}\.\d{1,3}\.\d{1,3})/api/?([^\s?]*)
+   RewriteRule ^(10\.\d{1,3}\.\d{1,3}\.\d{1,3})/api/?(.*)$ http://%1/api/%2 [P,L,NE]
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(172\.(1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3})/api/?([^\s?]*)
+   RewriteRule ^(172\.(1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3})/api/?(.*)$ http://%1/api/%3 [P,L,NE]
 
   # Include proxy rewrite rules for devices configured via UI
   # These need occur before the generic "api" rules below
