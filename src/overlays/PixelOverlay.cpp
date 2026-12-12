@@ -564,10 +564,12 @@ bool PixelOverlayManager::tryGetModel(const std::string& name, PixelOverlayModel
 }
 PixelOverlayModel* PixelOverlayManager::getModelLocked(const std::string& name) {
     auto a = models.find(name);
-    if (a != models.end()) {
+    if (a != models.end() && a->second.model) {
         return a->second.model;
     }
-    // Not a loaded model -- it may be a lazily-loaded xLights submodel.
+    // Not a loaded model -- it may be a lazily-loaded xLights submodel or
+    // group.  An entry with no model is only a listener's place-holder
+    // (addModelListener() before the first lookup, as video output does).
     return materializeSubModelLocked(name);
 }
 
