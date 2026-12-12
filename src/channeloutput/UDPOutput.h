@@ -293,8 +293,16 @@ private:
 
     // fq/SO_MAX_PACING_RATE based pacing; when active the kernel clocks packets
     // out at pacingRate per socket and the SIOCOUTQ drain waits are skipped
-    bool pacingEnabled = false;
+    // Set by Init(), or later by the network callback once a port has fq;
+    // read by the frame thread, so pacingRate and pacingDrainRate are set first
+    std::atomic_bool pacingEnabled{ false };
     unsigned int pacingRate = 0; // bytes per second (global default)
+    // what Init() read: the global rate in Mbps (0 = Disabled), and whether it
+    // or any per-destination override asks for pacing
+    int pacingMbpsConfig = 0;
+    bool pacingWanted = false;
+    void InstallFQIfMissing(const std::string& dev);
+    bool EnablePacing();
 
     // rate (bytes/sec) used only for the pre-sync drain-sleep estimate; the
     // smallest positive rate among the global rate and all per-destination

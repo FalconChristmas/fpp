@@ -183,6 +183,10 @@ static bool anyEthernetHasFQ(const std::string& primary) {
     }
     return false;
 }
+static void forgetFQ(const std::string& iface) {
+    std::lock_guard<std::mutex> lk(fqCacheLock);
+    fqCache.erase(iface);
+}
 // Send buffer for paced sockets: the kernel silently caps SO_SNDBUF at
 // wmem_max (set by fppinit at boot), so ask for exactly what it will grant.
 static int pacedSndBufSize() {
@@ -646,6 +650,64 @@ static bool UniverseRangeFits(const Json::Value& s, int type) {
     return false;
 }
 
+// Puts fq on a show port that has an address and lacks it, when pacing is
+// wanted.  Forks tc, so not on the frame path: Init() and the network
+// callback only.
+void UDPOutput::InstallFQIfMissing(const std::string& dev) {
+#ifndef PLATFORM_OSX
+    if (!pacingWanted || !IsShowEthernetInterface(dev) || !InterfaceHasRoutableIPv4(dev)) {
+        return;
+    }
+    // asked fresh: the cached answer may predate the address
+    forgetFQ(dev);
+    if (!interfaceHasFQ(dev)) {
+        InstallShowTrafficQdisc(dev);
+        // whatever the install reported: fppd reaps its children itself
+        // (SA_NOCLDWAIT), so system() returns -1 even when tc succeeded.
+        // Forget the "no fq" just cached so the outputs ask again.
+        forgetFQ(dev);
+    }
+#endif
+}
+
+// Turns kernel pacing on once some show port has fq.  Init() calls it, and so
+// does the network callback when a port gets an address: a player that
+// started before any port had one (DHCP still waiting) would otherwise run
+// unpaced until fppd restarted.  The rates are set before the flag, which
+// the frame thread reads without socketMutex.
+bool UDPOutput::EnablePacing() {
+#ifndef PLATFORM_OSX
+    if (pacingEnabled) {
+        return true;
+    }
+    if (!pacingWanted || !anyEthernetHasFQ(outInterface)) {
+        return false;
+    }
+    // 0 when the global rate is Disabled: destinations without an
+    // override then stay unpaced while overridden ones still get capped
+    pacingRate = pacingMbpsConfig > 0 ? (unsigned int)(pacingMbpsConfig * 1000000ULL / 8) : 0;
+    // slowest positive rate in play, for the pre-sync drain-sleep math
+    unsigned int drain = pacingRate;
+    for (const auto& e : perDestPacingRate) {
+        if (e.second != ~0U && (drain == 0 || e.second < drain)) {
+            drain = e.second;
+        }
+    }
+    pacingDrainRate = drain;
+    pacingEnabled = true;
+    if (pacingMbpsConfig > 0) {
+        LogInfo(VB_CHANNELOUT, "UDP output pacing enabled at %d Mbps per destination (%d per-destination override(s))\n",
+                pacingMbpsConfig, (int)perDestPacingRate.size());
+    } else {
+        LogInfo(VB_CHANNELOUT, "UDP output pacing enabled for %d per-destination override(s), global rate disabled\n",
+                (int)perDestPacingRate.size());
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 int UDPOutput::Init(Json::Value config) {
     // a reload may have dropped the ArtNet output that last wanted the socket
     ResetArtNetSocketFailure();
@@ -785,57 +847,27 @@ int UDPOutput::Init(Json::Value config) {
             break;
         }
     }
+    pacingMbpsConfig = pacingMbps;
+    pacingWanted = pacingMbps > 0 || anyPerDestPacing;
     // a reload re-reads the qdiscs, and warms the cache here on the main
     // thread rather than in the first frame
     clearFQCache();
-    if (pacingMbps > 0 || anyPerDestPacing) {
+    if (pacingWanted) {
         // fppinit only installs fq at boot, and only on interfaces that had an
-        // address by then; if the user enabled pacing since, or an interface
-        // got its address late, install it now so the setting takes effect on
-        // the fppd restart it advertises rather than silently needing a
-        // reboot.  Every interface is checked on its own: one that already
-        // has fq (a second, management port) says nothing about the one the
-        // controllers are on, which would otherwise send unpaced with no
-        // sign of it beyond a log line.  Only interfaces with an IPv4 address
-        // can carry the routed UDP we pace - an address-less interface
-        // dedicated to a raw layer-2 output (ColorLight) keeps its default
-        // qdisc.
-        bool tried = false;
+        // address by then - on a DHCP player, usually none: the lease comes
+        // seconds later.  So install it here where it is missing, and again
+        // when a port gets its address later (the network callback below).
+        // Every interface is checked on its own: one that already has fq (a
+        // second, management port) says nothing about the one the
+        // controllers are on, which would otherwise send unpaced with no sign
+        // of it beyond a log line.  Only interfaces with an IPv4 address can
+        // carry the routed UDP we pace - an address-less interface dedicated
+        // to a raw layer-2 output (ColorLight) keeps its default qdisc.
         for (const auto& entry : std::filesystem::directory_iterator("/sys/class/net/")) {
-            std::string dev = entry.path().filename();
-            if (IsShowEthernetInterface(dev) && InterfaceHasRoutableIPv4(dev) && !interfaceHasFQ(dev)) {
-                InstallShowTrafficQdisc(dev);
-                tried = true;
-            }
+            InstallFQIfMissing(entry.path().filename());
         }
-        // the lookups above cached "no fq" for every interface tried; forget
-        // them whatever the install reported, so the outputs ask again.  Its
-        // report means nothing here: fppd reaps its children itself
-        // (SA_NOCLDWAIT), so system() returns -1 even when tc succeeded
-        if (tried) {
-            clearFQCache();
-        }
-        if (anyEthernetHasFQ(outInterface)) {
-            pacingEnabled = true;
-            // 0 when the global rate is Disabled: destinations without an
-            // override then stay unpaced while overridden ones still get capped
-            pacingRate = pacingMbps > 0 ? (unsigned int)(pacingMbps * 1000000ULL / 8) : 0;
-            // slowest positive rate in play, for the drain-sleep math below
-            pacingDrainRate = pacingRate;
-            for (const auto& e : perDestPacingRate) {
-                if (e.second != ~0U && (pacingDrainRate == 0 || e.second < pacingDrainRate)) {
-                    pacingDrainRate = e.second;
-                }
-            }
-            if (pacingMbps > 0) {
-                LogInfo(VB_CHANNELOUT, "UDP output pacing enabled at %d Mbps per destination (%d per-destination override(s))\n",
-                        pacingMbps, (int)perDestPacingRate.size());
-            } else {
-                LogInfo(VB_CHANNELOUT, "UDP output pacing enabled for %d per-destination override(s), global rate disabled\n",
-                        (int)perDestPacingRate.size());
-            }
-        } else {
-            LogInfo(VB_CHANNELOUT, "UDP output pacing requested but %s does not have the fq qdisc, using buffer drain pacing\n",
+        if (!EnablePacing()) {
+            LogInfo(VB_CHANNELOUT, "UDP output pacing requested but %s does not have the fq qdisc, using buffer drain pacing until a show port has it\n",
                     outInterface.c_str());
         }
     } else {
@@ -863,6 +895,14 @@ int UDPOutput::Init(Json::Value config) {
 
     std::function<void(NetworkMonitor::NetEventType, int, const std::string&)> f = [this](NetworkMonitor::NetEventType i, int up, const std::string& s) {
         std::string interface = outInterface;
+        if (i == NetworkMonitor::NetEventType::NEW_ADDR && up && pacingWanted) {
+            // a port that got its address after fppd started (a DHCP lease
+            // later than fppd, a cable plugged in) never had fq put on it
+            InstallFQIfMissing(s);
+            if (!pacingEnabled) {
+                EnablePacing();
+            }
+        }
         if ((i == NetworkMonitor::NetEventType::NEW_ADDR && up) || i == NetworkMonitor::NetEventType::DEL_ADDR) {
             // any address change can move routes; re-evaluate the pacing
             // decision for every unicast destination.  This covers both
