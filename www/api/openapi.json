@@ -4324,11 +4324,20 @@
               "type": "boolean"
             },
             "description": "Prepend the \"--All Models--\" entry to the result."
+          },
+          {
+            "name": "groups",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Return the xLights model groups instead: `Name`, `DisplayName` and `MemberCount` for each. Use `Name` with `/api/models/{model}/channels`."
           }
         ],
         "responses": {
           "200": {
-            "description": "Array of models (or model names when `simple=true`)."
+            "description": "Array of models (or model names when `simple=true`, or groups when `groups=true`)."
           }
         }
       },
@@ -4382,6 +4391,56 @@
           },
           "404": {
             "description": "No model with that name exists."
+          }
+        }
+      }
+    },
+    "/api/models/{model}/channels": {
+      "parameters": [
+        {
+          "name": "model",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "models/{model}/channels",
+        "description": "Get the channels a channel model or xLights model group lights, as merged 1-based ranges in channel order. A channel model gives its whole range, white included. A group's member pixels each take their own model's node width, at most 3: an RGBW member's white channel is left out (as group effects do) and a single colour member gets its one channel. The group is not materialized by the call.",
+        "responses": {
+          "200": {
+            "description": "The model's channel ranges.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "Name": "Arches",
+                  "PixelCount": 2411,
+                  "ChannelCount": 7233,
+                  "Ranges": [
+                    [
+                      633146,
+                      640378
+                    ]
+                  ],
+                  "SingleColor": false,
+                  "RGBW": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The name is another kind of model (an FB or virtual display model) or a submodel that is not a group."
+          },
+          "404": {
+            "description": "No model or model group with that name exists."
           }
         }
       }

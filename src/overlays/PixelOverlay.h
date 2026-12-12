@@ -112,6 +112,27 @@ public:
 
     Json::Value getModelsAsJson();
 
+    // The 1-based [start, end] channel ranges a channel model or xLights
+    // model group lights, merged and in channel order
+    // (GET /api/models/{name}/channels).  A channel model gives its whole
+    // range, white included.  A group is read from the lazy index without
+    // being materialized, and each member pixel takes its own model's node
+    // width, 3 at most: an RGBW member's white channel is left out, as group
+    // effects do, and a single colour member gets its one channel (group
+    // effects write 3 there).  Returns ChannelRangesOK, or
+    // ChannelRangesNotFound / ChannelRangesUnsupported (another model type or
+    // submodel kind) with the ranges left empty.
+    struct ChannelRanges {
+        std::vector<std::pair<int, int>> ranges;
+        int pixelCount = 0;
+        bool singleColor = false;
+        bool rgbw = false;
+    };
+    enum ChannelRangesResult { ChannelRangesOK,
+                               ChannelRangesNotFound,
+                               ChannelRangesUnsupported };
+    ChannelRangesResult getModelChannelRanges(const std::string& name, ChannelRanges& out);
+
     Json::Value getActiveOverlayEffects();
 
     // The list itself: only safe to walk while holding modelsLock, since an

@@ -202,6 +202,19 @@ every overlay command exactly like submodels and top-level models.
 }
 ```
 
+### Group list and channel ranges
+
+`GET /api/models?groups=true` lists the groups in the index (`Name`,
+`DisplayName`, `MemberCount`; polar entries left out), loading the index if
+need be without materializing any group.
+
+`GET /api/models/{name}/channels` returns the channels a group (or a channel
+model) lights, as merged 1-based ranges in channel order. It reads the group
+from the lazy index without materializing it. Each member pixel takes its own
+model's node width, at most 3: an RGBW member's white channel is left out, as
+group effects do, and a single colour member gets its one channel, where group
+effects write 3. The Display Testing page uses both for Group Name.
+
 ### Group limitations (Phase 1)
 
 - One arrangement ("Default" by world position), not all ~10 xLights buffer

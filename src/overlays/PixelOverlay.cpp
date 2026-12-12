@@ -48,6 +48,19 @@
 #include "PixelOverlayModelFB.h"
 #include "PixelOverlayModelSub.h"
 
+// xLights model groups in the lazy index, for GET /api/models?groups=true.
+// Filled by loadSubModelIndex() and cleared with the index, both under
+// modelsLock.  Kept here rather than in PixelOverlayManager so the class
+// layout, which plugins compile in (see PixelOverlay.h), does not change.
+namespace {
+struct ModelGroupSummary {
+    std::string name;
+    std::string displayName;
+    int memberCount;
+};
+std::vector<ModelGroupSummary> modelGroupSummaries;
+}
+
 PixelOverlayManager PixelOverlayManager::INSTANCE;
 
 class OverlayRange {
@@ -296,6 +309,7 @@ void PixelOverlayManager::loadModelMap() {
     // Drop the lazy submodel index so a re-uploaded xlights-submodels.json is
     // picked up on the next reference.
     subModelConfigs.clear();
+    modelGroupSummaries.clear();
     subModelIndexLoaded = false;
     ConvertCMMFileToJSON();
 
@@ -599,6 +613,21 @@ void PixelOverlayManager::loadSubModelIndex() {
         Json::Value groot;
         if (LoadJsonFromFile(groupFile, groot, JsonRoot::Object)) {
             addEntries(groot["modelgroups"], "xlights-modelgroups.json");
+            // The group list.  A polar entry is a view of one model, not a
+            // group of models, so it is left out.
+            const Json::Value& list = groot["modelgroups"];
+            for (Json::ArrayIndex c = 0; list.isArray() && c < list.size(); c++) {
+                const Json::Value& g = list[c];
+                if (!g.isObject() || !g["Name"].isString() ||
+                    (g["BufferStyle"].isString() && g["BufferStyle"].asString() == "polar")) {
+                    continue;
+                }
+                ModelGroupSummary sum;
+                sum.name = PixelOverlayModel::normalizedName(g["Name"].asString());
+                sum.displayName = g["DisplayName"].isString() ? g["DisplayName"].asString() : g["Name"].asString();
+                sum.memberCount = g["MemberCount"].isInt() ? g["MemberCount"].asInt() : 0;
+                modelGroupSummaries.push_back(sum);
+            }
         } else {
             LogErr(VB_CHANNELOUT, "Error parsing xlights-modelgroups.json.\n");
         }
@@ -768,7 +797,8 @@ HttpResponsePtr PixelOverlayManager::render_HEAD(const HttpRequestPtr& req) {
  * @route GET /api/models
  * @param boolean simple Return just the model names instead of full definitions.
  * @param boolean all Prepend the "--All Models--" entry to the result.
- * @response 200 Array of models (or model names when `simple=true`).
+ * @param boolean groups Return the xLights model groups instead: `Name`, `DisplayName` and `MemberCount` for each. Use `Name` with `/api/models/{model}/channels`.
+ * @response 200 Array of models (or model names when `simple=true`, or groups when `groups=true`).
  */
 
 /**
@@ -777,6 +807,24 @@ HttpResponsePtr PixelOverlayManager::render_HEAD(const HttpRequestPtr& req) {
  * @route GET /api/models/{model}
  * @response 200 The model definition.
  * @response 404 No model with that name exists.
+ */
+
+/**
+ * Get the channels a channel model or xLights model group lights, as merged
+ * 1-based ranges in channel order. A channel model gives its whole range,
+ * white included. A group's member pixels each take their own model's node
+ * width, at most 3: an RGBW member's white channel is left out (as group
+ * effects do) and a single colour member gets its one channel. The group is
+ * not materialized by the call.
+ *
+ * @route GET /api/models/{model}/channels
+ * @response 200 The model's channel ranges.
+ * ```json
+ * {"Name": "Arches", "PixelCount": 2411, "ChannelCount": 7233, "Ranges": [[633146, 640378]],
+ *  "SingleColor": false, "RGBW": false}
+ * ```
+ * @response 400 The name is another kind of model (an FB or virtual display model) or a submodel that is not a group.
+ * @response 404 No model or model group with that name exists.
  */
 
 /**
@@ -1389,6 +1437,111 @@ static void modelDataToJson(const std::vector<uint8_t>& buf, int bpp, bool rle, 
     }
 }
 
+PixelOverlayManager::ChannelRangesResult PixelOverlayManager::getModelChannelRanges(const std::string& name, ChannelRanges& out) {
+    out = ChannelRanges();
+    auto& ranges = out.ranges;
+
+    // A member pixel's node width comes from the model holding its channel.
+    struct Span {
+        int start, end, cpn; // 1-based, inclusive
+    };
+    std::vector<Span> spans;
+    std::string groupConfig;
+    {
+        std::unique_lock<std::recursive_mutex> lock(modelsLock);
+        std::string key = PixelOverlayModel::normalizedName(name);
+        // Only "Channel" models sit on output channels: every other type (FB,
+        // a virtual display, a materialized submodel) is given StartChannel 0
+        // and a width*height*cpn count by PixelOverlayModel's constructor.
+        auto a = models.find(key);
+        bool exists = a != models.end() && a->second.model;
+        if (exists && a->second.model->getType() == "Channel") {
+            PixelOverlayModel* m = a->second.model;
+            int cpn = m->getChannelsPerNode();
+            if (m->getChannelCount() > 0) {
+                ranges.push_back({ m->getStartChannel() + 1, m->getStartChannel() + m->getChannelCount() });
+                out.pixelCount = cpn > 0 ? m->getChannelCount() / cpn : 0;
+            }
+            out.singleColor = cpn == 1;
+            out.rgbw = cpn >= 4;
+            return ChannelRangesOK;
+        }
+        if (!subModelIndexLoaded) {
+            loadSubModelIndex();
+        }
+        auto c = subModelConfigs.find(key);
+        if (c == subModelConfigs.end()) {
+            return exists ? ChannelRangesUnsupported : ChannelRangesNotFound;
+        }
+        groupConfig = c->second;
+        for (auto& mn : modelNames) {
+            auto e = models.find(mn);
+            if (e == models.end() || !e->second.model || e->second.model->getType() != "Channel") {
+                continue;
+            }
+            PixelOverlayModel* m = e->second.model;
+            if (m->getChannelCount() > 0) {
+                spans.push_back({ m->getStartChannel() + 1, m->getStartChannel() + m->getChannelCount(), m->getChannelsPerNode() });
+            }
+        }
+    }
+
+    // The grid is parsed outside modelsLock: a whole-house group carries
+    // hundreds of thousands of channel numbers.
+    Json::Value config;
+    if (!LoadJsonFromString(groupConfig, config) || !config.isObject() ||
+        !config["SubType"].isString() || config["SubType"].asString() != "channelgrid" ||
+        !config["Grid"].isString()) {
+        return ChannelRangesUnsupported;
+    }
+    // Cells are '&'-separated 1-based start channels, in ','-separated columns
+    // and ';'-separated rows (docs/PixelOverlaySubModels.md); only the
+    // channels matter here, not where they sit.
+    const std::string grid = config["Grid"].asString();
+    std::vector<int> starts;
+    long long v = -1;
+    for (size_t i = 0; i <= grid.size(); i++) {
+        char ch = i < grid.size() ? grid[i] : ',';
+        if (ch >= '0' && ch <= '9') {
+            v = (v < 0 ? 0 : v) * 10 + (ch - '0');
+            if (v > FPPD_MAX_CHANNELS) {
+                v = (long long)FPPD_MAX_CHANNELS + 1;
+            }
+        } else {
+            if (v >= 1 && v <= FPPD_MAX_CHANNELS) {
+                starts.push_back((int)v);
+            }
+            v = -1;
+        }
+    }
+    std::sort(starts.begin(), starts.end());
+    starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+    out.pixelCount = (int)starts.size();
+
+    std::sort(spans.begin(), spans.end(), [](const Span& x, const Span& y) { return x.start < y.start; });
+    size_t m = 0;
+    for (int st : starts) {
+        while (m < spans.size() && spans[m].end < st) {
+            m++;
+        }
+        int width = 3;
+        int end = FPPD_MAX_CHANNELS;
+        if (m < spans.size() && spans[m].start <= st) {
+            width = std::min(3, spans[m].cpn);
+            end = spans[m].end;
+            out.singleColor |= width == 1;
+            out.rgbw |= spans[m].cpn >= 4;
+        }
+        int e = std::min(st + width - 1, end);
+        if (!ranges.empty() && st <= ranges.back().second + 1) {
+            ranges.back().second = std::max(ranges.back().second, e);
+        } else {
+            ranges.push_back({ st, e });
+        }
+    }
+    return ChannelRangesOK;
+}
+
 HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
     auto parts = getPathPieces(req->path());
     std::string p1 = parts[0];
@@ -1409,6 +1562,20 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
             modelsVer = std::to_string(modelsGeneration.load());
             if (etagMatches(req, modelsVer)) {
                 return makeNotModifiedResponse(makeETagToken(req, modelsVer));
+            }
+            if (getRequestArg(req, "groups") == "true") {
+                // The xLights model groups, from the lazy index (loaded here
+                // if need be, without materializing any group).
+                loadSubModelIndex();
+                Json::Value groups(Json::arrayValue);
+                for (auto& g : modelGroupSummaries) {
+                    Json::Value v;
+                    v["Name"] = g.name;
+                    v["DisplayName"] = g.displayName;
+                    v["MemberCount"] = g.memberCount;
+                    groups.append(v);
+                }
+                return makeVersionedETagResponse(req, modelsVer, SaveJsonToString(groups, ""));
             }
             bool simple = false;
             if (getRequestArg(req, "simple") == "true") {
@@ -1444,6 +1611,30 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
                     }
                 }
             }
+        } else if (plen == 3 && parts[2] == "channels") {
+            ChannelRanges cr;
+            auto rc = getModelChannelRanges(parts[1], cr);
+            if (rc == ChannelRangesNotFound) {
+                return makeStringResponse("Model not found: " + parts[1], 404);
+            }
+            if (rc == ChannelRangesUnsupported) {
+                return makeStringResponse("Channel ranges are only available for channel models and model groups: " + parts[1], 400);
+            }
+            result["Name"] = PixelOverlayModel::normalizedName(parts[1]);
+            result["PixelCount"] = cr.pixelCount;
+            result["Ranges"] = Json::Value(Json::arrayValue);
+            long long channels = 0;
+            for (auto& r : cr.ranges) {
+                Json::Value pair(Json::arrayValue);
+                pair.append(r.first);
+                pair.append(r.second);
+                result["Ranges"].append(pair);
+                channels += r.second - r.first + 1;
+            }
+            result["ChannelCount"] = (Json::Int64)channels;
+            result["SingleColor"] = cr.singleColor;
+            result["RGBW"] = cr.rgbw;
+            return makeStringResponse(SaveJsonToString(result, ""), 200, "application/json");
         } else {
             std::string model = parts[1];
             std::string type;
