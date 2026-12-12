@@ -566,15 +566,6 @@ void PixelOverlayManager::loadSubModelIndex() {
     }
     subModelIndexLoaded = true; // set regardless so a missing file isn't re-stat'd repeatedly
 
-    std::string filename(FPP_DIR_CONFIG("/xlights-submodels.json"));
-    if (!FileExists(filename)) {
-        return;
-    }
-    Json::Value root;
-    if (!LoadJsonFromFile(filename, root, JsonRoot::Object)) {
-        LogErr(VB_CHANNELOUT, "Error parsing xlights-submodels.json.\n");
-        return;
-    }
     // Each entry is checked before it is read: the index is marked loaded
     // above, so a throw here would leave every submodel missing until fppd
     // restarts.  An entry without a string Name is skipped.
@@ -588,7 +579,18 @@ void PixelOverlayManager::loadSubModelIndex() {
             subModelConfigs[nm] = SaveJsonToString(list[c], "");
         }
     };
-    addEntries(root["submodels"], "xlights-submodels.json");
+    // The groups file is read whether or not a submodels file exists: a
+    // missing submodels file used to return here first, so a show with only
+    // groups had none.
+    std::string filename(FPP_DIR_CONFIG("/xlights-submodels.json"));
+    if (FileExists(filename)) {
+        Json::Value root;
+        if (LoadJsonFromFile(filename, root, JsonRoot::Object)) {
+            addEntries(root["submodels"], "xlights-submodels.json");
+        } else {
+            LogErr(VB_CHANNELOUT, "Error parsing xlights-submodels.json.\n");
+        }
+    }
 
     // Model groups share the same lazy index and the same "Sub" materialization
     // path (they are channelgrid Subs spanning multiple members).
