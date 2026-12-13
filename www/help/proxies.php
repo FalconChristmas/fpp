@@ -6,7 +6,7 @@
     <li><b>Table</b> — Shows each manually configured proxy: <b>Host Name</b> (the name you will browse to, e.g. <code>remote-fpp</code>), <b>Host Address</b> (IP or resolvable name of the real target), and <b>Actions</b> (Edit/Delete). The table is the authoritative list for hosts you explicitly want proxied; it is stored on the FPP and survives reboots.</li>
     <li><b>Add / Edit dialog</b> — Fields: <b>Host Name</b> (short name you will type in the browser, no spaces) and <b>Host Address</b> (IP address or DNS name of the actual target). Both are required and validated before save.</li>
     <li><b>Delete</b> — Removes the entry. Proxied requests to that name will then fail until the host is directly reachable.</li>
-    <li><b>How proxying works</b> — When you visit a manually proxied name, this FPP forwards HTTP to the stored Host Address and returns the response, so the remote’s UI appears as if you were on its own network. The entry does not create DNS records — it only affects requests that arrive at this FPP via the proxy name.</li>
+    <li><b>How proxying works</b> — When you visit a manually proxied name, this FPP forwards HTTP to the stored Host Address and returns the response, so the remote’s UI appears as if you were on its own network. WebSocket connections (a controller’s live view) are passed on too, and so are the host’s other ports (<code>/proxy/&lt;host&gt;:8080/</code>). Only the hosts on this page and this FPP’s own DHCP clients are proxied. The entry does not create DNS records — it only affects requests that arrive at this FPP via the proxy name.</li>
 </ul>
 
 <h4>DHCP Proxied Hosts (Auto Populated)</h4>

@@ -21,6 +21,7 @@
 #include <ifaddrs.h>
 #include <list>
 #include <map>
+#include <regex>
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -378,8 +379,20 @@ void setupNetwork(bool fullReload) {
                 int IPFORWARDING = getIntFromMap(interfaceSettings, "IPFORWARDING", 0);
 
                 if (DHCPSERVER == 1 && interfaceSettings["PROTO"] != "dhcp") {
-                    std::string address = interfaceSettings["ADDRESS"];
-                    address = address.substr(0, address.find_last_of("."));
+                    std::string ownAddress = interfaceSettings["ADDRESS"];
+                    std::string address = ownAddress.substr(0, ownAddress.find_last_of("."));
+                    // WebSockets too (a controller's live view), as for a
+                    // proxy saved on the Proxies page; never to this player
+                    // (its own address on the subnet) or to loopback.
+                    static const std::regex ipv4("^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$");
+                    if (std::regex_match(ownAddress, ipv4) && !startsWith(address, "127.") && !startsWith(address, "0.")) {
+                        std::string escaped = std::regex_replace(address, std::regex("\\."), "\\.");
+                        std::string escapedOwn = std::regex_replace(ownAddress, std::regex("\\."), "\\.");
+                        dhcpProxies += "RewriteCond %{HTTP:Upgrade} websocket [NC]\n"
+                                       "RewriteCond %{HTTP:Connection} Upgrade [NC]\n"
+                                       "RewriteCond %{REQUEST_URI} !^/proxy/" + escapedOwn + "[:/]\n"
+                                       "RewriteRule ^" + escaped + "\\.([0-9]{1,3}(:[0-9]+)?)/(.*)$  ws://" + address + ".$1/$3  [P,L]\n";
+                    }
                     dhcpProxies += "RewriteRule ^" + address + ".([0-9:]*)$  http://" + address + ".$1/  [P,L]\n";
                     dhcpProxies += "RewriteRule ^" + address + ".([0-9:]*)/(.*)$  http://" + address + ".$1/$2  [P,L]\n\n";
                 }

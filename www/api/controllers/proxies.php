@@ -157,6 +157,52 @@ function proxyIsValidHost($host)
          preg_match('/^[a-zA-Z0-9.-]+$/', $host));
 }
 
+/**
+ * Whether a host is, or may be, this player itself: loopback by name or
+ * address, a numeric form the resolver reads as an address ("2130706433",
+ * "0x7f.1"), or a name that resolves to loopback now (the player's own
+ * hostname is 127.0.1.1 in /etc/hosts). No WebSocket rule is written for one:
+ * /proxy is not behind the UI password.
+ */
+function proxyIsLoopbackHost($host)
+{
+    $h = strtolower(rtrim($host, '.'));
+    if ($h === 'localhost' || str_ends_with($h, '.localhost')) {
+        return true;
+    }
+    if (filter_var($h, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        return preg_match('/^(127|0)\./', $h) === 1;
+    }
+    if (preg_match('/^[0-9a-fx.]+$/', $h)) {
+        return true;
+    }
+    $addrs = @gethostbynamel($h);
+    if (is_array($addrs)) {
+        foreach ($addrs as $a) {
+            if (preg_match('/^(127|0)\./', $a)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * The rules that pass a WebSocket upgrade for /proxy/<host>/ and
+ * /proxy/<host>:<port>/ on to the host, or none for a loopback host.
+ */
+function proxyWebSocketRules($host)
+{
+    if (proxyIsLoopbackHost($host)) {
+        return "";
+    }
+    $re = str_replace('.', '\\.', $host);
+    $cond = "RewriteCond %{HTTP:Upgrade} websocket [NC]\n"
+        . "RewriteCond %{HTTP:Connection} Upgrade [NC]\n";
+    return $cond . "RewriteRule ^" . $re . ":([0-9]+)/(.*)$  ws://" . $host . ":$1/$2  [P,L]\n"
+        . $cond . "RewriteRule ^" . $re . "/(.*)$  ws://" . $host . "/$1  [P,L]\n";
+}
+
 function proxyCleanDescription($description)
 {
     if (!is_string($description)) {
@@ -270,6 +316,7 @@ function WriteProxyFile($proxies)
         if ($description != "") {
             $newht .= "# D:" . $description . "\n";
         }
+        $newht .= proxyWebSocketRules($host);
         $newht .= "RewriteRule ^" . $host . "$  " . $host . "/  [R,L]\n";
         $newht .= "RewriteRule ^" . $host . ":([0-9]*)$  http://" . $host . ":$1/  [P,L]\n";
         $newht .= "RewriteRule ^" . $host . ":([0-9]*)/(.*)$  http://" . $host . ":$1/$2  [P,L]\n";
