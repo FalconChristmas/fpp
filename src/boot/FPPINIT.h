@@ -134,6 +134,14 @@ void announceIPAddresses();
 // Turn off 802.11 power saving on all wireless interfaces.
 void disableWLANPowerManagement();
 void maybeEnableTethering();
+// Leaving the fallback access point once the Wi-Fi network is back (tethering
+// mode "If no connection"): while the AP is up, a transient systemd timer runs
+// "fppinit checkTetherReturn" every minute.  tetherNetworkInRange() gives the
+// configured network to try joining now, or ""; tetherReturnFinished() is
+// called after the try.
+void startTetherReturnTimer();
+std::string tetherNetworkInRange();
+void tetherReturnFinished();
 void detectNetworkModules();
 void removeDummyInterface();
 
