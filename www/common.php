@@ -657,14 +657,18 @@ function RemotePlayerActionError($ip, $what, $rc, $connected)
  * @param string $command
  * @param array  $args             strings; fppd takes a bool or number as its text
  * @param int    $connectTimeoutMs
- * @param int    $timeout          whole-request limit in seconds, 0 = none
+ * @param int    $timeout          whole-request limit in seconds.  fppd answers a
+ *                                 command within about a second; the limit is
+ *                                 for an fppd that accepts and never answers
+ *                                 (wedged), which with none held the request
+ *                                 until PHP's own limit, many minutes later
  * @param bool   $failOnError      false keeps the body of fppd's 500, which
  *                                 says why it refused the command
  * @param int    $httpCode         set to the answer's HTTP status, 0 for none
  * @return string|false            the body, or false on no answer (and on an
  *                                 HTTP error, with $failOnError)
  */
-function FppdCommand($command, array $args = array(), $connectTimeoutMs = 200, $timeout = 0, $failOnError = true, &$httpCode = null)
+function FppdCommand($command, array $args = array(), $connectTimeoutMs = 200, $timeout = 30, $failOnError = true, &$httpCode = null)
 {
     $curl = curl_init('http://localhost:32322/command/' . rawurlencode($command));
     curl_setopt($curl, CURLOPT_POST, true);

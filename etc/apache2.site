@@ -194,7 +194,13 @@ ServerTokens Prod
     RewriteCond %{SCRIPT_FILENAME} !-d
 
     # Proxy rules
-    RewriteRule ^fppd/(.*)$ http://localhost:32322/fppd/$1 [P]
+    # fppd's quick routes go to it as 127.0.0.1 and the rest as localhost:
+    # Apache keeps one set of proxy settings per host as written, so the two
+    # names are what let /fppd/ have a shorter timeout (the <Proxy> sections
+    # after the VirtualHost).  fppd always listens on 127.0.0.1.  Plugin
+    # load/unload, under /fppd/ but waited on for up to 30s, goes as localhost.
+    RewriteRule ^fppd/plugin/(.*)$ http://localhost:32322/fppd/plugin/$1 [P]
+    RewriteRule ^fppd/(.*)$ http://127.0.0.1:32322/fppd/$1 [P]
     # A model name reaches fppd as the client escaped it.  mod_rewrite
     # matches the decoded path, so $1 turned %2B back into '+', which fppd
     # reads as a space, and a decoded %3F ended the path: a model or group
@@ -461,6 +467,34 @@ ProxyPassReverse /fppdws ws://localhost:32322/fppdws
     <Proxy fcgi://localhost enablereuse=off flushpackets=on>
     </Proxy>
 </IfModule>
+</IfModule>
+
+# fppd's own API (the RewriteRule [P] routes and /api/plugin-apis/).  Without
+# these, a request to fppd waited as long as ProxyTimeout above, 20 minutes,
+# which is meant for long PHP scripts: an fppd that is wedged (deadlocked, or
+# stopped in a debugger) accepts the connection and never answers, so every
+# status poll held an Apache worker for 20 minutes, and once enough of them
+# had piled up no page loaded at all -- including the ones needed to recover.
+# The timeouts are idle times on the socket, not totals, so a large upload or
+# a long answer still goes through.
+#
+#   127.0.0.1  /fppd/: status, warnings, schedule, stats, all answered at once.
+#   localhost  the rest: commands, models, overlays, plugin load/unload (which
+#              fppd waits up to 30s for its main loop to do, httpAPI.cpp), and
+#              plugins' own routes, whose time FPP does not know.
+#
+# Two host names, because Apache applies the last <Proxy> settings given for
+# a host and port to every path on it: a longer one for /fppd/plugin/ under
+# the same name took /fppd/ itself to 45s.  disablereuse keeps one connection
+# per request, as it was before these were defined: a pooled connection fppd
+# closes while idle fails the next POST.
+<IfModule proxy_http_module>
+    <Proxy "http://127.0.0.1:32322">
+        ProxySet connectiontimeout=5 timeout=10 disablereuse=On
+    </Proxy>
+    <Proxy "http://localhost:32322">
+        ProxySet connectiontimeout=5 timeout=60 disablereuse=On
+    </Proxy>
 </IfModule>
 
 
