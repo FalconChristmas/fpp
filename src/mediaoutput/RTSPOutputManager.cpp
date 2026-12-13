@@ -359,7 +359,8 @@ bool RTSPOutputManager::StartAudioBridge(const RTSPOutputMount& mount, bool requ
     // at 48000, and without a real resampler negotiation never completes and
     // set_state() blocks rather than failing cleanly.
     std::ostringstream oss;
-    oss << "pipewiresrc name=pwsrc min-buffers=2 do-timestamp=true"
+    oss << "pipewiresrc name=pwsrc min-buffers=" << PIPEWIRESRC_MIN_BUFFERS
+        << " do-timestamp=true"
         << " ! queue max-size-buffers=0 max-size-bytes=0 max-size-time=200000000 leaky=downstream"
         << " ! audioconvert ! audioresample ! audioconvert ! audiorate"
         << " ! audio/x-raw,rate=" << RTSPOutput::AUDIO_RATE
