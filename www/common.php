@@ -2060,6 +2060,24 @@ function PrintSettingChildrenFunction($setting, $conditions, $preamble = "")
     echo "}\n\n";
 }
 
+// The JavaScript statement that runs a setting's change callback.  A bare
+// function name is called with the setting's name; a call written out in full
+// ("ShowBanner()") is used as written.  Either way it ends in ";": the
+// emitters put the children and reloadOther updates straight after it, and
+// "ShowBanner() UpdateXChildren(0);" is a syntax error that kills the whole
+// inline script, so the control silently stops saving.
+function SettingCallbackStatement($callbackName, $setting)
+{
+    $callbackName = rtrim(trim($callbackName), ";");
+    if ($callbackName == "") {
+        return "";
+    }
+    if (substr($callbackName, -1) != ")") {
+        return $callbackName . "('$setting');";
+    }
+    return $callbackName . ";";
+}
+
 function PrintSettingCheckbox($title, $setting, $restart, $reboot, $checkedValue, $uncheckedValue, $pluginName = "", $callbackName = "", $defaultValue = 0, $desc = "", $sData = array())
 {
     global $settings;
@@ -2075,9 +2093,7 @@ function PrintSettingCheckbox($title, $setting, $restart, $reboot, $checkedValue
         $settingsName = "pluginSettings";
     }
 
-    if ($callbackName != "" && ($callbackName[strlen($callbackName) - 1] != ")")) {
-        $callbackName = $callbackName . "('$setting');";
-    }
+    $callbackName = SettingCallbackStatement($callbackName, $setting);
 
     $changedFunction = preg_replace('/\./', '', $setting . "Changed");
 
@@ -2178,9 +2194,7 @@ function PrintSettingSelectInternal($title, $setting, $restart, $reboot, $defaul
         $settingsName = "pluginSettings";
     }
 
-    if ($callbackName != "" && ($callbackName[strlen($callbackName) - 1] != ")")) {
-        $callbackName = $callbackName . "('$setting');";
-    }
+    $callbackName = SettingCallbackStatement($callbackName, $setting);
 
     if ($changedFunction == "") {
         $changedFunction = preg_replace('/\./', '', $setting . "Changed");
@@ -2393,9 +2407,7 @@ function PrintSettingTextSaved($setting, $restart = 1, $reboot = 0, $maxlength =
         $settingsName = "pluginSettings";
     }
 
-    if ($callbackName != "" && ($callbackName[strlen($callbackName) - 1] != ")")) {
-        $callbackName = $callbackName . "('$setting');";
-    }
+    $callbackName = SettingCallbackStatement($callbackName, $setting);
 
     if ($changedFunction == "") {
         $changedFunction = preg_replace('/\./', '', $setting . "Changed");
@@ -2571,9 +2583,7 @@ function PrintSettingSave($title, $setting, $restart = 1, $reboot = 0, $pluginNa
         $settingsName = "pluginSettings";
     }
 
-    if ($callbackName != "" && ($callbackName[strlen($callbackName) - 1] != ")")) {
-        $callbackName = $callbackName . "('$setting');";
-    }
+    $callbackName = SettingCallbackStatement($callbackName, $setting);
 
     $saveFunction = preg_replace('/\./', '', $setting . "Changed");
 
