@@ -626,9 +626,22 @@ AddDefaultCharset utf-8
 
     ExpiresActive on
 
-  # By default, inform user agents to cache all resources for 1 year.
+  # A file a browser may keep without asking is one whose URL changes when the
+  # file does.  FPP's pages give their own scripts and stylesheets that URL
+  # (?ref=<filemtime>), and those are kept for a year below.  Everything else
+  # -- an include written without the buster, a fragment fpp.js loads, the
+  # fonts and images a stylesheet names, the modules a script imports, every
+  # file a plugin serves -- has the same URL before and after an upgrade.
+  # Given a lifetime, a browser goes on using its copy without a request for
+  # as long as that lifetime lasts, through every page load and, in Chrome,
+  # through a normal reload too (it revalidates only the page itself); only a
+  # hard reload gets the new file.  This used to be a year, and correctness
+  # then depended on every one of those URLs remembering a buster, which they
+  # did not.  Now nothing dynamic gets a lifetime: a browser keeps it and asks
+  # each time, which a validator answers with a 304 and no body.  Static
+  # assets without a buster get ten minutes (below).
 
-    ExpiresDefault                                   "access plus 1 year"
+    ExpiresDefault                                   "access plus 0 seconds"
 
 
   # Overwrite the previous for file types whose content usually changes
@@ -638,23 +651,6 @@ AddDefaultCharset utf-8
     # AppCache manifest files
 
         ExpiresByType text/cache-manifest            "access plus 0 seconds"
-
-
-    # /favicon.ico (cannot be renamed!)
-
-        # [!] If you have access to the main Apache configuration
-        #     file, you can match the root favicon exactly using the
-        #     `<Location>` directive. The same cannot be done inside
-        #     of a `.htaccess` file where only the `<Files>` directive
-        #     can be used, reason why the best that can be done is match
-        #     all files named `favicon.ico` (but that should work fine
-        #     if filename/path-based revving is used)
-        #
-        # See also: https://httpd.apache.org/docs/current/sections.html#file-and-web.
-
-        <Files "favicon.ico">
-            ExpiresByType image/x-icon               "access plus 1 hour"
-        </Files>
 
 
     # Data interchange
@@ -676,75 +672,31 @@ AddDefaultCharset utf-8
         ExpiresByType text/html                      "access plus 0 seconds"
         ExpiresByType text/plain                     "access plus 0 seconds"
 
-	# Images
-
-		ExpiresByType image/png                      "access plus 1 year"
-		ExpiresByType image/svg+xml				     "access plus 1 year"
-
 
     # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-    # Where needed add `immutable` value to the `Cache-Control` header
-
+    # A file on disk asked for with ?ref= is kept for a year, as `immutable`:
+    # the buster is the file's own mtime, so a changed file has a new URL and
+    # the old one never needs asking about again, not even on a reload.
+    # Only a static file: a page or a PHP answer (plugin.php serving a
+    # plugin's script, say) can change under the same ?ref=, and nothing
+    # proxied qualifies (-f is false for it).  `immutable` was once added to
+    # everything and stripped back out by extension, which a URL with no
+    # buster could not escape; here it is given only where it holds.
+    #
+    # The same kind of file asked for without a buster -- a script, a
+    # stylesheet, an image or a font, on disk -- is kept for ten minutes.
+    # Asking every time costs a single-core board a request per file per page
+    # load (about 2ms of Apache's time each on a BeagleBone, some fifteen a
+    # page); ten minutes makes clicking between pages free again, and is
+    # shorter than an upgrade, so a copy from before one has run out by the
+    # time it finishes.  Only those types: other files under www/ are written
+    # while FPP runs (fppd rewrites warnings.json), and a plugin's files come
+    # through plugin.php, which is excluded because a plugin update takes
+    # seconds, not minutes.
     <IfModule mod_headers.c>
-
-        # Because `mod_headers` cannot match based on the content-type,
-        # the following workaround needs to be done.
-
-        # 1) Add the `immutable` value to the `Cache-Control` header
-        #    to all resources.
-
-        Header merge Cache-Control immutable
-
-        # 2) Remove the value for all resources that shouldn't be have it.
-        #
-        # js/css are in this list deliberately. They inherit ExpiresDefault
-        # (1 year) above, and FPP's pages append ?ref=<filemtime> so an
-        # upgraded asset is fetched under a new URL. `immutable` would be
-        # correct only if EVERY asset carried that buster -- and any tag that
-        # is missing one becomes unrecoverable, because `immutable` tells the
-        # browser not to revalidate even on a normal reload. The user is then
-        # left running a stale library against fresh FPP script with no way
-        # out short of a hard reload (Ctrl+F5), which is exactly the failure
-        # this caused in the file manager: bootstrap-table.min.js had no
-        # buster, so an upgrade left the cached copy in place and every tab
-        # rendered empty. Dropping `immutable` here costs one conditional GET
-        # per asset per session (a 304, no body) and makes that class of
-        # mistake self-healing on the next reload.
-
-        # php belongs in this list for a stronger reason than the rest: every
-        # FPP page is a .php, they carry "access plus 0 seconds" (max-age=0)
-        # from ExpiresByType above, and it is the page HTML that carries the
-        # ?ref=<filemtime> busters for css/js. `immutable` on a max-age=0
-        # document is self-contradictory, and browsers that honour it skip
-        # revalidation on a normal reload -- so the browser keeps serving the
-        # cached page, which still names the OLD ?ref for every asset, and
-        # those old URLs are cached for a year. The result is that a CSS or JS
-        # change is invisible no matter how many times the user reloads, even
-        # though the server is serving the new file correctly. Ctrl+F5 is the
-        # only way out, which is exactly the trap the note above set out to
-        # avoid.
-        #
-        # The separator goes with it. And when PHP set its own Cache-Control
-        # (the file-backed /api routes send no-cache), the merge above added
-        # `immutable` as a second Cache-Control header rather than to PHP's,
-        # and taking the word out of it left an empty one: the two went out
-        # as "Cache-Control: no-cache, ". An emptied header is dropped.
-        <FilesMatch "\.(appcache|css|cur|geojson|m?js|json(ld)?|php|x?html?|topojson|xml)$">
-            Header edit Cache-Control "\s*,?\s*\bimmutable\b" ""
-            Header unset Cache-Control "expr=-z resp('Cache-Control')"
-        </FilesMatch>
-
-        # 3) And remove it from anything that says max-age=0, whatever it is
-        #    named. FilesMatch can only see an extension, so every extension-
-        #    less route -- which is all of /api/ -- fell through the list above
-        #    and was served as `max-age=0, immutable`. That pairing is the same
-        #    self-contradiction described for .php, and it is worse on an API:
-        #    a client told never to revalidate cannot pick up new state at all,
-        #    and cannot even send a conditional request to find out. Matching on
-        #    the value rather than the name covers both cases for good.
-        Header edit Cache-Control "max-age=0,\s*immutable" "max-age=0"
-
+        Header set Cache-Control "max-age=31536000, immutable" "expr=%{QUERY_STRING} =~ /(?:^|&)ref=[^&]/ && -f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} !~ /\.(?:ph(?:ar|p[0-9]?|t|tml)|phps)$/"
+        Header set Cache-Control "max-age=600" "expr=%{QUERY_STRING} !~ /(?:^|&)ref=[^&]/ && -f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} =~ /\.(?:m?js|css|png|gif|jpe?g|svg|ico|webp|woff2?|ttf|otf|eot)$/i"
     </IfModule>
 
     # Compress JSON.

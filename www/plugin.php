@@ -282,6 +282,34 @@ if (!isset($_GET['plugin'])) {
 
         header('Content-type: ' . $ctype);
 
+        // A plugin's file has the same URL before and after the plugin is
+        // updated, so the browser must ask about it each time (Apache sends
+        // max-age=0); these validators let that be answered with a 304 and no
+        // body.  mod_deflate hands the browser this ETag with "-gzip" added,
+        // and the browser sends that form back, so it is compared without it.
+        $mtime = filemtime($file);
+        $etag = '"' . dechex(filesize($file)) . '-' . dechex($mtime) . '"';
+        header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $mtime) . ' GMT');
+        header('ETag: ' . $etag);
+        $notModified = false;
+        if (isset($_SERVER['HTTP_IF_NONE_MATCH'])) {
+            foreach (explode(',', $_SERVER['HTTP_IF_NONE_MATCH']) as $tag) {
+                $tag = preg_replace('/^W\//', '', trim($tag));
+                $tag = preg_replace('/-gzip"$/', '"', $tag);
+                if ($tag === $etag || $tag === '*') {
+                    $notModified = true;
+                }
+            }
+        } elseif (isset($_SERVER['HTTP_IF_MODIFIED_SINCE'])) {
+            $since = strtotime($_SERVER['HTTP_IF_MODIFIED_SINCE']);
+            $notModified = ($since !== false && $since >= $mtime);
+        }
+        if ($notModified) {
+            ob_clean();
+            http_response_code(304);
+            exit();
+        }
+
         // Without the clean/flush we send two extra bytes that
         // cause the image to be corrupt.  This is similar to the
         // bug we had with an extra 2 bytes in our log zip

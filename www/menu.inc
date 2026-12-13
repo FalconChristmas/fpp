@@ -86,10 +86,10 @@ function list_plugin_entries($menu)
     <div class="headerLeft">
         <div class="headerLeftCol fppBrand">
             <a href="index.php">
-                <img src='<?= $themeInfo["HEADER_LOGO1"] ?>' class="logo"
+                <img src='<?= htmlspecialchars(VersionedAssetURL($themeInfo["HEADER_LOGO1"]), ENT_QUOTES, 'UTF-8') ?>' class="logo"
                     title="Host: <? echo htmlspecialchars($settings['HostName'], ENT_QUOTES, 'UTF-8'); ?>">
                 <? if (isset($themeInfo["HEADER_LOGO2"]) && $themeInfo["HEADER_LOGO2"] != "") {
-                    echo "<img src='" . $themeInfo["HEADER_LOGO2"] . "' class='fpp-logo'  title='Host: " . htmlspecialchars($settings["HostName"], ENT_QUOTES, 'UTF-8') . "' >";
+                    echo "<img src='" . htmlspecialchars(VersionedAssetURL($themeInfo["HEADER_LOGO2"]), ENT_QUOTES, 'UTF-8') . "' class='fpp-logo'  title='Host: " . htmlspecialchars($settings["HostName"], ENT_QUOTES, 'UTF-8') . "' >";
                 }
                 ?>
             </a>
@@ -149,7 +149,7 @@ function list_plugin_entries($menu)
                 echo "<a href='" . $settings['LogoLink'] . "' target='_blank' rel='noopener noreferrer' class='platformLogoLink'>";
             }
             if ($settings['Logo'] != "") {
-                echo "<img style='z-index: -100;' src='images/" . $settings['Logo'] . "' class='logo' id='platformLogo' alt='" . $settings['Variant'] . " Logo'>";
+                echo "<img style='z-index: -100;' src='" . htmlspecialchars(VersionedAssetURL('images/' . $settings['Logo']), ENT_QUOTES, 'UTF-8') . "' class='logo' id='platformLogo' alt='" . $settings['Variant'] . " Logo'>";
             }
             if ($settings['LogoLink'] != "") {
                 echo "</a>";
@@ -206,7 +206,7 @@ function list_plugin_entries($menu)
 
     </div>
     <div style='float: right'><a href='#' class='nonULLink' onClick='ClearRestartFlag(); ClearRebootFlag();'><img
-                src='images/1x1.png' width='5' height='5' style="vertical-align: top;" alt=''></a>
+                src='<?= VersionedAssetURL('images/1x1.png') ?>' width='5' height='5' style="vertical-align: top;" alt=''></a>
     </div>
     <div class='helpLinkDiv largeonly'><a href='javascript:void();' onClick='DisplayHelp();'
             class='nonULLink'>&nbsp;Press
