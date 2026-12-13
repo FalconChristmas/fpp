@@ -587,12 +587,19 @@ void VideoDisplay::Push(uint64_t token, GstSample* sample) {
     gst_object_unref(src);
 }
 
+// A sync handler that drops a message owns it, and must unref it (as
+// GStreamerOutput::BusSyncHandler() does).  Each message holds a ref on the
+// element that posted it: the state changes alone kept the pipeline, its
+// kmssink and its bus alive after Teardown(), with the bus's and the kmssink's
+// socket pairs open -- four fds a track, until fppd ran out of them.
 GstBusSyncReply VideoDisplay::OnBusMessage(GstBus*, GstMessage* msg, gpointer userData) {
     if (GST_MESSAGE_TYPE(msg) != GST_MESSAGE_ERROR) {
+        gst_message_unref(msg);
         return GST_BUS_DROP;
     }
     std::shared_ptr<VideoDisplay> self = static_cast<std::weak_ptr<VideoDisplay>*>(userData)->lock();
     if (!self) {
+        gst_message_unref(msg);
         return GST_BUS_DROP;
     }
     GError* err = nullptr;
@@ -622,6 +629,7 @@ GstBusSyncReply VideoDisplay::OnBusMessage(GstBus*, GstMessage* msg, gpointer us
         std::lock_guard<std::mutex> lock(s_mapLock);
         s_wake.notify_all();
     }
+    gst_message_unref(msg);
     return GST_BUS_DROP;
 }
 
