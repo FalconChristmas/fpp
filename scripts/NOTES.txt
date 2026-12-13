@@ -4,36 +4,64 @@
 # Script: Reffered to by
 #
 # Used
+apply_pipewire_simple_config: /opt/fpp/src/boot/FPPINIT_Audio.cpp
+apply_service_setting: /opt/fpp/www/common/settings.php
+common: sourced by most scripts, /opt/fpp/SD/FPP_Install.sh, /opt/fpp/Docker/runDocker.sh
 copy_settings_to_storage.sh: /opt/fpp/www/copystorage.php
+crash_module_integrity.py: generate_crash_report
 detect_cape: /opt/fpp/www/api/controllers/cape.php
-eventScript: /opt/fpp/www/runEventScript.php
-format_storage: /opt/fpp/www/formatstorage.php
+eventScript: /opt/fpp/src/scripts.cpp, /opt/fpp/src/Plugins.cpp, /opt/fpp/www/runEventScript.php
+format_storage.sh: /opt/fpp/www/formatstorage.php
 fpp_build: /opt/fpp/www/rebuildfpp.php
+fpp_tree_guard: sourced by git_pull, install_plugin, uninstall_plugin, upgrade_FPP, upgrade_plugin
 fppd_restart: /opt/fpp/www/manualUpdate.php
-fppd_start: git_branch, git_checkout_version, fppd_restart
-fppd_stop: git_branch, git_checkout_version, fppd_restart
-get_uuid: /opt/fpp/www/common.php, function getSystemUUID(), api/controllers/stats.php
+fppd_restart_watchdog: /opt/fpp/src/mediaoutput/GStreamerOut.cpp
+fppd_start: /opt/fpp/www/rebuildfpp.php, /opt/fpp/www/api/controllers/system.php, /opt/fpp/src/Makefile, /opt/fpp/Docker/runDocker.sh, git_branch, git_checkout_version, fppd_restart
+fppd_stop: /opt/fpp/etc/systemd/fppd.service, git_checkout_version, fppd_restart
+functions: sourced by many scripts, /opt/fpp/SD/FPP_Install.sh, /opt/fpp/Docker/runDocker.sh
+generate_crash_report: /opt/fpp/src/fppd.cpp, /opt/fpp/www/api/controllers/crashes.php
+get_uuid: /opt/fpp/src/settings.cpp, /opt/fpp/www/common.php function getSystemUUID()
+git-http-backend-wrapper: /opt/fpp/etc/apache2.site
 git_branch: /opt/fpp/www/changebranch.php
 git_checkout_version: /opt/fpp/www/gitCheckoutVersion.php
 git_fetch: /opt/fpp/www/api/controllers/git.php
 git_origin_log: /opt/fpp/www/api/controllers/git.php
 git_pull: /opt/fpp/www/manualUpdate.php
 git_reset: /opt/fpp/www/api/controllers/git.php
-get_status: /opt/fpp/www/api/controllers/git.php
-handle_boot_actions: FPPINIT.cpp
-healthCheck: /opt/fpp/www/healthCheckHelper.php
+git_status: /opt/fpp/www/api/controllers/git.php
+handle_boot_actions: /opt/fpp/src/boot/FPPINIT_Config.cpp
+healthCheck: /opt/fpp/www/healthCheckHelper.php, generate_crash_report
+healthCheckSSE: /opt/fpp/www/healthCheckSSE.php
 install_plugin: /opt/fpp/www/api/controllers/plugin.php
-installScript: /opt/fpp/www/api/controllers/scripts.php
-installSSHKeys /opt/fpp/www/api/controllers/configfile.php
-ManageApacheContentPolicy.sh: /opt/fpp/www/CSP_regeneration_script.php
-restoreScript: /opt/fpp/www/backup.php
+installScript: /opt/fpp/www/api/controllers/plugin.php
+installSSHKeys: /opt/fpp/www/api/controllers/configfile.php
+ManageApacheContentPolicy.sh: /opt/fpp/www/CSP_regeneration_script.php, handle_boot_actions
+media_report.php: /opt/fpp/www/troubleshoot-commands.json
+php_security_update: /opt/fpp/etc/systemd/fpp-php-security-update.service
+pipewire_diagnostics.sh: /opt/fpp/www/troubleshoot-commands.json
+plugin_history.php: /opt/fpp/www/troubleshoot-commands.json
+plugin_update_check.php: /opt/fpp/www/api/controllers/plugin.php
+regenerate_pipewire_groups: /opt/fpp/src/boot/FPPINIT_Audio.cpp
 start_kiosk.sh: /opt/fpp/SD/FPP_Kiosk.sh
-wifi_scan.sh: /opt/fpp/www/troubleshoot-commands.json
+symbolize_crash_frames.py: generate_crash_report
 uninstall_plugin: /opt/fpp/www/api/controllers/plugin.php
+update_ytdlp.sh: /opt/fpp/etc/update-ytdlp, /opt/fpp/SD/FPP_Install.sh
 upgradeCapeFirmware: /opt/fpp/www/upgradeCapeFirmware.php
 upgrade_config: git_branch, git_pull, upgrade_FPP, /opt/fpp/SD/FPP_Install.sh
 upgrade_FPP: /opt/fpp/www/upgradefpp.php
-wifiscan: /opt/fpp/www/troubleshoot-commands.json
+upgrade_plugin: /opt/fpp/www/api/controllers/plugin.php
+wifi_scan.sh: /opt/fpp/www/troubleshoot-commands.json
+
+# Run by hand
+aes67_test: checks the AES67 plumbing (elements, SAP, PTP)
+aes67_verify: checks a live AES67 stream; imported by aes67_verify_selftest
+aes67_verify_selftest: self-test for aes67_verify
+build_pipewire_gst_plugin.sh: manual-only, see /opt/fpp/SD/FPP_Install.sh
+install_pipewire.sh: suggested by pipewire_diagnostics.sh
+setup_distcc_host.sh: on a compile helper, see the Distributed Compile tip in /opt/fpp/www/settings.json
+setup_nocc_host.sh: on a compile helper, see the Distributed Compile tip in /opt/fpp/www/settings.json
+genXlightsModelGroups.php: docs/PixelOverlaySubModels.md, docs/xLights-SubModel-Export-Spec.md
+genXlightsSubmodels.php: docs/PixelOverlaySubModels.md, docs/xLights-SubModel-Export-Spec.md
 
 # Should keep
-generateEEPROM
+generateEEPROM: docs/samples/eeproms/Makefile
