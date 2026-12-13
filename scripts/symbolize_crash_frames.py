@@ -14,6 +14,14 @@ already carries line numbers. Output is a separate file so that existing
 parsers of fppd_crash.log are untouched.
 
 Usage: symbolize_crash_frames.py <crash-log> <output>
+       symbolize_crash_frames.py --stack <crash-context-log> <output>
+
+The --stack form resolves the crash context's "code addresses on stack"
+section instead: every word above the faulting sp that points into code.
+Those are candidate callers, and the only record of the caller when the crash
+is in code the unwinder cannot walk (libarmmem's memcpy). Function names and
+source lines only, so the output ships at every share level, as the context
+file itself does.
 """
 
 import os
@@ -63,6 +71,44 @@ def parse_sections(path):
     except OSError:
         return [], []
     return frames, maps
+
+
+STACK_RE = re.compile(r'^sp\+0x([0-9a-fA-F]+): 0x([0-9a-fA-F]+) ')
+MAX_STACK_ENTRIES = 48
+
+
+def parse_stack_section(path):
+    """(sp offset, value) for each line of the stack section, and the module
+    map, from fppd_crash_context.log."""
+    entries, maps, section = [], [], None
+    try:
+        with open(path, 'r', errors='replace') as f:
+            for line in f:
+                if line.startswith('=== '):
+                    if line.startswith('=== code addresses on stack'):
+                        section = 'stack'
+                    elif line.startswith('=== module map'):
+                        section = 'maps'
+                    else:
+                        section = None
+                    continue
+                line = line.rstrip('\n')
+                if section == 'stack':
+                    m = STACK_RE.match(line)
+                    if m and len(entries) < MAX_STACK_ENTRIES:
+                        entries.append((int(m.group(1), 16), int(m.group(2), 16)))
+                elif section == 'maps':
+                    m = MAP_RE.match(line)
+                    if m:
+                        maps.append({
+                            'start': int(m.group(1), 16),
+                            'end': int(m.group(2), 16),
+                            'perms': m.group(3),
+                            'path': m.group(5),
+                        })
+    except OSError:
+        return [], []
+    return entries, maps
 
 
 def load_bases(maps):
@@ -125,7 +171,68 @@ def addr2line(path, offsets):
     return results
 
 
+def resolve_addresses(addrs, maps, return_addresses):
+    """[(path, off, fn, loc)] for each address. A return address is looked up
+    one byte back, so it names the call rather than the instruction after it."""
+    bases = load_bases(maps)
+    etypes = {}
+    resolved = [None] * len(addrs)
+    batches = {}
+    for i, addr in enumerate(addrs):
+        m = module_for(addr, maps)
+        if not m:
+            resolved[i] = (None, None, '??', '??:0')
+            continue
+        path = m['path']
+        if path not in etypes:
+            etypes[path] = elf_type(path)
+        lookup = addr - 1 if return_addresses[i] else addr
+        off = lookup if etypes[path] == ET_EXEC else lookup - bases[path]
+        if off < 0:
+            resolved[i] = (path, None, '??', '??:0')
+            continue
+        batches.setdefault(path, []).append((i, off))
+    for path, items in batches.items():
+        if not os.path.exists(path):
+            for i, off in items:
+                resolved[i] = (path, off, '??', '(binary not present)')
+            continue
+        got = addr2line(path, sorted({o for _, o in items}))
+        for i, off in items:
+            fn, loc = got.get(off, ('??', '??:0'))
+            resolved[i] = (path, off, fn, loc)
+    return resolved
+
+
+def main_stack(context_log, out_path):
+    entries, maps = parse_stack_section(context_log)
+    if not entries or not maps:
+        # No stack section (an older fppd), or nothing on it.
+        return 0
+    # Every candidate is a return address if it is anything: the pc is not
+    # in this list.
+    resolved = resolve_addresses([v for _, v in entries], maps, [True] * len(entries))
+    known = sum(1 for r in resolved if r[2] not in ('??', ''))
+    try:
+        with open(out_path, 'w') as f:
+            f.write('=== stack code addresses, resolved on-device ===\n')
+            f.write('%d of %d resolved to a function.\n' % (known, len(entries)))
+            f.write('Candidate callers, nearest the fault first. Stale return addresses\n'
+                    'from earlier calls are on the stack too: not every line is a live frame.\n\n')
+            for (spoff, value), (path, off, fn, loc) in zip(entries, resolved):
+                where = '%s+0x%x' % (os.path.basename(path), off) if path and off is not None \
+                    else (os.path.basename(path) if path else '<unmapped>')
+                f.write('sp+0x%x 0x%x %s %s\n' % (spoff, value, where, fn or '??'))
+                if loc and loc not in ('??:0', '??'):
+                    f.write('        at %s\n' % loc)
+    except OSError:
+        return 1
+    return 0
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == '--stack':
+        return main_stack(sys.argv[2], sys.argv[3])
     if len(sys.argv) != 3:
         sys.stderr.write(__doc__)
         return 2

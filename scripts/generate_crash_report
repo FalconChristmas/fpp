@@ -430,6 +430,18 @@ fi
 # identifiers. It ships further down, at the same level as logs/fppd.log.
 cp "$CRASH_TMP"/fppd_crash_context.log "$TEMP_DIR/" 2>/dev/null || true
 
+# The context's "code addresses on stack" section, resolved to function names
+# on the box like the frames above. It names the caller of a crash the
+# unwinder cannot walk out of (libarmmem's memcpy). Function names and source
+# lines of our own and system code, so every level. Never allowed to fail the
+# report.
+if [ -f "$CRASH_TMP"/fppd_crash_context.log ] && [ -x "$FPPDIR"/scripts/symbolize_crash_frames.py ]; then
+    TIMEOUT=$(command -v timeout)
+    ${TIMEOUT:+$TIMEOUT -k 5 60} "$FPPDIR"/scripts/symbolize_crash_frames.py --stack \
+        "$CRASH_TMP"/fppd_crash_context.log "$TEMP_DIR/fppd_crash_stack.log" >/dev/null 2>&1 || true
+    [ -s "$TEMP_DIR/fppd_crash_stack.log" ] || rm -f "$TEMP_DIR/fppd_crash_stack.log"
+fi
+
 # Whether the files in that map are what their packages shipped, and whether
 # the code fppd ran at the fault is what the file on disk holds -- see the
 # header of crash_module_integrity.py. A damaged or replaced library otherwise
