@@ -246,7 +246,7 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 												class="fas fa-gauge-high"></i></span></th>
 									<th aria-label='Monitor controller'>Monitor <span data-bs-toggle='tooltip'
 											data-bs-html='true' data-bs-placement='auto'
-											data-bs-title='Monitor incoming data for this controller/universe. Useful for debugging and verifying that data is being received.'><i
+											data-bs-title='Check this controller is reachable: FPP pings it every 15 seconds, and if it stops answering (and does not answer a web request either) FPP stops sending to it and shows a warning until it answers again. Turn this off for a controller that does not answer ping, so it is always sent data.'><i
 												class="fas fa-eye"></i></span></th>
 									<th aria-label='Suppress Duplicate network packets'>DeDup <span
 											data-bs-toggle='tooltip' data-bs-html='true' data-bs-placement='auto'
