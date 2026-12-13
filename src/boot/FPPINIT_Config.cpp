@@ -1147,46 +1147,50 @@ static bool anyPluginsInstalled() {
     return false;
 }
 
-// FPP 10 changed the default MultiSync send method from Multicast to
-// Unicast-to-known-remotes for fresh installs (see www/settings.json's
-// MultiSyncUnicast "default": 1). An FPPOS reflash replaces /opt/fpp
-// (settings.json included) but preserves /home/fpp/media/settings from the
-// prior install untouched -- so an existing multisync user who never
-// explicitly recorded a send method (multicast was implicit/default before
-// unicast existed) would otherwise silently flip to unicast the moment this
-// new code boots. Pin them to their historical multicast behavior instead.
-// (Fresh installs and normal in-place `fpp upgrade`s are handled separately,
-// by upgrade/122/upgrade.sh via the version-gated upgrade_config path.)
-static void migrateMultiSyncDefaultToMulticast() {
-    if (getRawSettingInt("MultiSyncEnabled", 0) != 1) {
+// The legacy fppMode "master" counts as MultiSync on: fppd's
+// migrateLegacyFppMode() converts it only after these migrations have run.
+static bool multiSyncWasEnabled() {
+    if (getRawSettingInt("MultiSyncEnabled", 0) == 1) {
+        return true;
+    }
+    std::string mode;
+    return getRawSetting("fppMode", mode) && mode == "master";
+}
+
+// FPP 9 defaulted MultiSyncMulticast to 1, so a box that never wrote the key
+// was sending multicast; FPP 10 has no default, so write the 1 down.  An
+// explicit 0 (unticked) stays: this used to test "!= 1" and re-ticked it on
+// every FPPOS upgrade (#3242).  Twin of upgrade/122/upgrade.sh.
+static void migrateMultiSyncMulticast() {
+    if (!multiSyncWasEnabled()) {
         return;
     }
-
-    // No send method recorded at all -> the user was relying on the pre-FPP-10
-    // implicit multicast behavior.  Make it explicit.
-    if (getRawSettingInt("MultiSyncMulticast", 0) != 1 &&
+    std::string multicast;
+    if (!getRawSetting("MultiSyncMulticast", multicast) &&
         getRawSettingInt("MultiSyncBroadcast", 0) != 1 &&
         getRawSettingInt("MultiSyncUnicast", 0) != 1) {
         setRawSetting("MultiSyncMulticast", "1");
     }
+}
 
-    // Pin MultiSyncUnicast off whenever the key is simply ABSENT, independent of
-    // what the other two are set to.  This must not be folded into the branch
-    // above: a user who had explicitly chosen multicast or broadcast skips that
-    // branch entirely, so the key stayed absent -- and an absent key is not
-    // neutral.  It resolves differently depending on who is asking:
-    //
-    //   www/common.php IfSettingEqualPrint() -> settings.json "default": 1
-    //   src/settings.cpp LoadSettingsInfo()  -> settings.json "default": 1
-    //   getRawSettingInt() (right here)      -> 0, the file is read directly
-    //
-    // So an upgraded box would show "Send MultiSync to ALL KNOWN remotes via
-    // Unicast" ticked in the UI *and* have fppd genuinely unicast to every
-    // remote, on top of whatever method the user actually chose -- while this
-    // migration, reading raw, saw nothing wrong.  Writing the key makes all
-    // three readers agree.
-    //
-    // Only absence is corrected: an explicit 0 or 1 is the user's own choice.
+// Twin of upgrade/132/upgrade.sh.  Pin MultiSyncUnicast off whenever the key
+// is simply ABSENT, independent of what the other two are set to: an absent
+// key is not neutral.  It resolves differently depending on who is asking:
+//
+//   www/common.php IfSettingEqualPrint() -> settings.json "default": 1
+//   src/settings.cpp LoadSettingsInfo()  -> settings.json "default": 1
+//   getRawSettingInt() (right here)      -> 0, the file is read directly
+//
+// So an upgraded box would show "Send MultiSync to ALL KNOWN remotes via
+// Unicast" ticked in the UI *and* have fppd genuinely unicast to every
+// remote, on top of whatever method the user actually chose.  Writing the key
+// makes all three readers agree.
+//
+// Only absence is corrected: an explicit 0 or 1 is the user's own choice.
+static void migrateMultiSyncUnicast() {
+    if (!multiSyncWasEnabled()) {
+        return;
+    }
     std::string existing;
     if (!getRawSetting("MultiSyncUnicast", existing)) {
         setRawSetting("MultiSyncUnicast", "0");
@@ -1319,18 +1323,67 @@ void migrateRemoteCommands() {
 // rest: the OS and the plugins built for it are still this box's.
 static const char* FPP_RESTORED_MARKER = "/fpp_restored";
 
-// Config-state migrations that must survive an FPPOS reflash, gated on the
-// same /fppos_upgraded marker as checkInstallPackages() (touched by
-// upgradeOS-part2.sh, which is always sourced from the target image being
-// flashed -- see the note in upgradeOS-part1.sh -- so this runs with current
-// code regardless of how old the box being upgraded was). Unlike
-// checkInstallPackages(), this does NOT unlink /fppos_upgraded itself: package
-// installs may still be retrying (e.g. no network yet), and each migration
-// here is written to be safely idempotent, so simply re-running on a later
-// boot is harmless. Add future OS-upgrade-surviving config migrations here.
+// A reflash replaces /etc/fpp/config_version, so upgrade/<n> scripts the box
+// had not run never run; each that changes settings has a twin here.  This
+// runs again on every boot until checkInstallPackages() removes the markers,
+// so each migration must be safe to repeat.
+//
+// upgradeOS-part2.sh writes the replaced system's config version into
+// /fppos_upgraded.  Unknown (-1) for a blank marker (an older image) or a
+// restore.
+struct MigrationSource {
+    bool reflashed = false;
+    bool restored = false;
+    int prevConfigVersion = -1;
+};
+
+static MigrationSource migrationSource() {
+    MigrationSource src;
+    src.reflashed = FileExists("/fppos_upgraded");
+    src.restored = FileExists(FPP_RESTORED_MARKER);
+    if (src.reflashed) {
+        std::string v = GetFileContents("/fppos_upgraded");
+        size_t end = 0;
+        while (end < v.size() && end < 9 && std::isdigit((unsigned char)v[end])) {
+            end++;
+        }
+        if (end > 0) {
+            src.prevConfigVersion = std::stoi(v.substr(0, end));
+        }
+    }
+    return src;
+}
+
+// True when the settings predate upgrade/<twin>.  A restore always does: the
+// backup could be from any release.  A blank marker never does: that older
+// image's fppinit already ran them.
+static bool fromBefore(const MigrationSource& src, int twin) {
+    if (src.restored) {
+        return true;
+    }
+    return src.prevConfigVersion >= 0 && src.prevConfigVersion < twin;
+}
+
+// Add future reflash-surviving config migrations here, each gated on
+// fromBefore(src, <its upgrade/ twin>) or src.reflashed / src.restored.
 void checkConfigMigrations() {
-    if (FileExists("/fppos_upgraded") || FileExists(FPP_RESTORED_MARKER)) {
-        migrateMultiSyncDefaultToMulticast();
+    MigrationSource src = migrationSource();
+    if (!src.reflashed && !src.restored) {
+        return;
+    }
+    if (src.restored) {
+        printf("FPP - Config migrations: restored settings, all run\n");
+    } else if (src.prevConfigVersion >= 0) {
+        printf("FPP - Config migrations: settings from config version %d\n", src.prevConfigVersion);
+    } else {
+        printf("FPP - Config migrations: previous config version unknown (blank OS upgrade marker), version-gated ones skipped\n");
+    }
+
+    if (fromBefore(src, 122)) {
+        migrateMultiSyncMulticast();
+    }
+    if (fromBefore(src, 132)) {
+        migrateMultiSyncUnicast();
     }
 }
 

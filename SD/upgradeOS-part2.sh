@@ -261,6 +261,16 @@ if [ -f mnt/etc/fpp/fpp_uuid ]; then
     cp -a mnt/etc/fpp/fpp_uuid tmp/etc/fpp
 fi
 
+# The replaced system's config version, for fppinit's checkConfigMigrations():
+# the rsync below overwrites /etc/fpp/config_version.  None at all is older
+# than any of them: 0.
+PREV_CFGVERSION=0
+if [ -f mnt/etc/fpp/config_version ]; then
+    PREV_CFGVERSION=$(grep -o '[0-9]\+' mnt/etc/fpp/config_version | head -n1)
+    PREV_CFGVERSION=${PREV_CFGVERSION:-0}
+fi
+echo "Previous config version: ${PREV_CFGVERSION}"
+
 # --- Reconcile fpp uid/gid with the incoming image --------------------------
 # The fpp user's uid/gid has not been consistent across FPP's history (500 on
 # older installs/images, 1000 since commit f8f2f1408 for Trixie compatibility).
@@ -514,8 +524,9 @@ fi
 echo "Resetting ownership of files in /home/fpp"
 chown -R fpp:fpp mnt/home/fpp
 
-# create a file in root to detect that we just did an FPPOS Upgrade
-touch mnt/fppos_upgraded
+# create a file in root to detect that we just did an FPPOS Upgrade, holding
+# the config version saved above
+echo "${PREV_CFGVERSION}" > mnt/fppos_upgraded
 
 # Old images shipped a first-boot unit that regenerated the host keys; with the
 # keys restored above it must not run. Gate on the key types OpenSSH actually

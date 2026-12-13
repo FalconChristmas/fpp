@@ -32,9 +32,12 @@
 # and is left alone, so this is safe to re-run and safe for anyone who has
 # deliberately turned unicast-to-all on.
 #
+# fppMode "master" counts as MultiSync on: fppd converts it only after this
+# runs.
+#
 # The FPPOS-reflash path does not run these scripts; it is covered by
-# migrateMultiSyncDefaultToMulticast() in src/boot/FPPINIT_Config.cpp, which
-# carries the same logic. Keep the two in step.
+# migrateMultiSyncUnicast() in src/boot/FPPINIT_Config.cpp, which carries the
+# same logic. Keep the two in step.
 #####################################
 
 BINDIR=$(cd $(dirname $0) && pwd)
@@ -42,7 +45,7 @@ BINDIR=$(cd $(dirname $0) && pwd)
 
 echo "FPP - Upgrade 132: Pin MultiSyncUnicast off where it was never recorded"
 
-if [ "$(getSetting MultiSyncEnabled)" != "1" ]; then
+if [ "$(getSetting MultiSyncEnabled)" != "1" ] && [ "$(getSetting fppMode)" != "master" ]; then
     exit 0
 fi
 
