@@ -39,3 +39,17 @@
 // so it says fed and lets the pipeline try, which is what every release before
 // this one did unconditionally.
 bool PipeWireGraphFeedsNode(const std::string& nodeName);
+
+// Shortest buffer to hand a pipewiresink that plays network audio into FPP's
+// graph.
+//
+// pipewiresink copies every incoming buffer into one of only 8 pool buffers
+// and blocks when they are all queued.  The graph takes one quantum per cycle
+// from whatever is queued, so 8 buffers have to hold more than a quantum or the
+// node underruns every cycle.  Straight out of an RTP depayloader they are one
+// packet each, and at AES67's default 1 ms that is 8 ms against a 23 ms quantum
+// (1024 at 44.1 kHz): measured 469 underruns in 15 s, against 1 once the audio
+// is re-blocked to this size.  4 ms packets got away with it at that quantum
+// but not at the 2048 maximum the graph allows, where 4 and 5 ms blocks
+// underran ~12 times a second and 10 ms still ran clean.
+constexpr int PIPEWIRESINK_MIN_BLOCK_MS = 10;

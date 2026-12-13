@@ -3930,6 +3930,7 @@ bool AES67Manager::CreateRecvPipeline(const AES67Instance& inst) {
     //   ! rtpjitterbuffer latency=<ms>
     //   ! rtpL24depay
     //   ! audioconvert
+    //   ! audiobuffersplit output-buffer-duration=<PIPEWIRESINK_MIN_BLOCK_MS>
     //   ! pipewiresink target-object=<node>
     //     stream-properties="props,media.class=Audio/Source,node.name=<node>"
 
@@ -3948,6 +3949,10 @@ bool AES67Manager::CreateRecvPipeline(const AES67Instance& inst) {
         << "! rtpjitterbuffer latency=" << inst.latency << " "
         << "! rtpL24depay "
         << "! audioconvert "
+        // Re-block the packets: one 1 ms packet per pipewiresink buffer
+        // underruns the graph every cycle.  See PIPEWIRESINK_MIN_BLOCK_MS.
+        << "! audiobuffersplit output-buffer-duration="
+        << PIPEWIRESINK_MIN_BLOCK_MS << "/1000 "
         << "! pipewiresink name=pwsink";
 
     std::string pipelineStr = oss.str();
