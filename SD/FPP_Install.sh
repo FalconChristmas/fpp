@@ -67,7 +67,7 @@ FPPBRANCH=${FPPBRANCH:-"master"}
 # user-supplied --os-version so the .img / .fppos filenames match what's
 # baked into the image itself).
 FPPIMAGEVER=${FPPIMAGEVER:-"2026-09"}
-FPPCFGVER="168"
+FPPCFGVER="169"
 FPPPLATFORM="UNKNOWN"
 FPPDIR=/opt/fpp
 FPPUSER=fpp
@@ -2516,6 +2516,8 @@ finalize_image_services() {
     # A configured WiFi adapter that is missing must not stall boot (upgrade 152)
     mkdir -p "/etc/systemd/system/wpa_supplicant@.service.d"
     cp "/opt/fpp/etc/systemd/wpa_supplicant@.service.d/fpp-missing-adapter.conf" "/etc/systemd/system/wpa_supplicant@.service.d/"
+    # A reload of the WiFi client must not kill it (upgrade 169)
+    cp "/opt/fpp/etc/systemd/wpa_supplicant@.service.d/fpp-safe-reload.conf" "/etc/systemd/system/wpa_supplicant@.service.d/"
     cp /opt/fpp/etc/udev/rules.d/80-fpp-wpa-supplicant.rules /etc/udev/rules.d/
 }
 
