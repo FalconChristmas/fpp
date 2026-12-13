@@ -3,14 +3,19 @@
 /*
  * genXlightsSubmodels.php
  *
- * Bridge converter: parse an xLights rgbeffects xml export plus FPP's
+ * Fallback converter: parse an xLights rgbeffects xml export plus FPP's
  * model-overlays.json and emit config/xlights-submodels.json, the digested
  * file fppd consumes lazily.  See docs/PixelOverlaySubModels.md.
  *
  * This runs OFF the daemon (CLI/PHP) so the multi-MB xml is never parsed by
- * fppd.  Long term xLights FPP Connect produces xlights-submodels.json
- * directly (see docs/xLights-SubModel-Export-Spec.md) and this script is only
- * the bridge.
+ * fppd.  xLights 2026.18+ FPP Connect uploads xlights-submodels.json itself
+ * (Models: All or Local; see docs/xLights-SubModel-Export-Spec.md), so this
+ * script is only needed for older xLights.  The xLights version is more
+ * accurate: per the xLights commit, this script lights mirror-image pixels on
+ * models wired from their far end (not reproduced here).
+ *
+ * The default xml path is config/xlights_rgbeffects.xml; an uploaded file
+ * lands in upload/, so pass its path as the first argument.
  *
  * Usage:
  *   genXlightsSubmodels.php [rgbeffects.xml] [model-overlays.json] [out.json]
