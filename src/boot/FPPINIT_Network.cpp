@@ -664,7 +664,10 @@ void setupNetwork(bool fullReload) {
         execbg("/usr/bin/systemctl reload-or-restart systemd-networkd.service &");
         if (hostapd) {
             unblockWifi();
-            execbg("/usr/bin/systemctl reload-or-restart hostapd.service &");
+            // --no-block, not "&": the job is queued before this returns, so
+            // the start in maybeEnableTethering() that follows merges into it
+            // instead of landing on a half-started hostapd.
+            exec("/usr/bin/systemctl --no-block reload-or-restart hostapd.service");
         }
         if (fullReload && localFullReload) {
             exec("/usr/bin/systemctl daemon-reload");
@@ -1628,8 +1631,18 @@ void maybeEnableTethering() {
         }
     }
     if (te == 1) {
+        // Start the AP only as far as something changed. With tethering
+        // Enabled, setupNetwork() has just written these same files and
+        // started hostapd; a second restart about 0.2s later caught it
+        // mid-start ("SET SSID error -512") and left a brcmfmac radio unable
+        // to start an AP again until a reboot. At boot it also blipped an AP
+        // systemd had already started.
+        bool changed = false;
         std::string c = CreateHostAPDConfig(tetherInterface);
-        PutFileContents("/etc/hostapd/hostapd.conf", c);
+        if (!FileExists("/etc/hostapd/hostapd.conf") || GetFileContents("/etc/hostapd/hostapd.conf") != c) {
+            PutFileContents("/etc/hostapd/hostapd.conf", c);
+            changed = true;
+        }
 
         // Remove wpa_supplicant config if it exists (switching from client to AP mode)
         std::string wpaConfig = "/etc/wpa_supplicant/wpa_supplicant-" + tetherInterface + ".conf";
@@ -1648,11 +1661,25 @@ void maybeEnableTethering() {
                                                "DHCPServer=yes\n\n");
 
         AppendTetherDHCPServerSection(content, tetherInterface);
-        PutFileContents("/etc/systemd/network/10-" + tetherInterface + ".network", content);
+        // With tethering Enabled the .network file is setupNetwork()'s, built
+        // from the interface config (its DNS, lease pool); rewriting it here
+        // made every network setup after the first see a change and restart
+        // the AP again. Only write one that is missing.
+        const std::string networkFile = "/etc/systemd/network/10-" + tetherInterface + ".network";
+        if (fallback ? (!FileExists(networkFile) || GetFileContents(networkFile) != content) : !FileExists(networkFile)) {
+            PutFileContents(networkFile, content);
+            unblockWifi();
+            exec("/usr/bin/systemctl reload-or-restart systemd-networkd.service");
+            changed = true;
+        }
         unblockWifi();
-        exec("/usr/bin/systemctl reload-or-restart systemd-networkd.service");
-        unblockWifi();
-        exec("/usr/bin/systemctl reload-or-restart hostapd.service");
+        if (changed) {
+            exec("/usr/bin/systemctl reload-or-restart hostapd.service");
+        } else {
+            // Running already, or a start is queued: this is then a no-op or
+            // merges with that job. Only a hostapd that is down gets started.
+            exec("/usr/bin/systemctl --no-block start hostapd.service");
+        }
         // Only the boot-time symlink is wanted here. Plain "enable" also syncs
         // hostapd's SysV init script through update-rc.d and then reloads the
         // manager: measured 4.75s on a PocketBeagle2 even when already enabled,
