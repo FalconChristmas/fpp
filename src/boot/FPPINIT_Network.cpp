@@ -617,7 +617,14 @@ void setupNetwork(bool fullReload) {
             if (startsWith(ftc, "/etc/wpa_supplicant/")) {
                 std::string intf = ftc.substr(ftc.find("-") + 1);
                 intf = intf.substr(0, intf.find("."));
-                execbg("/usr/bin/systemctl disable wpa_supplicant@" + intf + ".service &");
+                // Stopped as well as disabled: a Wi-Fi client left running
+                // keeps the config it read and joins its network again, taking
+                // the radio from the access point started below (tethering
+                // turned on, or the interface's client config removed).
+                // Bounded, as the hostapd stop below is.
+                std::string unit = ShellSingleQuote("wpa_supplicant@" + intf + ".service");
+                exec("/usr/bin/timeout 10 /usr/bin/systemctl stop " + unit);
+                execbg("/usr/bin/systemctl disable " + unit + " &");
             }
         }
     }
