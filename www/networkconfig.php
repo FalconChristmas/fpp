@@ -1331,7 +1331,8 @@
                 if (data.CurrentLeases) {
                     for (var ip in data.CurrentLeases) {
                         var mac = data.CurrentLeases[ip];
-                        var tr = "<tr><td><input type='checkbox' class='static_enabled'></td>";
+                        // No MAC known for this client yet: it can't be made static.
+                        var tr = "<tr><td><input type='checkbox' class='static_enabled'" + (mac ? "" : " disabled title='MAC address unknown'") + "></td>";
                         tr += "<td><input type='text' class='static_ip' value='" + $('<span/>').text(ip).html() + "' size='16'></td>";
                         tr += "<td><input type='hidden' class='static_mac' value='" + $('<span/>').text(mac).html() + "'/>" + $('<span/>').text(mac).html() + "</td></tr>";
                         contentDiv.find('#staticLeasesTable_' + safeName + ' > tbody').append(tr);

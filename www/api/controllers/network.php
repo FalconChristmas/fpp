@@ -1133,7 +1133,7 @@ function network_get_interface()
     $interface = params('interface');
 
     // Same validation as network_delete_interface() below: the value reaches
-    // shells (ip/iw/networkctl/arp, sudo fppinit) and config file paths, so it
+    // shells (ip/iw/busctl, sudo fppinit) and config file paths, so it
     // must be a plausible kernel name. IFNAMSIZ-1 chars, no '/' and no leading
     // '.'/'-', so it can neither escape configDirectory nor become an option.
     // Deliberately NOT restricted to currently-present interfaces (unlike the
@@ -1226,31 +1226,27 @@ function network_get_interface()
             fclose($handle);
         }
 
-        $out = shell_exec("networkctl --no-legend -l -n 0 status " . escapeshellarg($interface));
-        $lines = explode("\n", trim($out));
-        $inLeases = false;
+        // The DHCP server's leases from systemd-networkd over D-Bus (what
+        // networkctl shows). Each is [family, client ID, address, gateway,
+        // chaddr, expiry]; chaddr starts with the client's MAC whatever kind of
+        // client ID it sends, and needs no ARP entry.
         $result["CurrentLeases"] = array();
-        foreach ($lines as $line) {
-            $line = trim($line);
-            //echo $line . "\n";
-
-            if (!$inLeases && str_starts_with($line, "Offered DHCP leases")) {
-                $inLeases = true;
-                $line = trim(substr($line, 20));
-            }
-            if ($inLeases) {
-                $pos = strpos($line, "(to ");
-                if ($pos === false) {
-                    $inLeases = false;
-                } else {
-                    $ip = trim(substr($line, 0, $pos));
-
-                    // $ip is parsed out of networkctl output (DHCP-provided data),
-                    // so quote it rather than trusting it to be a plain address.
-                    $mac = trim(shell_exec("arp -a  " . escapeshellarg($ip) . " | awk '{print $4;}'"));
-                    if (!isset($result["StaticLeases"][$ip]) || $result["StaticLeases"][$ip] != $mac) {
-                        $result["CurrentLeases"][$ip] = $mac;
-                    }
+        $ifindex = intval(@file_get_contents("/sys/class/net/" . $interface . "/ifindex"));
+        if ($ifindex > 0) {
+            $out = shell_exec("busctl --timeout=3 --json=short get-property org.freedesktop.network1 " .
+                escapeshellarg("/org/freedesktop/network1/link/_3" . $ifindex) .
+                " org.freedesktop.network1.DHCPServer Leases 2>/dev/null");
+            $leases = json_decode((string) $out, true);
+            foreach ((is_array($leases) && is_array($leases["data"] ?? null)) ? $leases["data"] : array() as $lease) {
+                if (!is_array($lease) || !is_array($lease[2] ?? null) || count($lease[2]) != 4 ||
+                    !is_array($lease[4] ?? null) || count($lease[4]) < 6) {
+                    continue;
+                }
+                $ip = implode(".", array_map(fn($b) => intval($b) & 0xff, $lease[2]));
+                $hw = array_map(fn($b) => intval($b) & 0xff, array_slice($lease[4], 0, 6));
+                $mac = array_sum($hw) ? vsprintf("%02x:%02x:%02x:%02x:%02x:%02x", $hw) : "";
+                if (!isset($result["StaticLeases"][$ip]) || $result["StaticLeases"][$ip] != $mac) {
+                    $result["CurrentLeases"][$ip] = $mac;
                 }
             }
         }
