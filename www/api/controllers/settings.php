@@ -468,6 +468,9 @@ function GetSettings()
     if (fppSendFileCacheValidators($file)) {
         return '';
     }
+    // Returned as the file's own text, not decoded and encoded again, so it
+    // needs its type set here: a plain string goes out as text/html.
+    header('Content-Type: application/json; charset=utf-8');
     return file_get_contents($file);
 }
 

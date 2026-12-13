@@ -2023,7 +2023,7 @@ function GetOSPackageInfo()
     if (!$output || strpos($output, 'E:') === 0) {
         // Return error if apt-cache output is empty or contains an error
         error_log("Package '$packageName' not found or invalid: $output");
-        return json_encode(['error' => "Package '$packageName' not found or no information available."]);
+        return json(['error' => "Package '$packageName' not found or no information available."]);
     }
 
     // Check installation status using dpkg-query
@@ -2044,7 +2044,7 @@ function GetOSPackageInfo()
         }
     }
 
-    return json_encode([
+    return json([
         'Description' => $description,
         'Depends' => $depends,
         'Installed' => $isInstalled
@@ -2070,11 +2070,11 @@ function SkipBootDelay()
     $skipFile = $settings['mediaDirectory'] . '/tmp/boot_delay_skip';
 
     if (!file_exists($bootDelayFile)) {
-        return json_encode(['status' => 'error', 'message' => 'No boot delay in progress']);
+        return json(['status' => 'error', 'message' => 'No boot delay in progress']);
     }
 
     // Create skip flag file that FPPINIT will check for
     file_put_contents($skipFile, '1');
 
-    return json_encode(['status' => 'OK', 'message' => 'Boot delay skip requested']);
+    return json(['status' => 'OK', 'message' => 'Boot delay skip requested']);
 }
