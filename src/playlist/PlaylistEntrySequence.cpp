@@ -128,9 +128,19 @@ int PlaylistEntrySequence::Process(void) {
         Events::Publish("playlist/sequence/secondsTotal", "");
     } else if (m_adjustTiming) {
         long long now = SeqMonotonicMS();
-        int total = (now - m_startTme);
-        int frame = total / sequence->GetSeqStepTime();
-        CalculateNewChannelOutputDelayForFrame(frame);
+        if (MasterPositionUpdatedWithin(1000)) {
+            // Something else is setting the position - a plugin following
+            // timecode.  Two clocks would fight: each of this entry's
+            // corrections undid the other's jump, and the lights held one
+            // frame.  Follow the frames instead, and keep the start time moving
+            // with them, so that when the outside position stops the sequence
+            // carries on from where it is rather than snapping back.
+            m_startTme = now - (long long)channelOutputFrame * sequence->GetSeqStepTime();
+        } else {
+            int total = (now - m_startTme);
+            int frame = total / sequence->GetSeqStepTime();
+            CalculateNewChannelOutputDelayForFrame(frame);
+        }
     }
 
     return PlaylistEntryBase::Process();

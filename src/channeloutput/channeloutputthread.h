@@ -80,6 +80,10 @@ void UpdateMasterPosition(int frameNumber);
 // framePosition is where the master is in frames, fractions included (a
 // remoteOffset that is not a whole number of frames); frameNumber is it rounded.
 void UpdateMasterPosition(int frameNumber, double framePosition);
+// True when UpdateMasterPosition() ran within the last withinMS.  In player
+// mode nothing in fppd calls it - sync packets are only taken by remotes - so
+// this means a plugin (one following timecode, say) is setting the position.
+bool MasterPositionUpdatedWithin(int withinMS);
 void CalculateNewChannelOutputDelay(float mediaPosition);
 // The media clock the sequence follows runs at `rate` times the system clock's
 // pace; call it with each position update.  Frames go out at that pace.

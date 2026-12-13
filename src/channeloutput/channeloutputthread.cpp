@@ -795,8 +795,13 @@ static double masterFrameUs = 0.0;
 /*
  * Reset the master frames played position
  */
+// GetMonotonicTimeMicros() of the last UpdateMasterPosition(), 0 for none
+// since the last reset.
+static std::atomic<long long> masterPositionAtUs{ 0 };
+
 void ResetMasterPosition(void) {
     MasterFramesPlayed = -1;
+    masterPositionAtUs = 0;
     std::unique_lock<std::mutex> l(masterEpochLock);
     masterEpochs.clear();
 }
@@ -843,6 +848,7 @@ void UpdateMasterPosition(int frameNumber) {
 
 void UpdateMasterPosition(int frameNumber, double framePosition) {
     MasterFramesPlayed = frameNumber;
+    masterPositionAtUs = GetMonotonicTimeMicros();
     // The master sends frame F's sync packet just before it puts F on the
     // wire, so F goes out there about when the packet arrives (the earliest
     // arrival of the last few, MasterFrame0()).  The frame this thread sends
@@ -943,6 +949,11 @@ void CalculateNewChannelOutputDelay(float mediaPosition) {
 /*
  * Calculate the new sync offset based on a desired frame number
  */
+bool MasterPositionUpdatedWithin(int withinMS) {
+    const long long at = masterPositionAtUs;
+    return at != 0 && (GetMonotonicTimeMicros() - at) < (long long)withinMS * 1000;
+}
+
 void CalculateNewChannelOutputDelayForFrame(int expectedFramesSent) {
     AdjustForFrame(expectedFramesSent, false);
 }
