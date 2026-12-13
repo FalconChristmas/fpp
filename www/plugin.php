@@ -252,33 +252,38 @@ if (!isset($_GET['plugin'])) {
         $filename = basename($file);
         $file_extension = strtolower(substr(strrchr($filename, "."), 1));
 
-        switch ($file_extension) {
-            case "gif":
-                $ctype = "image/gif;";
-                break;
-            case "png":
-                $ctype = "image/png;";
-                break;
-            case "svg":
-                $ctype = "image/svg;";
-                break;
-            case "jpeg":
-            case "jpg":
-                $ctype = "image/jpg;";
-                break;
-            case "js":
-                $ctype = "text/javascript;";
-                break;
-            case "json":
-                $ctype = "application/json;";
-                break;
-            case "css":
-                $ctype = "text/css;";
-                break;
-            default:
-                $ctype = "text/plain;";
-                break;
-        }
+        // The type a browser needs for each kind of file a plugin serves.
+        // Apache sends "X-Content-Type-Options: nosniff", so the browser
+        // takes this at its word: an SVG must be image/svg+xml to be drawn,
+        // and a script or stylesheet sent as anything else is refused.
+        $types = array(
+            "gif" => "image/gif",
+            "png" => "image/png",
+            "svg" => "image/svg+xml",
+            "jpeg" => "image/jpeg",
+            "jpg" => "image/jpeg",
+            "webp" => "image/webp",
+            "ico" => "image/x-icon",
+            "js" => "text/javascript",
+            "mjs" => "text/javascript",
+            "json" => "application/json",
+            "map" => "application/json",
+            "css" => "text/css",
+            "html" => "text/html; charset=UTF-8",
+            "htm" => "text/html; charset=UTF-8",
+            "xml" => "application/xml",
+            "woff" => "font/woff",
+            "woff2" => "font/woff2",
+            "ttf" => "font/ttf",
+            "otf" => "font/otf",
+            "mp3" => "audio/mpeg",
+            "ogg" => "audio/ogg",
+            "wav" => "audio/wav",
+            "mp4" => "video/mp4",
+            "webm" => "video/webm",
+            "pdf" => "application/pdf",
+        );
+        $ctype = isset($types[$file_extension]) ? $types[$file_extension] : "text/plain";
 
         header('Content-type: ' . $ctype);
 
