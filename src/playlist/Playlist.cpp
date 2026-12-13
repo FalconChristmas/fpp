@@ -2130,6 +2130,15 @@ void Playlist::ProcessMedia(void) {
  */
 void Playlist::SetIdle(bool exit) {
     PlaylistTransitionGuard guard;
+    // What the "stop" callback tells plugins stopped: taken before the status
+    // goes idle (GetInfo() blanks the name, description and size of an idle
+    // playlist) and before Cleanup() resets the section and position, or
+    // every plugin was told that an unnamed playlist stopped at item 0 of
+    // section "New".
+    Json::Value stoppedInfo = GetInfo();
+    stoppedInfo["currentState"] = PlaylistStatusToString(FPP_STATUS_IDLE);
+    std::string stoppedSection = m_currentSectionStr;
+    int stoppedPosition = m_sectionPosition;
     m_status = FPP_STATUS_IDLE;
 
     std::map<std::string, std::string> keywords;
@@ -2174,8 +2183,8 @@ void Playlist::SetIdle(bool exit) {
     // that starts another playlist used to run here, mid-SetIdle — the rest
     // of this function then continued tearing down state the preset's Play()
     // had just replaced, and the trailing "idle" publishes lied about the
-    // actual (playing) state.  The "stop" callback snapshot keeps the OLD
-    // playlist's info, which is what the plugin is being told stopped.
+    // actual (playing) state.  The "stop" callback carries the snapshot taken
+    // at the top, of the playlist the plugin is being told stopped.
     if (!keywords.empty()) {
         if (CommandManager::INSTANCE.HasPreset("PLAYLIST_STOPPED")) {
             QueuePlaylistNotification([keywords, resumeParent]() mutable {
@@ -2185,14 +2194,9 @@ void Playlist::SetIdle(bool exit) {
         }
     }
 
-    {
-        Json::Value info = GetInfo();
-        std::string sec = m_currentSectionStr;
-        int pos = m_sectionPosition;
-        QueuePlaylistNotification([info, sec, pos]() {
-            PluginManager::INSTANCE.playlistCallback(info, "stop", sec, pos);
-        });
-    }
+    QueuePlaylistNotification([info = std::move(stoppedInfo), sec = std::move(stoppedSection), pos = stoppedPosition]() {
+        PluginManager::INSTANCE.playlistCallback(info, "stop", sec, pos);
+    });
 
     if (handingBack) {
         // par is still owned: it is on the parent chain and not condemned, so
