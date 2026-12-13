@@ -42,6 +42,15 @@
                     ],
                     "pii": true
                 },
+                "Neighbours": {
+                    "title": "ARP / Neighbour Table",
+                    "description": "Devices this FPP has exchanged traffic with recently, with their MAC addresses and state",
+                    "cmd": "ip neigh show 2>/dev/null || arp -an",
+                    "platforms": [
+                        "all"
+                    ],
+                    "pii": true
+                },
                 "Routing": {
                     "title": "Routing",
                     "description": "",
