@@ -766,4 +766,16 @@ AddDefaultCharset utf-8
         AddOutputFilterByType DEFLATE application/manifest+json text/csv
     </IfModule>
 
+    # A compressed answer's ETag used to go out with "-gzip" added, and the
+    # browser sends that form back to revalidate.  Apache's own file handler
+    # does not recognise it, so every revalidation of a compressed script,
+    # stylesheet or SVG got the whole file again instead of a 304 -- and with
+    # an unversioned file revalidated on every page load (ExpiresDefault
+    # above), that was every page load.  Both encodings of a file now carry
+    # its one ETag.  The directive is Apache 2.4.58+; older ones skip it and
+    # go on sending the body.
+    <IfDirective DeflateAlterETag>
+        DeflateAlterETag NoChange
+    </IfDirective>
+
 </IfModule>
