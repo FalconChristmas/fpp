@@ -1,17 +1,17 @@
 {
     "os_list": [
         {
-            "name": "FPP v10.5 Pi",
+            "name": "FPP v10.6 Pi",
             "description": "Falcon Player for all RPi models",
-            "url": "https://github.com/FalconChristmas/fpp/releases/download/10.5/FPP-v10.5-Pi.img.zip",
+            "url": "https://github.com/FalconChristmas/fpp/releases/download/10.6/FPP-v10.6-Pi.img.zip",
             "icon": "https://raw.githubusercontent.com/FalconChristmas/fpp/master/rpi-imager/rpi-imager_fpp_logo.png",
             "init_format": "none",
             "website": "https://www.falconplayer.com/",
             "extract_size": 7549747200,
-            "extract_sha256": "7ccc9776b6aa3702c741fc1bdfa0a187084ecc8b232bdd204b8127b394ae6763",
-            "image_download_size": 1659413108,
-            "image_download_sha256": "4709fee808bd9215781d9b0a455101350bf7d7e6ca7d94cc89f013a5d731c434",
-            "release_date": "2026-12-02",
+            "extract_sha256": "55d5d9e44f4f7f92508502d3bddaf5addb554727763ba7ac356d9e233100c869",
+            "image_download_size": 1659297167,
+            "image_download_sha256": "712b770cb60759086fa383e06f4166c7f70279c46b4ee803387953652ca4c878",
+            "release_date": "2026-12-14",
             "devices": [
                 "pi5-32bit",
                 "pi4-32bit",
@@ -21,43 +21,43 @@
             ]
         },
         {
-            "name": "FPP v10.5 BBB/PB",
+            "name": "FPP v10.6 BBB/PB",
             "description": "Falcon Player for BBB/PB models",
-            "url": "https://github.com/FalconChristmas/fpp/releases/download/10.5/FPP-v10.5-BBB.img.zip",
+            "url": "https://github.com/FalconChristmas/fpp/releases/download/10.6/FPP-v10.6-BBB.img.zip",
             "icon": "https://raw.githubusercontent.com/FalconChristmas/fpp/master/rpi-imager/rpi-imager_fpp_logo.png",
             "init_format": "none",
             "website": "https://www.falconplayer.com/",
             "extract_size": 7340032000,
-            "extract_sha256": "586d6b81cec3f6f898db233421f53774a32a573417268afb9dc5fc9031a2add3",
-            "image_download_size": 1159925593,
-            "image_download_sha256": "f6505db09b3dc062e6d7776788a9d9523d36eb682b182061bceac4e00647eaeb",
-            "release_date": "2026-12-02",
+            "extract_sha256": "bd10cee9e1cd6725cdf5f2af63712db1a6d3eef016f10ae821a8d2f21b5381f0",
+            "image_download_size": 1160077320,
+            "image_download_sha256": "6fa6319e9c6a588a4fe4be70818258945fc41f85dbef63ad31097ac0a269fd14",
+            "release_date": "2026-12-14",
             "devices": [
                 "pi1-32bit",
                 "beagle-am335"
             ]
         },
         {
-            "name": "FPP v10.5 BB64/PB2",
+            "name": "FPP v10.6 BB64/PB2",
             "description": "Falcon Player for BBB64/PB2 models",
-            "url": "https://github.com/FalconChristmas/fpp/releases/download/10.5/FPP-v10.5-BB64.img.zip",
+            "url": "https://github.com/FalconChristmas/fpp/releases/download/10.6/FPP-v10.6-BB64.img.zip",
             "icon": "https://raw.githubusercontent.com/FalconChristmas/fpp/master/rpi-imager/rpi-imager_fpp_logo.png",
             "init_format": "none",
             "website": "https://www.falconplayer.com/",
             "extract_size": 10737418240,
-            "extract_sha256": "1fe45eb976425c21b969f5bd302b5b57b0e5241d0de7ed126adeb9d6a56cd38f",
-            "image_download_size": 1507841850,
-            "image_download_sha256": "2bd3ccdb03b1efa74baa77930207afde7f044276f19e109e4e685a531abcc55f",
-            "release_date": "2026-12-02",
+            "extract_sha256": "1a1e04df1c1c82f798628e00fab0fcd74ab2074f67666111f1afb0ea7146fb64",
+            "image_download_size": 1508582376,
+            "image_download_sha256": "2f3a2b1a7fac4eb5da95ffa77ff0e90bfe0cd044cd312390f236dd149bc47cf3",
+            "release_date": "2026-12-14",
             "devices": [
                 "pi1-32bit",
                 "pocketbeagle2-am62"
             ]
         },
         {
-            "name": "FPP v10.5 Pi64",
+            "name": "FPP v10.6 Pi64",
             "description": "Falcon Player for 64-bit capable RPi models",
-            "url": "https://github.com/FalconChristmas/fpp/releases/download/10.5/FPP-v10.5-Pi64.img.zip",
+            "url": "https://github.com/FalconChristmas/fpp/releases/download/10.6/FPP-v10.6-Pi64.img.zip",
             "icon": "https://raw.githubusercontent.com/FalconChristmas/fpp/master/rpi-imager/rpi-imager_fpp_logo.png",
             "init_format": "none",
             "website": "https://www.falconplayer.com/",
@@ -66,11 +66,11 @@
                 "pi4-64bit",
                 "pi3-64bit"
             ],
-            "image_download_size": 1716549439,
-            "image_download_sha256": "d9409f704e889b5f3c02a6adb02bb2aefa45cd003828c5bf69da85c9fc19a03a",
+            "image_download_size": 1716549832,
+            "image_download_sha256": "0de5811f3b29b28a39d1e476c4ac6c54036cacab8819efe01029a5ea7c3488e3",
             "extract_size": 7549747200,
-            "extract_sha256": "1f94fdd777fb291565039ed6a2ff45c179b1fe037d0223a34d33b16494fe831d",
-            "release_date": "2026-12-02"
+            "extract_sha256": "6631473c6eed22f0fc7db2bbda8928cc2f5821d51d658af2dfde9403de777c85",
+            "release_date": "2026-12-14"
         }
     ]
 }
