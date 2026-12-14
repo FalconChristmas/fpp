@@ -273,6 +273,12 @@ private:
     std::string m_insertedPlaylist;
     int m_insertedPlaylistPosition;
     int m_insertedPlaylistEndPosition;
+    // True only when the waiting insert came from InsertPlaylistImmediate(),
+    // which pauses the current entry to make room for it.  Process() starts
+    // the waiting insert over a paused entry only then: an "insert after
+    // current" that is waiting while the user pauses the playlist must wait
+    // for the paused entry to resume and finish, not start at once.
+    bool m_insertedPlaylistImmediate = false;
 
     // NOTE: the old startNewPlaylist* members (deferred re-entrant start
     // requests) moved to file-scope state in Playlist.cpp — the request
