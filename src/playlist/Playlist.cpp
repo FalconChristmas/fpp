@@ -3305,6 +3305,21 @@ Json::Value Playlist::GetMqttStatusJSON(void) {
 
 void Playlist::GetCurrentStatus(Json::Value& result) {
     std::unique_lock<std::recursive_mutex> lck(m_playlistMutex);
+    // The caller took its snapshot of the current playlist before it got our
+    // lock, and the player can have moved on in between.  When an inserted
+    // playlist ends, SetIdle() goes idle, clears the name and entries, and
+    // hands the player back to the playlist it interrupted, all under our
+    // lock: a read waiting for it then found an idle playlist with no name
+    // while the show carried on.  Read the playlist that is current now, as
+    // the commands do.  Our lock is let go first, so the forward takes only
+    // the lock a fresh read would take.
+    if (std::shared_ptr<Playlist> cur = CurrentIfNotThis()) {
+        lck.unlock();
+        return cur->GetCurrentStatus(result);
+    }
+    // Under the same lock as the fields below, so "status" describes the same
+    // playlist at the same moment they do.
+    result["status"] = (int)m_status.load();
     if (m_status == FPP_STATUS_IDLE || m_currentSection == nullptr) {
         result["repeat_mode"] = "0";
         result["current_playlist"]["description"] = "";
