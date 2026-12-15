@@ -394,12 +394,26 @@ ProxyPassReverse /fppdws ws://localhost:32322/fppdws
   # at a %3F, so another player's model or group with '+' or '?' in its name
   # could not be reached.  Every private address's /api was already proxied,
   # by its own rule or the generic ones at the end, to the same place.
-   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(192\.168\.\d{1,3}\.\d{1,3})/api/?([^\s?]*)
-   RewriteRule ^(192\.168\.\d{1,3}\.\d{1,3})/api/?(.*)$ http://%1/api/%2 [P,L,NE]
-   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(10\.\d{1,3}\.\d{1,3}\.\d{1,3})/api/?([^\s?]*)
-   RewriteRule ^(10\.\d{1,3}\.\d{1,3}\.\d{1,3})/api/?(.*)$ http://%1/api/%2 [P,L,NE]
-   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(172\.(1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3})/api/?([^\s?]*)
-   RewriteRule ^(172\.(1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3})/api/?(.*)$ http://%1/api/%3 [P,L,NE]
+  # Only /api/<something> is taken here: a bare /api (with or without a
+  # query) goes on to the rules after these, as it did before 10.6.  A saved
+  # proxy's own rule passes it on as /api; the Falcon V5's UI posts its
+  # status to /proxy/<ip>/api, and its controller answers /api/ with a 404
+  # (#3263).  A WebSocket goes on to the saved proxies' own ws:// rules too:
+  # these hand an upgrade to mod_proxy_http, which does not pass it on.  A
+  # WebSocket is both headers, as those rules test them; the two tests come
+  # first ((A or B) and C), as %1 and the rest are from the last condition.
+   RewriteCond %{HTTP:Upgrade} !websocket [NC,OR]
+   RewriteCond %{HTTP:Connection} !upgrade [NC]
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(192\.168\.\d{1,3}\.\d{1,3})/api/([^\s?]*)
+   RewriteRule ^(192\.168\.\d{1,3}\.\d{1,3})/api/(.*)$ http://%1/api/%2 [P,L,NE]
+   RewriteCond %{HTTP:Upgrade} !websocket [NC,OR]
+   RewriteCond %{HTTP:Connection} !upgrade [NC]
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(10\.\d{1,3}\.\d{1,3}\.\d{1,3})/api/([^\s?]*)
+   RewriteRule ^(10\.\d{1,3}\.\d{1,3}\.\d{1,3})/api/(.*)$ http://%1/api/%2 [P,L,NE]
+   RewriteCond %{HTTP:Upgrade} !websocket [NC,OR]
+   RewriteCond %{HTTP:Connection} !upgrade [NC]
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(172\.(1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3})/api/([^\s?]*)
+   RewriteRule ^(172\.(1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3})/api/(.*)$ http://%1/api/%3 [P,L,NE]
 
   # Include proxy rewrite rules for devices configured via UI
   # These need occur before the generic "api" rules below
