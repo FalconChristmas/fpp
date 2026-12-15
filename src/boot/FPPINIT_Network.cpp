@@ -392,6 +392,13 @@ void setupNetwork(bool fullReload) {
                                        "RewriteCond %{HTTP:Connection} Upgrade [NC]\n"
                                        "RewriteCond %{REQUEST_URI} !^/proxy/" + escapedOwn + "[:/]\n"
                                        "RewriteRule ^" + escaped + "\\.([0-9]{1,3}(:[0-9]+)?)/(.*)$  ws://" + address + ".$1/$3  [P,L]\n";
+                        // The path as the client escaped it (NE), from the
+                        // request line: the decoded-path rules below turned
+                        // %2B into '+' and refused a %3F.  The subnet is named
+                        // in the condition and the pattern alike; the host
+                        // comes from the pattern.
+                        dhcpProxies += "RewriteCond %{THE_REQUEST} ^\\S+\\s/proxy/" + escaped + "\\.[0-9]{1,3}(?::[0-9]+)?/([^\\s?]*)\n"
+                                       "RewriteRule ^" + escaped + "\\.([0-9]{1,3}(:[0-9]+)?)/(.*)$  http://" + address + ".$1/%1  [P,L,NE]\n";
                     }
                     dhcpProxies += "RewriteRule ^" + address + ".([0-9:]*)$  http://" + address + ".$1/  [P,L]\n";
                     dhcpProxies += "RewriteRule ^" + address + ".([0-9:]*)/(.*)$  http://" + address + ".$1/$2  [P,L]\n\n";

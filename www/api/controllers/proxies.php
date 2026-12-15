@@ -203,6 +203,23 @@ function proxyWebSocketRules($host)
         . $cond . "RewriteRule ^" . $re . "/(.*)$  ws://" . $host . "/$1  [P,L]\n";
 }
 
+/**
+ * The rule that passes /proxy/<host>/<path> and /proxy/<host>:<port>/<path>
+ * on with the path as the client escaped it (NE), from the request line: the
+ * decoded-path rules after it turned %2B into '+' and refused a %3F, so a
+ * file or model with '+' or '?' in its name could not be reached.  The host
+ * is named literally in the condition and the pattern alike, so it reaches
+ * this host and no other.  The port comes from the pattern ($1) and only the
+ * path from the request line (%1), so LoadProxyList, which takes the host
+ * from each "http://" line and skips one holding "$1", reads no host from it.
+ */
+function proxyRawPathRule($host)
+{
+    $re = str_replace('.', '\\.', $host);
+    return "RewriteCond %{THE_REQUEST} ^\\S+\\s/proxy/" . $re . "(?::[0-9]+)?/([^\\s?]*)\n"
+        . "RewriteRule ^" . $re . "(:[0-9]+)?/(.*)$  http://" . $host . "$1/%1  [P,L,NE]\n";
+}
+
 function proxyCleanDescription($description)
 {
     if (!is_string($description)) {
@@ -319,6 +336,7 @@ function WriteProxyFile($proxies)
         $newht .= proxyWebSocketRules($host);
         $newht .= "RewriteRule ^" . $host . "$  " . $host . "/  [R,L]\n";
         $newht .= "RewriteRule ^" . $host . ":([0-9]*)$  http://" . $host . ":$1/  [P,L]\n";
+        $newht .= proxyRawPathRule($host);
         $newht .= "RewriteRule ^" . $host . ":([0-9]*)/(.*)$  http://" . $host . ":$1/$2  [P,L]\n";
         $newht .= "RewriteRule ^" . $host . "/(.*)$  http://" . $host . "/$1  [P,L]\n\n";
     }
