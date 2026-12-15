@@ -8,8 +8,9 @@
 # answers /api/ with a 404, so its page showed "error in http response"
 # (#3263).  etc/apache2.site now leaves a bare /api to the rules after them,
 # as before 168.  They also leave a WebSocket under /api to the saved
-# proxies' own ws:// rules, which 170 put after them.  git updates never
-# refresh the live site config.
+# proxies' own ws:// rules, which 170 put after them.  The site also
+# refuses a /proxy request line with a "." or ".." segment.  git updates
+# never refresh the live site config.
 #
 # Apache is reloaded gracefully, as upgrade 161 does: requests in flight,
 # this step's own output among them, finish on the old children, and an
