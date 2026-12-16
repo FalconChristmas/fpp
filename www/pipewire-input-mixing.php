@@ -934,6 +934,11 @@
                         memberIndex: memberIdx,
                         volume: volume
                     }),
+                    success: function (r) {
+                        // A level set live that could not be saved
+                        if (r && r.saved === false)
+                            $.jGrowl(r.message, { themeState: r.status === 'warning' ? 'warning' : 'danger' });
+                    },
                     error: function () {
                         // Silent fail — volume will be applied on next Save & Apply
                     }
@@ -963,6 +968,11 @@
                     volume: effectiveVol,
                     mute: mbr.mute
                 }),
+                success: function (r) {
+                    // A level set live that could not be saved
+                    if (r && r.saved === false)
+                        $.jGrowl(r.message, { themeState: r.status === 'warning' ? 'warning' : 'danger' });
+                },
                 error: function () {
                     // Silent fail — mute will be applied on next Save & Apply
                 }

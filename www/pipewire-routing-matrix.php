@@ -551,6 +551,10 @@
                                 method: 'POST',
                                 contentType: 'application/json',
                                 data: JSON.stringify({ inputGroupId: igId, outputGroupId: ogId, volume: volume })
+                            }).done(function (r) {
+                                // A level set live that could not be saved
+                                if (r && r.saved === false)
+                                    $.jGrowl(r.message, { themeState: r.status === 'warning' ? 'warning' : 'danger' });
                             });
                         }, 150);
 
@@ -578,6 +582,10 @@
                             success: function () {
                                 MarkDirty();
                                 LoadData(); // Reload to show bands
+                            },
+                            error: function (xhr) {
+                                var r = xhr.responseJSON;
+                                $.jGrowl((r && r.message) || 'Failed to save effects.', { themeState: 'danger' });
                             }
                         });
                     }
@@ -600,7 +608,11 @@
                                 method: 'POST',
                                 contentType: 'application/json',
                                 data: JSON.stringify({ groupId: igId, effects: ig.effects }),
-                                success: function () { MarkDirty(); LoadData(); }
+                                success: function () { MarkDirty(); LoadData(); },
+                                error: function (xhr) {
+                                    var r = xhr.responseJSON;
+                                    $.jGrowl((r && r.message) || 'Failed to save effects.', { themeState: 'danger' });
+                                }
                             });
                         });
                     }
@@ -619,7 +631,11 @@
                                 method: 'POST',
                                 contentType: 'application/json',
                                 data: JSON.stringify({ groupId: igId, effects: ig.effects }),
-                                success: function () { MarkDirty(); LoadData(); }
+                                success: function () { MarkDirty(); LoadData(); },
+                                error: function (xhr) {
+                                    var r = xhr.responseJSON;
+                                    $.jGrowl((r && r.message) || 'Failed to save effects.', { themeState: 'danger' });
+                                }
                             });
                         });
                     }

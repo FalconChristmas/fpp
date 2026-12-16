@@ -109,6 +109,28 @@ function pw_update_json_file($path, $mutate, $flags = JSON_PRETTY_PRINT)
     }
 }
 
+// The answer when a Save could not be written to its config file (logged
+// above): nothing changed, so it is an error.
+function pw_not_saved_response($path)
+{
+    http_response_code(500);
+    return json(array("status" => "ERROR", "saved" => false, "message" => basename($path) . " could not be saved; see the PHP error log"));
+}
+
+// A level setter's $answer when its config file could not be written: it
+// won't survive a restart.  200 with a status, as these setters answer their
+// other failures, keeping $answer's fields; "warning" if it was set live
+// ($applied), "ERROR" if nothing took.  "saved": false lets a page tell this
+// apart from a level that only applies at the next Apply.
+function pw_not_saved_warning($path, $answer, $applied)
+{
+    $answer["status"] = $applied ? "warning" : "ERROR";
+    $answer["saved"] = false;
+    $answer["message"] = ($applied ? "Set, but " : "Not set live, and ") . basename($path)
+        . " could not be saved, so it won't survive a restart; see the PHP error log";
+    return json($answer);
+}
+
 /////////////////////////////////////////////////////////////////////////////
 // Helper: the internal streams a combine-stream creates for its targets.
 //
@@ -437,10 +459,12 @@ function SavePipeWireAudioGroups()
     }
     unset($group);
 
-    pw_update_json_file($configFile, function (&$cur) use ($decoded) {
+    $saved = pw_update_json_file($configFile, function (&$cur) use ($decoded) {
         $cur = $decoded;
         return true;
     }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if (!$saved)
+        return pw_not_saved_response($configFile);
 
     // Trigger a JSON Configuration Backup
     GenerateBackupViaAPI('PipeWire audio groups were modified.');
@@ -1826,7 +1850,7 @@ function SetPipeWireGroupVolume($body = null)
     // WirePlumber node a member targets directly).
     $configFile = $settings['mediaDirectory'] . "/config/pipewire-audio-groups.json";
     if (file_exists($configFile)) {
-        pw_update_json_file($configFile, function (&$groupsData) use ($sinkName, $isMuteToggle, $mute, $volume) {
+        $saved = pw_update_json_file($configFile, function (&$groupsData) use ($sinkName, $isMuteToggle, $mute, $volume) {
             if (!is_array($groupsData) || !isset($groupsData['groups'])) {
                 return false;
             }
@@ -1867,6 +1891,8 @@ function SetPipeWireGroupVolume($body = null)
             unset($group);
             return $dirty;
         }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        if (!$saved)
+            return pw_not_saved_warning($configFile, array(), true);
     }
 
     return json(array("status" => "OK"));
@@ -2315,10 +2341,12 @@ function SavePipeWireInputGroups()
     }
     unset($group);
 
-    pw_update_json_file($configFile, function (&$cur) use ($decoded) {
+    $saved = pw_update_json_file($configFile, function (&$cur) use ($decoded) {
         $cur = $decoded;
         return true;
     }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if (!$saved)
+        return pw_not_saved_response($configFile);
 
     // Trigger a JSON Configuration Backup
     GenerateBackupViaAPI('PipeWire input groups were modified.');
@@ -2645,7 +2673,7 @@ function SetInputGroupVolume($bodyOverride = null)
     }
     $success = ($rv === 0);
 
-    pw_update_json_file($configFile, function (&$data) use ($groupId, $isMuteToggle, $muted, $volumePct) {
+    $saved = pw_update_json_file($configFile, function (&$data) use ($groupId, $isMuteToggle, $muted, $volumePct) {
         if (!is_array($data) || !isset($data['inputGroups'])) {
             return false;
         }
@@ -2668,12 +2696,15 @@ function SetInputGroupVolume($bodyOverride = null)
         ? ($muted ? "Muted $nodeName" : "Unmuted $nodeName")
         : "Bus volume set to {$volumePct}% on $nodeName";
 
-    return json(array(
+    $answer = array(
         "status" => $success ? "OK" : "error",
         "message" => $success ? $what : "Failed to set volume on $nodeName",
         "nodeName" => $nodeName,
         "volume" => $volumePct
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning($configFile, $answer, $success);
+    return json($answer);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2935,18 +2966,21 @@ function SetInputGroupMemberVolume($bodyOverride = null)
         }
     }
 
-    PersistInputGroupMemberVolume($configFile, $groupId, $memberIndex, $volumePct, $isMuteToggle, $muted, $mbr);
+    $saved = PersistInputGroupMemberVolume($configFile, $groupId, $memberIndex, $volumePct, $isMuteToggle, $muted, $mbr);
     $what = $isMuteToggle
         ? ($muted ? "Muted $loopbackNodeName" : "Unmuted $loopbackNodeName at {$volumePct}%")
         : "Volume set to {$volumePct}% on $loopbackNodeName";
 
-    return json(array(
+    $answer = array(
         "status" => $success ? "OK" : "error",
         "message" => $success ? $what : "Failed to set volume on PipeWire node",
         "nodeName" => $loopbackNodeName,
         "volume" => $volumePct,
         "volumeLinear" => $volumeLinear
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning($configFile, $answer, $success);
+    return json($answer);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -3007,7 +3041,7 @@ function SetStreamSlotVolume($bodyOverride = null)
     // Save first: a slot's node only exists while that stream is playing, so a
     // volume set for an idle slot must still be remembered and applied when it
     // next starts rather than being reported as a failure.
-    SaveStreamSlotVolume($slot, $volume);
+    $saved = SaveStreamSlotVolume($slot, $volume);
 
     // Every slot goes through fppd's own Set Slot Volume command, which applies
     // it to that stream's volume stage.
@@ -3039,8 +3073,11 @@ function SetStreamSlotVolume($bodyOverride = null)
 
     // An idle slot has no stream to apply to: fppd accepts it for the slot's
     // next start, and its answer says so.
-    return json(array("status" => "OK", "slot" => $slot, "volume" => $volume,
-        "message" => trim($result)));
+    $answer = array("status" => "OK", "slot" => $slot, "volume" => $volume,
+        "message" => trim($result));
+    if ($saved === false)
+        return pw_not_saved_warning('pipewire-stream-slots.json', $answer, true);
+    return json($answer);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -3665,7 +3702,7 @@ function SaveRoutingMatrix()
     }
 
     // Update each input group's outputs and routing
-    pw_update_json_file($configFile, function (&$data) use ($routesByIg) {
+    $saved = pw_update_json_file($configFile, function (&$data) use ($routesByIg) {
         if (!is_array($data) || !isset($data['inputGroups']) || !is_array($data['inputGroups'])) {
             return false;
         }
@@ -3695,6 +3732,8 @@ function SaveRoutingMatrix()
         unset($ig);
         return true;
     }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if (!$saved)
+        return pw_not_saved_response($configFile);
     GenerateBackupViaAPI('Routing matrix was modified.');
 
     return json(array("status" => "OK", "message" => "Routing matrix saved"));
@@ -3785,7 +3824,7 @@ function SetRoutingPathVolume($bodyOverride = null)
     }
 
     // Also update saved config for persistence
-    pw_update_json_file($configFile, function (&$igData) use ($igId, $ogId, $isMuteToggle, $muted, $volumePct) {
+    $saved = pw_update_json_file($configFile, function (&$igData) use ($igId, $ogId, $isMuteToggle, $muted, $volumePct) {
         if (!is_array($igData) || !isset($igData['inputGroups'])) {
             return false;
         }
@@ -3813,11 +3852,14 @@ function SetRoutingPathVolume($bodyOverride = null)
         ? ($muted ? "Route muted" : "Route unmuted at {$volumePct}%")
         : "Route volume set to {$volumePct}%";
 
-    return json(array(
+    $answer = array(
         "status" => $success ? "OK" : "warning",
         "message" => $success ? $what : "Volume saved but real-time update may need Apply",
         "volume" => $volumePct
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning($configFile, $answer, $success);
+    return json($answer);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -4439,7 +4481,7 @@ function SaveInputGroupEffects()
     }
 
     $effects = $body['effects'];
-    pw_update_json_file($configFile, function (&$data) use ($groupId, $effects) {
+    $saved = pw_update_json_file($configFile, function (&$data) use ($groupId, $effects) {
         if (!is_array($data) || !isset($data['inputGroups']) || !is_array($data['inputGroups'])) {
             return false;
         }
@@ -4451,6 +4493,8 @@ function SaveInputGroupEffects()
         }
         return false;
     }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if (!$saved)
+        return pw_not_saved_response($configFile);
     GenerateBackupViaAPI("Input group effects updated.");
 
     return json(array("status" => "OK", "message" => "Effects saved. Apply to activate.", "needsApply" => true));
@@ -9119,10 +9163,12 @@ function SavePipeWireVideoGroups()
     }
     unset($grp);
 
-    pw_update_json_file($configFile, function (&$cur) use ($decoded) {
+    $saved = pw_update_json_file($configFile, function (&$cur) use ($decoded) {
         $cur = $decoded;
         return true;
     }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if (!$saved)
+        return pw_not_saved_response($configFile);
 
     return json(array("status" => "OK", "message" => "Video output groups saved"));
 }
@@ -10114,7 +10160,7 @@ function SaveVideoRoutingMatrix()
 
     // Update each group's videoSource
     $updated = 0;
-    pw_update_json_file($configFile, function (&$data) use ($assignmentMap, &$updated) {
+    $saved = pw_update_json_file($configFile, function (&$data) use ($assignmentMap, &$updated) {
         $updated = 0;
         if (!is_array($data) || !isset($data['videoOutputGroups']) || !is_array($data['videoOutputGroups'])) {
             return false;
@@ -10129,6 +10175,8 @@ function SaveVideoRoutingMatrix()
         unset($grp);
         return true;
     }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if (!$saved)
+        return pw_not_saved_response($configFile);
     GenerateBackupViaAPI('Video routing matrix was modified.');
 
     return json(array("status" => "OK", "message" => "$updated video group(s) updated"));

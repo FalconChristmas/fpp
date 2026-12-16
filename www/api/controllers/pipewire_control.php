@@ -350,11 +350,12 @@ function pwctl_save_output_group_fields($id, $cardId, $values)
 // Mutes, unmutes or toggles output group $id, or its member $cardId, deciding
 // and setting it live under the file's lock so concurrent toggles take turns.
 // $setLive($mute) sets it live and returns whether it took; $mute goes out as
-// set.  Returns null, having done nothing, when it is no longer in the file.
-function pwctl_mute_output_locked($id, $cardId, $body, &$mute, $setLive)
+// set, and $saved says whether the file could be written.  Returns null,
+// having done nothing, when it is no longer in the file.
+function pwctl_mute_output_locked($id, $cardId, $body, &$mute, $setLive, &$saved = null)
 {
     $applied = null;
-    pwctl_update_output_groups(function (&$d) use ($id, $cardId, $body, &$mute, $setLive, &$applied) {
+    $saved = pwctl_update_output_groups(function (&$d) use ($id, $cardId, $body, &$mute, $setLive, &$applied) {
         foreach ($d['groups'] as &$g) {
             unset($target); // a reference: never let it carry over to another pass
             if ((isset($g['id']) ? intval($g['id']) : 0) !== $id)
@@ -624,16 +625,19 @@ function PWCtl_SetGroupVolume()
     }
 
     $applied = pwctl_set_sink_volume($node, $vol);
-    pwctl_save_output_group_fields($id, null, array('volume' => $vol));
+    $saved = pwctl_save_output_group_fields($id, null, array('volume' => $vol));
 
-    return json(array(
+    $answer = array(
         "status" => "OK",
         "groupId" => $id,
         "nodeName" => $node,
         "volume" => $vol,
         "applied" => $applied,
         "message" => $applied ? "Volume set to {$vol}%" : "Volume saved; sink not running (will apply on next start)",
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning(pwctl_output_groups_file(), $answer, $applied);
+    return json($answer);
 }
 
 /**
@@ -687,17 +691,20 @@ function PWCtl_SetGroupMute()
 
     $applied = pwctl_mute_output_locked($id, null, $body, $mute, function ($m) use ($node) {
         return pwctl_set_sink_mute($node, $m);
-    });
+    }, $saved);
     if ($applied === null) // gone from the file since: set live only
         $applied = pwctl_set_sink_mute($node, $mute);
 
-    return json(array(
+    $answer = array(
         "status" => "OK",
         "groupId" => $id,
         "nodeName" => $node,
         "mute" => $mute,
         "applied" => $applied,
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning(pwctl_output_groups_file(), $answer, $applied);
+    return json($answer);
 }
 
 /**
@@ -755,9 +762,9 @@ function PWCtl_SetMemberVolume()
 
     $node = pwctl_member_fx_node_name($id, $cardId);
     $applied = pwctl_set_sink_volume($node, $vol);
-    pwctl_save_output_group_fields($id, $cardId, array('volume' => $vol));
+    $saved = pwctl_save_output_group_fields($id, $cardId, array('volume' => $vol));
 
-    return json(array(
+    $answer = array(
         "status" => "OK",
         "groupId" => $id,
         "cardId" => $cardId,
@@ -765,7 +772,10 @@ function PWCtl_SetMemberVolume()
         "volume" => $vol,
         "applied" => $applied,
         "message" => $applied ? "Volume set to {$vol}%" : "Volume saved; member sink not running (EQ/filter chain may be inactive)",
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning(pwctl_output_groups_file(), $answer, $applied);
+    return json($answer);
 }
 
 /**
@@ -827,18 +837,21 @@ function PWCtl_SetMemberMute()
     $node = pwctl_member_fx_node_name($id, $cardId);
     $applied = pwctl_mute_output_locked($id, $cardId, $body, $mute, function ($m) use ($node) {
         return pwctl_set_sink_mute($node, $m);
-    });
+    }, $saved);
     if ($applied === null) // gone from the file since: set live only
         $applied = pwctl_set_sink_mute($node, $mute);
 
-    return json(array(
+    $answer = array(
         "status" => "OK",
         "groupId" => $id,
         "cardId" => $cardId,
         "nodeName" => $node,
         "mute" => $mute,
         "applied" => $applied,
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning(pwctl_output_groups_file(), $answer, $applied);
+    return json($answer);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -1001,7 +1014,7 @@ function PWCtl_SetInputMemberVolume()
     $names = pwctl_input_member_loopback_names($id, $member, $memberIndex);
     $applied = pwctl_set_channelmix_volume($names, $linear);
 
-    pwctl_save_input_member_fields($id, $memberIndex, array('volume' => $vol, 'mute' => false), $member);
+    $saved = pwctl_save_input_member_fields($id, $memberIndex, array('volume' => $vol, 'mute' => false), $member);
 
     $msg = $applied
         ? "Volume set to {$vol}%"
@@ -1009,14 +1022,17 @@ function PWCtl_SetInputMemberVolume()
             ? "Volume saved; primary fppd stream volume is governed by fppd, not a loopback"
             : "Volume saved; loopback not running (Apply input groups to activate)");
 
-    return json(array(
+    $answer = array(
         "status" => "OK",
         "inputGroupId" => $id,
         "memberIndex" => $memberIndex,
         "volume" => $vol,
         "applied" => $applied,
         "message" => $msg,
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning(pwctl_input_groups_file(), $answer, $applied);
+    return json($answer);
 }
 
 /**
@@ -1067,7 +1083,7 @@ function PWCtl_SetInputMemberMute()
     // Decided and set live under the lock, as in pwctl_mute_output_locked()
     $applied = null;
     $was = $member;
-    pwctl_update_input_groups(function (&$d) use ($id, $memberIndex, $body, $was, &$mute, &$applied) {
+    $saved = pwctl_update_input_groups(function (&$d) use ($id, $memberIndex, $body, $was, &$mute, &$applied) {
         $ref = pwctl_find_input_member($d, $id, $memberIndex);
         if ($ref === null || !pw_same_input_member($id, $ref[1], $was, $memberIndex))
             return false;
@@ -1086,13 +1102,16 @@ function PWCtl_SetInputMemberMute()
         $applied = pwctl_set_channelmix_volume($names, $linear);
     }
 
-    return json(array(
+    $answer = array(
         "status" => "OK",
         "inputGroupId" => $id,
         "memberIndex" => $memberIndex,
         "mute" => $mute,
         "applied" => $applied,
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning(pwctl_input_groups_file(), $answer, $applied);
+    return json($answer);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -1362,19 +1381,22 @@ function PWCtl_SetRoutingVolume()
     $igData = pwctl_load_input_groups();
     $ogData = pwctl_load_output_groups();
     $applied = pwctl_apply_routing_volume($igData, $ogData, $igId, $ogId, round($vol / 100.0, 3));
-    pwctl_update_input_groups(function (&$d) use ($igId, $ogId, $vol) {
+    $saved = pwctl_update_input_groups(function (&$d) use ($igId, $ogId, $vol) {
         pwctl_persist_routing($d, $igId, $ogId, $vol, null);
         return true;
     });
 
-    return json(array(
+    $answer = array(
         "status" => "OK",
         "inputGroupId" => $igId,
         "outputGroupId" => $ogId,
         "volume" => $vol,
         "applied" => $applied,
         "message" => $applied ? "Route volume set to {$vol}%" : "Saved; route not active (Apply input groups)",
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning(pwctl_input_groups_file(), $answer, $applied);
+    return json($answer);
 }
 
 /**
@@ -1415,7 +1437,7 @@ function PWCtl_SetRoutingMute()
     // Decided and set live under the lock, as in pwctl_mute_output_locked()
     $ogData = pwctl_load_output_groups();
     $applied = null;
-    pwctl_update_input_groups(function (&$d) use ($igId, $ogId, $body, $ogData, &$mute, &$applied) {
+    $saved = pwctl_update_input_groups(function (&$d) use ($igId, $ogId, $body, $ogData, &$mute, &$applied) {
         list($fcur, $fvol) = pwctl_routing_state($d, $igId, $ogId);
         $mute = pwctl_resolve_mute($body, $fcur);
         $applied = pwctl_apply_routing_volume($d, $ogData, $igId, $ogId, $mute ? 0.0 : round($fvol / 100.0, 3));
@@ -1427,11 +1449,14 @@ function PWCtl_SetRoutingMute()
         $applied = pwctl_apply_routing_volume($igData, $ogData, $igId, $ogId, $linear);
     }
 
-    return json(array(
+    $answer = array(
         "status" => "OK",
         "inputGroupId" => $igId,
         "outputGroupId" => $ogId,
         "mute" => $mute,
         "applied" => $applied,
-    ));
+    );
+    if (!$saved)
+        return pw_not_saved_warning(pwctl_input_groups_file(), $answer, $applied);
+    return json($answer);
 }
