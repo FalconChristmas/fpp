@@ -495,7 +495,19 @@ function ApplyPipeWireAudioGroups($overrideData = null, $skipRestart = false)
         if (!file_exists($configFile)) {
             return json(array("status" => "OK", "message" => "No audio groups configured"));
         }
-        $data = json_decode(file_get_contents($configFile), true);
+        $raw = file_get_contents($configFile);
+        if ($raw === false) { // nor is one that can't be read
+            http_response_code(500);
+            return json(array("status" => "ERROR", "message" => "pipewire-audio-groups.json could not be read; the current PipeWire configuration was left in place."));
+        }
+        $data = json_decode($raw, true);
+        // A file that won't parse is not "no groups": clearing on it deleted
+        // the user's working conf and their outputs with it (#3268).
+        if ($data === null && json_last_error() !== JSON_ERROR_NONE && trim((string) $raw) !== '') {
+            error_log("ApplyPipeWireAudioGroups: $configFile is not valid JSON; PipeWire config left as it was");
+            http_response_code(500);
+            return json(array("status" => "ERROR", "message" => "pipewire-audio-groups.json is not valid JSON; the current PipeWire configuration was left in place. Re-save the audio groups to fix it."));
+        }
     }
     if ($data === null || !isset($data['groups']) || empty($data['groups'])) {
         // Remove any existing combine config
@@ -2345,7 +2357,18 @@ function ApplyPipeWireInputGroups($skipRestart = false)
         return json(array("status" => "OK", "message" => "Input groups cleared, PipeWire restarted"));
     }
 
-    $data = json_decode(file_get_contents($configFile), true);
+    $raw = file_get_contents($configFile);
+    if ($raw === false) {
+        http_response_code(500);
+        return json(array("status" => "ERROR", "message" => "pipewire-input-groups.json could not be read; the current PipeWire configuration was left in place."));
+    }
+    $data = json_decode($raw, true);
+    // As for output groups: a file that won't parse or be read must not clear the conf.
+    if ($data === null && json_last_error() !== JSON_ERROR_NONE && trim((string) $raw) !== '') {
+        error_log("ApplyPipeWireInputGroups: $configFile is not valid JSON; PipeWire config left as it was");
+        http_response_code(500);
+        return json(array("status" => "ERROR", "message" => "pipewire-input-groups.json is not valid JSON; the current PipeWire configuration was left in place. Re-save the input groups to fix it."));
+    }
     if ($data === null || !isset($data['inputGroups']) || empty($data['inputGroups'])) {
         // Remove any existing config
         if (file_exists($confPath)) {

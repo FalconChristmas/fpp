@@ -313,10 +313,16 @@ function PutSetting()
             // Audio groups first (output sinks), then input groups (mix
             // buses target the output groups and write the final
             // PipeWireSinkName, e.g. fpp_input_mix_bus_1).
+            // Their responses are discarded, and so is their status: an Apply
+            // that refuses a corrupt groups file (logged) answers 500, and
+            // this setting was saved all the same.
+            $rc = http_response_code();
             ob_start();
             ApplyPipeWireAudioGroups(null, true);
             ApplyPipeWireInputGroups(true);
             ob_end_clean();
+            if ($rc !== false)
+                http_response_code($rc);
         }
         // Config files are written above (fast). Now background fppinit setupAudio +
         // PipeWire service restarts so the HTTP response returns immediately.
