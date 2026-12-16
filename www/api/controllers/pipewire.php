@@ -62,6 +62,54 @@ function pw_volume_body($override = null)
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Helper: read-modify-write a JSON config file under an exclusive lock, so
+// concurrent saves can't lose each other's changes or tear the file (#3268).
+// The file is re-read inside the lock; $mutate gets it decoded (null when
+// missing or unparseable) by reference and returns true to write it.
+// When the lock or the atomic write can't be had (held over 5 s, root-owned
+// directory) the change is still saved the old way, and logged.
+// The lock lives in media/tmp, emptied at boot, out of config and backups.
+function pw_json_lock_file($path)
+{
+    global $settings;
+    return $settings['mediaDirectory'] . '/tmp/' . basename($path) . '.lock';
+}
+
+function pw_update_json_file($path, $mutate, $flags = JSON_PRETTY_PRINT)
+{
+    $lock = OpenExclusiveLock(pw_json_lock_file($path));
+    if ($lock === false) {
+        error_log("pw_update_json_file: cannot lock $path; saving unlocked");
+    }
+    try {
+        $data = null;
+        if (file_exists($path)) {
+            $raw = file_get_contents($path);
+            $data = json_decode($raw, true);
+            if ($data === null && json_last_error() !== JSON_ERROR_NONE && trim((string) $raw) !== '') {
+                error_log("pw_update_json_file: $path is not valid JSON");
+            }
+        }
+        $ok = true;
+        if ($mutate($data)) {
+            $json = json_encode($data, $flags);
+            if ($json === false) {
+                error_log("pw_update_json_file: cannot encode $path; not saved");
+                $ok = false;
+            } else if (!WriteFileAtomic($path, $json)) {
+                $ok = (@file_put_contents($path, $json) !== false);
+                if (!$ok) {
+                    error_log("pw_update_json_file: cannot write $path; not saved");
+                }
+            }
+        }
+        return $ok;
+    } finally {
+        ReleaseExclusiveLock($lock);
+    }
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // Helper: the internal streams a combine-stream creates for its targets.
 //
 // A routing path (input group -> output group) has no node of its own: it is
@@ -139,11 +187,14 @@ function pw_set_node_volume_linear($nodeId, $linear, $channels = 2)
     $vals = implode(', ', array_fill(0, $channels, round($linear, 4)));
 
     $env = "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp";
-    $cmd = $SUDO . " " . $env . " pw-cli set-param " . intval($nodeId)
+    $cmd = $SUDO . " " . $env . " timeout 5 pw-cli set-param " . intval($nodeId)
         . " Props '{ channelVolumes: [ $vals ] }' 2>&1";
-    $output = shell_exec($cmd);
+    // A pw-cli killed by the timeout prints nothing: the exit code says so.
+    $output = array();
+    $ret = 0;
+    exec($cmd, $output, $ret);
 
-    return (strpos((string) $output, 'Error') === false);
+    return $ret === 0 && strpos(implode("\n", $output), 'Error') === false;
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -386,13 +437,46 @@ function SavePipeWireAudioGroups()
     }
     unset($group);
 
-    $data = json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-    file_put_contents($configFile, $data);
+    pw_update_json_file($configFile, function (&$cur) use ($decoded) {
+        $cur = $decoded;
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
     // Trigger a JSON Configuration Backup
     GenerateBackupViaAPI('PipeWire audio groups were modified.');
 
     return json(array("status" => "OK", "data" => $decoded));
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Save resolved nodeTargets (cardId => node name) into the audio groups file.
+// Only the nodeTargets go back, onto the file as it is now: the caller's copy
+// predates its card lookups, and writing it whole undid volume changes saved
+// meanwhile (#3268).  Also used by scripts/regenerate_pipewire_groups.
+function pw_store_node_targets($configFile, $resolvedCardMap)
+{
+    pw_update_json_file($configFile, function (&$fresh) use ($resolvedCardMap) {
+        if (!is_array($fresh) || !isset($fresh['groups']) || !is_array($fresh['groups'])) {
+            return false;
+        }
+        $dirty = false;
+        foreach ($fresh['groups'] as &$grp) {
+            if (!isset($grp['members']))
+                continue;
+            foreach ($grp['members'] as &$mbr) {
+                $cid = isset($mbr['cardId']) ? $mbr['cardId'] : '';
+                if (!empty($cid) && isset($resolvedCardMap[$cid])) {
+                    if (!isset($mbr['nodeTarget']) || $mbr['nodeTarget'] !== $resolvedCardMap[$cid]) {
+                        $mbr['nodeTarget'] = $resolvedCardMap[$cid];
+                        $dirty = true;
+                    }
+                }
+            }
+            unset($mbr);
+        }
+        unset($grp);
+        return $dirty;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -471,8 +555,7 @@ function ApplyPipeWireAudioGroups($overrideData = null, $skipRestart = false)
     }
     unset($grp);
     if ($jsonDirty && !$useOverride) {
-        $configFile = $settings['mediaDirectory'] . "/config/pipewire-audio-groups.json";
-        file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        pw_store_node_targets($configFile, $resolvedCardMap);
     }
 
     // Ensure directory exists
@@ -1715,9 +1798,9 @@ function SetPipeWireGroupVolume($body = null)
     $env = "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp PULSE_RUNTIME_PATH=/run/pipewire-fpp/pulse";
 
     if ($isMuteToggle) {
-        exec($SUDO . " " . $env . " pactl set-sink-mute $sink " . ($mute ? "1" : "0") . " 2>&1", $output, $return_val);
+        exec($SUDO . " " . $env . " timeout 5 pactl set-sink-mute $sink " . ($mute ? "1" : "0") . " 2>&1", $output, $return_val);
     } else {
-        exec($SUDO . " " . $env . " pactl set-sink-volume $sink {$volume}% 2>&1", $output, $return_val);
+        exec($SUDO . " " . $env . " timeout 5 pactl set-sink-volume $sink {$volume}% 2>&1", $output, $return_val);
     }
 
     if ($return_val) {
@@ -1731,8 +1814,10 @@ function SetPipeWireGroupVolume($body = null)
     // WirePlumber node a member targets directly).
     $configFile = $settings['mediaDirectory'] . "/config/pipewire-audio-groups.json";
     if (file_exists($configFile)) {
-        $groupsData = json_decode(file_get_contents($configFile), true);
-        if (is_array($groupsData) && isset($groupsData['groups'])) {
+        pw_update_json_file($configFile, function (&$groupsData) use ($sinkName, $isMuteToggle, $mute, $volume) {
+            if (!is_array($groupsData) || !isset($groupsData['groups'])) {
+                return false;
+            }
             $dirty = false;
             foreach ($groupsData['groups'] as &$group) {
                 $groupName = isset($group['name']) ? $group['name'] : 'Group';
@@ -1768,10 +1853,8 @@ function SetPipeWireGroupVolume($body = null)
                 unset($member);
             }
             unset($group);
-            if ($dirty) {
-                file_put_contents($configFile, json_encode($groupsData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-            }
-        }
+            return $dirty;
+        }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     }
 
     return json(array("status" => "OK"));
@@ -2220,8 +2303,10 @@ function SavePipeWireInputGroups()
     }
     unset($group);
 
-    $data = json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-    file_put_contents($configFile, $data);
+    pw_update_json_file($configFile, function (&$cur) use ($decoded) {
+        $cur = $decoded;
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
     // Trigger a JSON Configuration Backup
     GenerateBackupViaAPI('PipeWire input groups were modified.');
@@ -2537,19 +2622,24 @@ function SetInputGroupVolume($bodyOverride = null)
     }
     $success = ($rv === 0);
 
-    foreach ($data['inputGroups'] as &$ig) {
-        if (isset($ig['id']) && intval($ig['id']) === $groupId) {
-            if ($isMuteToggle) {
-                $ig['mute'] = $muted;
-            } else {
-                $ig['volume'] = $volumePct;
-                $ig['mute'] = false;
-            }
-            break;
+    pw_update_json_file($configFile, function (&$data) use ($groupId, $isMuteToggle, $muted, $volumePct) {
+        if (!is_array($data) || !isset($data['inputGroups'])) {
+            return false;
         }
-    }
-    unset($ig);
-    file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        foreach ($data['inputGroups'] as &$ig) {
+            if (isset($ig['id']) && intval($ig['id']) === $groupId) {
+                if ($isMuteToggle) {
+                    $ig['mute'] = $muted;
+                } else {
+                    $ig['volume'] = $volumePct;
+                    $ig['mute'] = false;
+                }
+                break;
+            }
+        }
+        unset($ig);
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
     $what = $isMuteToggle
         ? ($muted ? "Muted $nodeName" : "Unmuted $nodeName")
@@ -2664,21 +2754,43 @@ function RestoreInputGroupSendAndPathLevels($inputGroups)
 // Helper: persist an input-group member's level so it survives a restart and
 // so the next GET reports what the fader was just moved to.  A mute keeps the
 // saved percentage -- that is what unmuting restores it to.
-function PersistInputGroupMemberVolume($configFile, $data, $groupId, $memberIndex, $volumePct, $isMuteToggle, $muted)
+// Whether input group members $a and $b, at $memberIndex of group $groupId,
+// are the same source, i.e. the same loopback node.  Members are addressed by
+// position, and a Save made meanwhile can move another member into it.
+function pw_same_input_member($groupId, $a, $b, $memberIndex)
 {
-    foreach ($data['inputGroups'] as &$ig) {
-        if (isset($ig['id']) && intval($ig['id']) === $groupId) {
-            if ($isMuteToggle) {
-                $ig['members'][$memberIndex]['mute'] = $muted;
-            } else {
-                $ig['members'][$memberIndex]['volume'] = $volumePct;
-                $ig['members'][$memberIndex]['mute'] = false;
-            }
-            break;
+    return (isset($a['type']) ? $a['type'] : '') === (isset($b['type']) ? $b['type'] : '')
+        && InputGroupMemberLoopbackName($groupId, $a, $memberIndex) === InputGroupMemberLoopbackName($groupId, $b, $memberIndex);
+}
+
+// $expect, when given, is the member as the caller read it: the level is not
+// saved onto a different member that has since taken its place.
+function PersistInputGroupMemberVolume($configFile, $groupId, $memberIndex, $volumePct, $isMuteToggle, $muted, $expect = null)
+{
+    return pw_update_json_file($configFile, function (&$data) use ($groupId, $memberIndex, $volumePct, $isMuteToggle, $muted, $expect) {
+        if (!is_array($data) || !isset($data['inputGroups'])) {
+            return false;
         }
-    }
-    unset($ig);
-    file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT));
+        foreach ($data['inputGroups'] as &$ig) {
+            if (isset($ig['id']) && intval($ig['id']) === $groupId) {
+                if (!isset($ig['members'][$memberIndex])) {
+                    return false; // removed since the caller read it
+                }
+                if ($expect !== null && !pw_same_input_member($groupId, $ig['members'][$memberIndex], $expect, $memberIndex)) {
+                    return false; // another member has taken its place
+                }
+                if ($isMuteToggle) {
+                    $ig['members'][$memberIndex]['mute'] = $muted;
+                } else {
+                    $ig['members'][$memberIndex]['volume'] = $volumePct;
+                    $ig['members'][$memberIndex]['mute'] = false;
+                }
+                break;
+            }
+        }
+        unset($ig);
+        return true;
+    });
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2748,7 +2860,7 @@ function SetInputGroupMemberVolume($bodyOverride = null)
 
     // Find the PipeWire node ID for this loopback
     $env = "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp";
-    $raw = shell_exec($SUDO . " " . $env . " pw-dump 2>/dev/null");
+    $raw = shell_exec($SUDO . " " . $env . " timeout 5 pw-dump 2>/dev/null");
     if (empty($raw)) {
         return json(array("status" => "error", "message" => "Cannot connect to PipeWire"));
     }
@@ -2800,8 +2912,7 @@ function SetInputGroupMemberVolume($bodyOverride = null)
         }
     }
 
-    PersistInputGroupMemberVolume($configFile, $data, $groupId, $memberIndex, $volumePct, $isMuteToggle, $muted);
-
+    PersistInputGroupMemberVolume($configFile, $groupId, $memberIndex, $volumePct, $isMuteToggle, $muted, $mbr);
     $what = $isMuteToggle
         ? ($muted ? "Muted $loopbackNodeName" : "Unmuted $loopbackNodeName at {$volumePct}%")
         : "Volume set to {$volumePct}% on $loopbackNodeName";
@@ -2828,15 +2939,13 @@ function SaveStreamSlotVolume($slot, $volume)
         return;
 
     $configFile = $settings['mediaDirectory'] . "/config/pipewire-stream-slots.json";
-    $data = array("slots" => array());
-    if (file_exists($configFile)) {
-        $existing = json_decode(file_get_contents($configFile), true);
-        if (is_array($existing) && isset($existing['slots']) && is_array($existing['slots'])) {
-            $data = $existing;
+    return pw_update_json_file($configFile, function (&$data) use ($slot, $volume) {
+        if (!is_array($data) || !isset($data['slots']) || !is_array($data['slots'])) {
+            $data = array("slots" => array());
         }
-    }
-    $data['slots'][strval($slot)] = intval($volume);
-    file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        $data['slots'][strval($slot)] = intval($volume);
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -3533,32 +3642,36 @@ function SaveRoutingMatrix()
     }
 
     // Update each input group's outputs and routing
-    foreach ($data['inputGroups'] as &$ig) {
-        $igId = isset($ig['id']) ? intval($ig['id']) : 0;
-        if (!isset($routesByIg[$igId]))
-            continue;
-
-        $outputs = array();
-        $routing = array();
-        foreach ($routesByIg[$igId] as $route) {
-            $ogId = intval($route['outputGroupId']);
-            $connected = isset($route['connected']) && $route['connected'];
-            $volume = isset($route['volume']) ? max(0, min(100, intval($route['volume']))) : 100;
-            $mute = isset($route['mute']) && $route['mute'];
-
-            if ($connected) {
-                $outputs[] = $ogId;
-            }
-            // Always store per-path settings (even if not connected, preserve volume)
-            $routing[strval($ogId)] = array('volume' => $volume, 'mute' => $mute);
+    pw_update_json_file($configFile, function (&$data) use ($routesByIg) {
+        if (!is_array($data) || !isset($data['inputGroups']) || !is_array($data['inputGroups'])) {
+            return false;
         }
+        foreach ($data['inputGroups'] as &$ig) {
+            $igId = isset($ig['id']) ? intval($ig['id']) : 0;
+            if (!isset($routesByIg[$igId]))
+                continue;
 
-        $ig['outputs'] = $outputs;
-        $ig['routing'] = $routing;
-    }
-    unset($ig);
+            $outputs = array();
+            $routing = array();
+            foreach ($routesByIg[$igId] as $route) {
+                $ogId = intval($route['outputGroupId']);
+                $connected = isset($route['connected']) && $route['connected'];
+                $volume = isset($route['volume']) ? max(0, min(100, intval($route['volume']))) : 100;
+                $mute = isset($route['mute']) && $route['mute'];
 
-    file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                if ($connected) {
+                    $outputs[] = $ogId;
+                }
+                // Always store per-path settings (even if not connected, preserve volume)
+                $routing[strval($ogId)] = array('volume' => $volume, 'mute' => $mute);
+            }
+
+            $ig['outputs'] = $outputs;
+            $ig['routing'] = $routing;
+        }
+        unset($ig);
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     GenerateBackupViaAPI('Routing matrix was modified.');
 
     return json(array("status" => "OK", "message" => "Routing matrix saved"));
@@ -3626,7 +3739,7 @@ function SetRoutingPathVolume($bodyOverride = null)
     // Find the internal combine-stream output that targets this output group
     // The internal stream name pattern: <combine_name>.<target_name>
     $env = "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp";
-    $raw = shell_exec($SUDO . " " . $env . " pw-dump 2>/dev/null");
+    $raw = shell_exec($SUDO . " " . $env . " timeout 5 pw-dump 2>/dev/null");
     if (empty($raw)) {
         return json(array("status" => "error", "message" => "Cannot connect to PipeWire"));
     }
@@ -3649,24 +3762,29 @@ function SetRoutingPathVolume($bodyOverride = null)
     }
 
     // Also update saved config for persistence
-    foreach ($igData['inputGroups'] as &$ig) {
-        if (intval($ig['id']) === $igId) {
-            if (!isset($ig['routing']))
-                $ig['routing'] = array();
-            $pathKey = strval($ogId);
-            if (!isset($ig['routing'][$pathKey]))
-                $ig['routing'][$pathKey] = array();
-            if ($isMuteToggle) {
-                $ig['routing'][$pathKey]['mute'] = $muted;
-            } else {
-                $ig['routing'][$pathKey]['volume'] = $volumePct;
-                $ig['routing'][$pathKey]['mute'] = false;
-            }
-            break;
+    pw_update_json_file($configFile, function (&$igData) use ($igId, $ogId, $isMuteToggle, $muted, $volumePct) {
+        if (!is_array($igData) || !isset($igData['inputGroups'])) {
+            return false;
         }
-    }
-    unset($ig);
-    file_put_contents($configFile, json_encode($igData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        foreach ($igData['inputGroups'] as &$ig) {
+            if (intval($ig['id']) === $igId) {
+                if (!isset($ig['routing']))
+                    $ig['routing'] = array();
+                $pathKey = strval($ogId);
+                if (!isset($ig['routing'][$pathKey]))
+                    $ig['routing'][$pathKey] = array();
+                if ($isMuteToggle) {
+                    $ig['routing'][$pathKey]['mute'] = $muted;
+                } else {
+                    $ig['routing'][$pathKey]['volume'] = $volumePct;
+                    $ig['routing'][$pathKey]['mute'] = false;
+                }
+                break;
+            }
+        }
+        unset($ig);
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
     $what = $isMuteToggle
         ? ($muted ? "Route muted" : "Route unmuted at {$volumePct}%")
@@ -3842,44 +3960,34 @@ function LoadRoutingPreset()
 
     // Apply preset routing to matching input groups (by ID)
     $applied = 0;
-    foreach ($preset['routing'] as $presetIg) {
-        $presetIgId = intval($presetIg['inputGroupId']);
-        foreach ($data['inputGroups'] as &$ig) {
-            if (intval($ig['id']) === $presetIgId) {
-                $ig['outputs'] = $presetIg['outputs'];
-                $ig['routing'] = $presetIg['routing'];
-                if (isset($presetIg['effects'])) {
-                    $ig['effects'] = $presetIg['effects'];
-                }
-                $applied++;
-                break;
-            }
+    pw_update_json_file($configFile, function (&$data) use ($preset, &$applied) {
+        if (!is_array($data) || !isset($data['inputGroups'])) {
+            return false;
         }
-        unset($ig);
-    }
-
-    file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        foreach ($preset['routing'] as $presetIg) {
+            $presetIgId = intval($presetIg['inputGroupId']);
+            foreach ($data['inputGroups'] as &$ig) {
+                if (intval($ig['id']) === $presetIgId) {
+                    $ig['outputs'] = $presetIg['outputs'];
+                    $ig['routing'] = $presetIg['routing'];
+                    if (isset($presetIg['effects'])) {
+                        $ig['effects'] = $presetIg['effects'];
+                    }
+                    $applied++;
+                    break;
+                }
+            }
+            unset($ig);
+        }
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
     // Apply video routing from preset (if present)
     $videoApplied = 0;
     if (isset($preset['videoRouting']) && is_array($preset['videoRouting'])) {
         $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
         if (file_exists($videoGroupsFile)) {
-            $vData = json_decode(file_get_contents($videoGroupsFile), true);
-            if (is_array($vData) && isset($vData['videoOutputGroups'])) {
-                foreach ($preset['videoRouting'] as $vr) {
-                    $gid = intval($vr['groupId']);
-                    foreach ($vData['videoOutputGroups'] as &$vg) {
-                        if (intval($vg['id']) === $gid) {
-                            $vg['videoSource'] = isset($vr['videoSource']) ? $vr['videoSource'] : '';
-                            $videoApplied++;
-                            break;
-                        }
-                    }
-                    unset($vg);
-                }
-                file_put_contents($videoGroupsFile, json_encode($vData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-            }
+            $videoApplied = pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting']);
         }
     }
 
@@ -3924,6 +4032,66 @@ function DeleteRoutingPreset()
 
     unlink($presetFile);
     return json(array("status" => "OK", "message" => "Preset '$name' deleted"));
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Store a routing preset's video sources into pipewire-video-groups.json.
+// With $onlyChanges, groups already on their source are left alone and not
+// counted.  Returns the number of groups set.
+function pw_store_preset_video_routing($videoGroupsFile, $videoRouting, $onlyChanges = false)
+{
+    $count = 0;
+    pw_update_json_file($videoGroupsFile, function (&$vData) use ($videoRouting, $onlyChanges, &$count) {
+        $count = 0;
+        if (!is_array($vData) || !isset($vData['videoOutputGroups']) || !is_array($vData['videoOutputGroups'])) {
+            return false;
+        }
+        foreach ($videoRouting as $vr) {
+            $gid = intval($vr['groupId']);
+            foreach ($vData['videoOutputGroups'] as &$vg) {
+                if (intval($vg['id']) === $gid) {
+                    $newSrc = isset($vr['videoSource']) ? $vr['videoSource'] : '';
+                    $curSrc = isset($vg['videoSource']) ? $vg['videoSource'] : '';
+                    if (!$onlyChanges || $newSrc !== $curSrc) {
+                        $vg['videoSource'] = $newSrc;
+                        $count++;
+                    }
+                    break;
+                }
+            }
+            unset($vg);
+        }
+        return !$onlyChanges || $count > 0;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    return $count;
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Store a routing preset's outputs, routing and effects into the input groups
+// it names, for LiveApplyRoutingPreset().  Re-read rather than its own copy:
+// the live apply spends seconds in pw-cli between reading and saving.
+function pw_store_routing_preset($configFile, $preset)
+{
+    pw_update_json_file($configFile, function (&$data) use ($preset) {
+        if (!is_array($data) || !isset($data['inputGroups'])) {
+            return false;
+        }
+        foreach ($preset['routing'] as $presetIg) {
+            $presetIgId = intval($presetIg['inputGroupId']);
+            foreach ($data['inputGroups'] as &$ig) {
+                if (intval($ig['id']) === $presetIgId) {
+                    $ig['outputs'] = $presetIg['outputs'];
+                    $ig['routing'] = isset($presetIg['routing']) ? $presetIg['routing'] : array();
+                    if (isset($presetIg['effects'])) {
+                        $ig['effects'] = $presetIg['effects'];
+                    }
+                    break;
+                }
+            }
+            unset($ig);
+        }
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -4012,11 +4180,9 @@ function LiveApplyRoutingPreset()
 
         // Find matching current input group
         $currentIg = null;
-        $currentIgIdx = null;
-        foreach ($data['inputGroups'] as $idx => $ig) {
+        foreach ($data['inputGroups'] as $ig) {
             if (intval($ig['id']) === $presetIgId) {
                 $currentIg = $ig;
-                $currentIgIdx = $idx;
                 break;
             }
         }
@@ -4059,11 +4225,9 @@ function LiveApplyRoutingPreset()
         foreach ($preset['routing'] as $presetIg) {
             $presetIgId = intval($presetIg['inputGroupId']);
             $currentIg = null;
-            $currentIgIdx = null;
-            foreach ($data['inputGroups'] as $idx => $ig) {
+            foreach ($data['inputGroups'] as $ig) {
                 if (intval($ig['id']) === $presetIgId) {
                     $currentIg = $ig;
-                    $currentIgIdx = $idx;
                     break;
                 }
             }
@@ -4165,20 +4329,10 @@ function LiveApplyRoutingPreset()
                 }
             }
 
-            // Update config for persistence
-            $data['inputGroups'][$currentIgIdx]['outputs'] = $presetIg['outputs'];
-            $data['inputGroups'][$currentIgIdx]['routing'] =
-                isset($presetIg['routing']) ? $presetIg['routing'] : array();
-            if (isset($presetIg['effects'])) {
-                $data['inputGroups'][$currentIgIdx]['effects'] = $presetIg['effects'];
-            }
         }
 
         // Persist config
-        file_put_contents(
-            $configFile,
-            json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
-        );
+        pw_store_routing_preset($configFile, $preset);
 
         // Apply video routing from preset if present (video changes always
         // need a consumer restart, so we save + apply separately)
@@ -4186,30 +4340,11 @@ function LiveApplyRoutingPreset()
         if (isset($preset['videoRouting']) && is_array($preset['videoRouting'])) {
             $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
             if (file_exists($videoGroupsFile)) {
-                $vData = json_decode(file_get_contents($videoGroupsFile), true);
-                if (is_array($vData) && isset($vData['videoOutputGroups'])) {
-                    $vChanged = 0;
-                    foreach ($preset['videoRouting'] as $vr) {
-                        $gid = intval($vr['groupId']);
-                        foreach ($vData['videoOutputGroups'] as &$vg) {
-                            if (intval($vg['id']) === $gid) {
-                                $newSrc = isset($vr['videoSource']) ? $vr['videoSource'] : '';
-                                $curSrc = isset($vg['videoSource']) ? $vg['videoSource'] : '';
-                                if ($newSrc !== $curSrc) {
-                                    $vg['videoSource'] = $newSrc;
-                                    $vChanged++;
-                                }
-                                break;
-                            }
-                        }
-                        unset($vg);
-                    }
-                    if ($vChanged > 0) {
-                        file_put_contents($videoGroupsFile, json_encode($vData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-                        // Re-apply video groups to update consumers
-                        ApplyPipeWireVideoGroups();
-                        $videoMsg = ", $vChanged video source change(s) applied";
-                    }
+                $vChanged = pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting'], true);
+                if ($vChanged > 0) {
+                    // Re-apply video groups to update consumers
+                    ApplyPipeWireVideoGroups();
+                    $videoMsg = ", $vChanged video source change(s) applied";
                 }
             }
         }
@@ -4229,43 +4364,13 @@ function LiveApplyRoutingPreset()
 
     // ── Topology changed — must update config and do full apply ─────────
     // First update the config with the preset data
-    foreach ($preset['routing'] as $presetIg) {
-        $presetIgId = intval($presetIg['inputGroupId']);
-        foreach ($data['inputGroups'] as $idx => &$ig) {
-            if (intval($ig['id']) === $presetIgId) {
-                $ig['outputs'] = $presetIg['outputs'];
-                $ig['routing'] = isset($presetIg['routing']) ? $presetIg['routing'] : array();
-                if (isset($presetIg['effects'])) {
-                    $ig['effects'] = $presetIg['effects'];
-                }
-                break;
-            }
-        }
-        unset($ig);
-    }
-    file_put_contents(
-        $configFile,
-        json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
-    );
+    pw_store_routing_preset($configFile, $preset);
 
     // Also apply video routing from preset if present
     if (isset($preset['videoRouting']) && is_array($preset['videoRouting'])) {
         $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
         if (file_exists($videoGroupsFile)) {
-            $vData = json_decode(file_get_contents($videoGroupsFile), true);
-            if (is_array($vData) && isset($vData['videoOutputGroups'])) {
-                foreach ($preset['videoRouting'] as $vr) {
-                    $gid = intval($vr['groupId']);
-                    foreach ($vData['videoOutputGroups'] as &$vg) {
-                        if (intval($vg['id']) === $gid) {
-                            $vg['videoSource'] = isset($vr['videoSource']) ? $vr['videoSource'] : '';
-                            break;
-                        }
-                    }
-                    unset($vg);
-                }
-                file_put_contents($videoGroupsFile, json_encode($vData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-            }
+            pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting']);
         }
     }
 
@@ -4310,7 +4415,19 @@ function SaveInputGroupEffects()
         return json(array("status" => "error", "message" => "Input group $groupId not found"));
     }
 
-    file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    $effects = $body['effects'];
+    pw_update_json_file($configFile, function (&$data) use ($groupId, $effects) {
+        if (!is_array($data) || !isset($data['inputGroups']) || !is_array($data['inputGroups'])) {
+            return false;
+        }
+        foreach ($data['inputGroups'] as &$ig) {
+            if (intval($ig['id']) === $groupId) {
+                $ig['effects'] = $effects;
+                return true;
+            }
+        }
+        return false;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     GenerateBackupViaAPI("Input group effects updated.");
 
     return json(array("status" => "OK", "message" => "Effects saved. Apply to activate.", "needsApply" => true));
@@ -4405,22 +4522,26 @@ function UpdateInputGroupEQRealtime()
 
     // Also save to config for persistence
     if (file_exists($configFile)) {
-        $data = json_decode(file_get_contents($configFile), true);
-        foreach ($data['inputGroups'] as &$ig) {
-            if (intval($ig['id']) === $groupId) {
-                if (isset($ig['effects']['eq']['bands'][$bandIdx])) {
-                    if (isset($body['freq']))
-                        $ig['effects']['eq']['bands'][$bandIdx]['freq'] = floatval($body['freq']);
-                    if (isset($body['gain']))
-                        $ig['effects']['eq']['bands'][$bandIdx]['gain'] = floatval($body['gain']);
-                    if (isset($body['q']))
-                        $ig['effects']['eq']['bands'][$bandIdx]['q'] = floatval($body['q']);
-                }
-                break;
+        pw_update_json_file($configFile, function (&$data) use ($groupId, $bandIdx, $body) {
+            if (!is_array($data) || !isset($data['inputGroups']) || !is_array($data['inputGroups'])) {
+                return false;
             }
-        }
-        unset($ig);
-        file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+            foreach ($data['inputGroups'] as &$ig) {
+                if (intval($ig['id']) === $groupId) {
+                    if (isset($ig['effects']['eq']['bands'][$bandIdx])) {
+                        if (isset($body['freq']))
+                            $ig['effects']['eq']['bands'][$bandIdx]['freq'] = floatval($body['freq']);
+                        if (isset($body['gain']))
+                            $ig['effects']['eq']['bands'][$bandIdx]['gain'] = floatval($body['gain']);
+                        if (isset($body['q']))
+                            $ig['effects']['eq']['bands'][$bandIdx]['q'] = floatval($body['q']);
+                    }
+                    break;
+                }
+            }
+            unset($ig);
+            return true;
+        }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     }
 
     return json(array(
@@ -8975,7 +9096,10 @@ function SavePipeWireVideoGroups()
     }
     unset($grp);
 
-    file_put_contents($configFile, json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    pw_update_json_file($configFile, function (&$cur) use ($decoded) {
+        $cur = $decoded;
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
     return json(array("status" => "OK", "message" => "Video output groups saved"));
 }
@@ -9089,6 +9213,7 @@ function ApplyPipeWireVideoGroups($overrideData = null)
     // not within one.
     $seenRtspMounts = array();
     $enabledGroupCount = 0;
+    $generated = array(); // group id => the generated names saved back below
 
     foreach ($data['videoOutputGroups'] as &$grp) {
         if (!isset($grp['enabled']) || !$grp['enabled'])
@@ -9101,6 +9226,7 @@ function ApplyPipeWireVideoGroups($overrideData = null)
         // Generate stable group PipeWire node name
         $groupSlug = preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower(isset($grp['name']) ? $grp['name'] : 'group'));
         $grp['pipeWireNodeName'] = "fpp_video_group_" . $grp['id'] . "_" . $groupSlug;
+        $generated[intval($grp['id'])] = array('pipeWireNodeName' => $grp['pipeWireNodeName'], 'members' => array());
 
         $memberIdx = 0;
         foreach ($grp['members'] as $memberKey => $member) {
@@ -9208,6 +9334,8 @@ function ApplyPipeWireVideoGroups($overrideData = null)
                     // to route audio to, and the mount path as normalised.
                     $grp['members'][$memberKey]['mountPoint'] = $mount;
                     $grp['members'][$memberKey]['audioNodeName'] = $entry['audioNodeName'];
+                    $generated[intval($grp['id'])]['members'][$memberKey] = array('mountPoint' => $mount, 'audioNodeName' => $entry['audioNodeName'],
+                        'was' => isset($member['mountPoint']) ? $member['mountPoint'] : null);
                     break;
 
                 default:
@@ -9219,9 +9347,31 @@ function ApplyPipeWireVideoGroups($overrideData = null)
     }
     unset($grp);
 
-    // Save back with generated node names
+    // Save back the generated node names: only those, onto the file as it is
+    // now, so a save made meanwhile isn't undone
     if (!$useOverride) {
-        file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        pw_update_json_file($configFile, function (&$fresh) use ($generated) {
+            if (!is_array($fresh) || !isset($fresh['videoOutputGroups']) || !is_array($fresh['videoOutputGroups'])) {
+                return false;
+            }
+            foreach ($fresh['videoOutputGroups'] as &$fg) {
+                $gid = isset($fg['id']) ? intval($fg['id']) : 0;
+                if (!isset($generated[$gid]))
+                    continue;
+                $fg['pipeWireNodeName'] = $generated[$gid]['pipeWireNodeName'];
+                foreach ($generated[$gid]['members'] as $memberKey => $vals) {
+                    // Only onto the same member: a save meanwhile may have moved another into its place
+                    $fm = isset($fg['members'][$memberKey]) ? $fg['members'][$memberKey] : null;
+                    if (is_array($fm) && (isset($fm['type']) ? $fm['type'] : '') === 'rtsp'
+                        && (isset($fm['mountPoint']) ? $fm['mountPoint'] : null) === $vals['was']) {
+                        $fg['members'][$memberKey]['mountPoint'] = $vals['mountPoint'];
+                        $fg['members'][$memberKey]['audioNodeName'] = $vals['audioNodeName'];
+                    }
+                }
+            }
+            unset($fg);
+            return true;
+        }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     }
 
     // Write consumer config (read by fppd VideoOutputManager)
@@ -9941,16 +10091,21 @@ function SaveVideoRoutingMatrix()
 
     // Update each group's videoSource
     $updated = 0;
-    foreach ($data['videoOutputGroups'] as &$grp) {
-        $gid = isset($grp['id']) ? intval($grp['id']) : 0;
-        if (isset($assignmentMap[$gid])) {
-            $grp['videoSource'] = $assignmentMap[$gid];
-            $updated++;
+    pw_update_json_file($configFile, function (&$data) use ($assignmentMap, &$updated) {
+        $updated = 0;
+        if (!is_array($data) || !isset($data['videoOutputGroups']) || !is_array($data['videoOutputGroups'])) {
+            return false;
         }
-    }
-    unset($grp);
-
-    file_put_contents($configFile, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        foreach ($data['videoOutputGroups'] as &$grp) {
+            $gid = isset($grp['id']) ? intval($grp['id']) : 0;
+            if (isset($assignmentMap[$gid])) {
+                $grp['videoSource'] = $assignmentMap[$gid];
+                $updated++;
+            }
+        }
+        unset($grp);
+        return true;
+    }, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     GenerateBackupViaAPI('Video routing matrix was modified.');
 
     return json(array("status" => "OK", "message" => "$updated video group(s) updated"));
