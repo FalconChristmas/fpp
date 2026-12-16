@@ -939,6 +939,60 @@ function WriteFileAtomic($path, $data)
     return true;
 }
 
+// Take an exclusive flock on lock file $path, waiting at most $timeout seconds.
+// Returns the handle (release with ReleaseExclusiveLock()), or false: callers
+// then go on unlocked and say so.  A missing directory is made (handed to its
+// parent's owner when root makes it); a new lock file is group-writable, and
+// one it can't write is opened read-only, which flock() accepts.
+function OpenExclusiveLock($path, $timeout = 5)
+{
+    $dir = dirname($path);
+    if (!is_dir($dir)) {
+        $top = $dir; // the highest folder this makes
+        while (!is_dir(dirname($top)) && dirname($top) !== $top)
+            $top = dirname($top);
+        if (@mkdir($dir, 0775, true) && function_exists('posix_getuid') && posix_getuid() === 0) {
+            $uid = @fileowner(dirname($top));
+            $gid = @filegroup(dirname($top));
+            for ($d = $dir; strlen($d) >= strlen($top); $d = dirname($d)) {
+                @chown($d, $uid);
+                @chgrp($d, $gid);
+            }
+        }
+    }
+    $created = !file_exists($path);
+    $lock = @fopen($path, 'c');
+    if ($lock !== false) {
+        if ($created) {
+            @chmod($path, 0664);
+        }
+    } else {
+        $lock = @fopen($path, 'r');
+    }
+    if ($lock === false) {
+        return false;
+    }
+    $deadline = microtime(true) + $timeout;
+    while (!flock($lock, LOCK_EX | LOCK_NB, $held)) {
+        // Wait only while someone holds it; a filesystem that can't lock
+        // (NFS/CIFS without lockd) fails at once, as a blocking flock did.
+        if (!$held || microtime(true) >= $deadline) {
+            fclose($lock);
+            return false;
+        }
+        usleep(20000);
+    }
+    return $lock;
+}
+
+function ReleaseExclusiveLock($lock)
+{
+    if ($lock !== false) {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
 /**
  * Resolve a stable ALSA card ID (e.g. "S3", "bcm2835ALSA") to its current ALSA
  * card number by scanning /proc/asound/cards.  Returns the card number as a
