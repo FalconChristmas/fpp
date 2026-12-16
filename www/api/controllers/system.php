@@ -1211,6 +1211,20 @@ function GetUpdateActivity()
     return json($activity);
 }
 
+// The lock that runs targeted Volume Adjusts one at a time, for all targets,
+// or false when a waiter has queued 15 s (it then adjusts unlocked, as
+// before).  15 s covers a burst queued behind one another, each bounded.
+function SystemVolumeAdjustLock()
+{
+    global $settings;
+    $file = $settings['mediaDirectory'] . '/tmp/fpp-volume-adjust.lock';
+    $lock = OpenExclusiveLock($file, 15);
+    if ($lock === false) {
+        error_log("SystemVolumeAdjustLock: cannot lock $file; adjusting unlocked");
+    }
+    return $lock;
+}
+
 /**
  * Set volume
  *
@@ -1247,12 +1261,21 @@ function SystemSetAudio()
         // "adjust" is a delta against the target's own current level, for
         // Volume Adjust; "volume" is absolute.
         if (isset($input['adjust'])) {
-            $current = SystemGetTargetVolume($input['target']);
-            if ($current < 0) {
-                http_response_code(400);
-                return json(array("status" => "ERROR", "message" => "Could not read current volume for target"));
+            // Read, add and set under one lock, or two adjusts read the same
+            // level and a step is lost (#3268).  Not the config file's lock,
+            // which the setter takes itself.
+            $lock = SystemVolumeAdjustLock();
+            try {
+                $current = SystemGetTargetVolume($input['target']);
+                if ($current < 0) {
+                    http_response_code(400);
+                    return json(array("status" => "ERROR", "message" => "Could not read current volume for target"));
+                }
+                $vol = max(0, min(100, $current + intval($input['adjust'])));
+                return SystemSetTargetedAudio($input['target'], $vol);
+            } finally {
+                ReleaseExclusiveLock($lock);
             }
-            $vol = max(0, min(100, $current + intval($input['adjust'])));
         }
         return SystemSetTargetedAudio($input['target'], $vol);
     }
