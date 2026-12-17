@@ -37,6 +37,7 @@
 #include "../channeloutput/channeloutputthread.h"
 #include "../common.h"
 #include "../effects.h"
+#include "../FileMonitor.h"
 #include "../Sequence.h" // FPPD_MAX_CHANNELS bounds an overlay range
 #include "../log.h"
 #include "../settings.h"
@@ -161,6 +162,41 @@ static std::shared_ptr<PixelOverlayModel> makeModelOwner(PixelOverlayModel* m) {
     });
 }
 
+// One reload at a time: the save that writes model-overlays.json and the
+// FileMonitor callback its write sets off both call reloadModels().
+static std::mutex s_reloadLock;
+// What each model loaded from model-overlays.json was defined as, by name, so
+// a reload can leave the unchanged ones alone. Guarded by modelsLock.
+static std::map<std::string, std::string> s_fileDefinitions;
+
+// The model definitions in config/model-overlays.json, in file order, and its
+// autoCreate if it has one. No file is no models. False when the file is
+// there but unusable; the caller keeps what it has.
+static bool readModelOverlaysFile(std::vector<Json::Value>& defs, bool& hasAutoCreate, bool& autoCreate) {
+    std::string filename(FPP_DIR_CONFIG("/model-overlays.json"));
+    if (!FileExists(filename)) {
+        return true;
+    }
+    Json::Value root;
+    if (!LoadJsonFromFile(filename, root, JsonRoot::Object)) {
+        LogErr(VB_CHANNELOUT, "Error parsing model-overlays.json.\n");
+        return false;
+    }
+    if (root["autoCreate"].isBool()) {
+        hasAutoCreate = true;
+        autoCreate = root["autoCreate"].asBool();
+    }
+    const Json::Value& models = root["models"];
+    if (!models.isNull() && !models.isArray()) {
+        LogErr(VB_CHANNELOUT, "model-overlays.json: \"models\" is not an array - no models loaded from it\n");
+        return false;
+    }
+    for (Json::ArrayIndex c = 0; c < models.size(); c++) {
+        defs.push_back(models[c]);
+    }
+    return true;
+}
+
 PixelOverlayManager::PixelOverlayManager() :
     numActive(0) {
 }
@@ -185,6 +221,13 @@ void PixelOverlayManager::Initialize() {
     loadModelMap();
     loadFonts();
     RegisterCommands();
+    // Not modificationsOnly: the config directory is watched too, so a file
+    // that is created, replaced by a rename or deleted is seen as well.
+    for (const char* f : { "/model-overlays.json", "/xlights-submodels.json", "/xlights-modelgroups.json" }) {
+        FileMonitor::INSTANCE.AddFile("PixelOverlayManager", FPP_DIR_CONFIG(f), [this]() {
+            reloadModels();
+        });
+    }
 }
 
 void PixelOverlayManager::addModel(Json::Value config) {
@@ -313,34 +356,203 @@ void PixelOverlayManager::loadModelMap() {
     subModelIndexLoaded = false;
     ConvertCMMFileToJSON();
 
-    std::string filename(FPP_DIR_CONFIG("/model-overlays.json"));
-    if (FileExists(filename)) {
-        Json::Value root;
-        bool result = LoadJsonFromFile(filename, root, JsonRoot::Object);
-        if (!result) {
-            LogErr(VB_CHANNELOUT, "Error parsing model-overlays.json.");
-            return;
-        }
-
-        if (root["autoCreate"].isBool()) {
-            autoCreate = root["autoCreate"].asBool();
+    std::vector<Json::Value> defs;
+    bool hasAutoCreate = false;
+    bool fileAutoCreate = true;
+    if (!readModelOverlaysFile(defs, hasAutoCreate, fileAutoCreate)) {
+        return;
+    }
+    if (hasAutoCreate) {
+        autoCreate = fileAutoCreate;
+    }
+    std::unique_lock<std::recursive_mutex> lock(modelsLock);
+    s_fileDefinitions.clear();
+    for (size_t c = 0; c < defs.size(); c++) {
+        std::string name;
+        if (PixelOverlayModel::configName(defs[c], name) && !s_fileDefinitions.count(name)) {
+            s_fileDefinitions[name] = SaveJsonToString(defs[c], "");
         }
         // Runs at startup with nothing above it to catch: a throw here was a
         // crash on every boot until someone fixed the file by hand.
-        const Json::Value& models = root["models"];
-        if (!models.isNull() && !models.isArray()) {
-            LogErr(VB_CHANNELOUT, "model-overlays.json: \"models\" is not an array - no models loaded from it\n");
-            return;
-        }
-        for (Json::ArrayIndex c = 0; c < models.size(); c++) {
-            try {
-                addModel(models[c]);
-            } catch (const std::exception& e) {
-                LogErr(VB_CHANNELOUT, "model-overlays.json: skipping model %d: %s\n", (int)c, e.what());
-            }
+        try {
+            addModel(defs[c]);
+        } catch (const std::exception& e) {
+            LogErr(VB_CHANNELOUT, "model-overlays.json: skipping model %d: %s\n", (int)c, e.what());
         }
     }
 }
+
+// Takes `name`'s model out of the map, the way a model that goes away while
+// fppd runs has to go. modelsLock is held. The returned reference goes to
+// finishRetiring() once modelsLock is released.
+std::shared_ptr<PixelOverlayModel> PixelOverlayManager::retireModelLocked(const std::string& name) {
+    auto it = models.find(name);
+    if (it == models.end() || !it->second.model) {
+        return nullptr;
+    }
+    PixelOverlayModel* pmodel = it->second.model;
+    // Every submodel of this model lets go of it before it is freed. A
+    // submodel caches its parent pointer the first time it resolves it,
+    // and the parent's destructor only reaches the children currently
+    // enabled within it, so a disabled one (or one refused for lying
+    // outside the parent) kept a dangling pointer across an output
+    // reload. Enabling it again called into the freed model and put it
+    // back on the active list. Done under modelsLock, before the model
+    // leaves the map, so nothing can resolve it again in between.
+    for (auto& m : models) {
+        PixelOverlayModelSub* sub = dynamic_cast<PixelOverlayModelSub*>(m.second.model);
+        if (sub && sub->getParentName() == name) {
+            sub->resetParent();
+        }
+    }
+    // Retired before it leaves the map: from here a reference holder can
+    // still use it, but nothing may schedule it or make it active again.
+    {
+        std::lock_guard<std::mutex> l(s_retiredLock);
+        s_retired.insert(pmodel);
+    }
+    // Its shm names go now, under modelsLock, before a replacement can
+    // be created with them: a holder can keep it alive past that, and its
+    // destructor unlinked the replacement's segments.
+    pmodel->releaseSharedMemoryNames();
+    std::shared_ptr<PixelOverlayModel> owner = std::move(it->second.owner);
+    modelNames.remove(name);
+    it->second.model = nullptr;
+    ++modelsGeneration;
+    for (auto& l : it->second.listeners) {
+        l.second(nullptr);
+    }
+    return owner;
+}
+
+// The rest of retiring a model, with modelsLock released, which
+// removePeriodicUpdateAndWait() requires: it waits for a running update of
+// the model to finish.
+void PixelOverlayManager::finishRetiring(std::shared_ptr<PixelOverlayModel> owner) {
+    if (!owner) {
+        return;
+    }
+    PixelOverlayModel* pmodel = owner.get();
+    removePeriodicUpdateAndWait(pmodel);
+    std::unique_lock<std::recursive_mutex> alock(activeModelsLock);
+    activeModels.remove(pmodel);
+    updateActiveCountLocked();
+    alock.unlock();
+
+    // Frees it now, or when the last getModelShared() holder lets go -
+    // a bulk data PUT or effect start that looked it up before this, a
+    // playlist image entry until its next draw, or a submodel's
+    // setState() on the effect or output thread. The destructor takes no
+    // overlay lock and touches nothing by name, so any of those threads
+    // can run it.
+    owner.reset();
+}
+
+// Brings the models in line with config/model-overlays.json,
+// xlights-submodels.json and xlights-modelgroups.json without a restart:
+// fppd calls it when one of them is written (FileMonitor) and when
+// POST /api/models saves the first.
+//
+// A model whose definition is unchanged is left alone - its state, its
+// running effect and its shared memory carry on - so saving the same files
+// again changes nothing. A model whose definition changed or went is retired
+// as an output reload retires an auto-created model, and a changed or new one
+// is created. xLights submodels and groups are built from the index on first
+// use; when anything changed they are all dropped, to be built again from the
+// new files (and the new parents) the next time they are named.
+// Auto-created models belong to the outputs and are not touched.
+void PixelOverlayManager::reloadModels() {
+    std::lock_guard<std::mutex> rl(s_reloadLock);
+
+    std::vector<Json::Value> defs;
+    bool hasAutoCreate = false;
+    bool fileAutoCreate = true;
+    if (!readModelOverlaysFile(defs, hasAutoCreate, fileAutoCreate)) {
+        LogWarn(VB_CHANNELOUT, "model-overlays.json could not be used; keeping the models already loaded\n");
+        return;
+    }
+    std::map<std::string, std::string> newDefinitions;
+    std::vector<std::pair<std::string, Json::Value>> fileModels;
+    for (auto& d : defs) {
+        std::string name;
+        if (!PixelOverlayModel::configName(d, name) || newDefinitions.count(name)) {
+            continue; // addModel() turns these away; see loadModelMap()
+        }
+        newDefinitions[name] = SaveJsonToString(d, "");
+        fileModels.emplace_back(name, d);
+    }
+
+    std::vector<std::shared_ptr<PixelOverlayModel>> retired;
+    std::vector<Json::Value> toAdd;
+    {
+        std::unique_lock<std::recursive_mutex> lock(modelsLock);
+        std::vector<std::string> changed;
+        for (auto& m : models) {
+            if (!m.second.model || m.second.model->isAutoCreated()) {
+                continue;
+            }
+            auto was = s_fileDefinitions.find(m.first);
+            if (was != s_fileDefinitions.end()) {
+                auto now = newDefinitions.find(m.first);
+                if (now == newDefinitions.end() || now->second != was->second) {
+                    changed.push_back(m.first);
+                }
+            }
+        }
+
+        // The index is read again from the new files. Only one that was
+        // loaded can have built any models.
+        bool hadIndex = subModelIndexLoaded;
+        std::map<std::string, std::string> oldSubModels;
+        oldSubModels.swap(subModelConfigs);
+        modelGroupSummaries.clear();
+        subModelIndexLoaded = false;
+        if (hadIndex) {
+            loadSubModelIndex();
+        }
+
+        bool anyChange = s_fileDefinitions != newDefinitions ||
+                         (hadIndex && oldSubModels != subModelConfigs);
+        if (anyChange) {
+            for (auto& m : models) {
+                if (m.second.model && !m.second.model->isAutoCreated() &&
+                    !s_fileDefinitions.count(m.first) && oldSubModels.count(m.first) &&
+                    std::find(changed.begin(), changed.end(), m.first) == changed.end()) {
+                    changed.push_back(m.first);
+                }
+            }
+        }
+        for (auto& name : changed) {
+            retired.push_back(retireModelLocked(name));
+        }
+        for (auto& f : fileModels) {
+            auto it = models.find(f.first);
+            if (it == models.end() || !it->second.model) {
+                toAdd.push_back(f.second);
+            }
+        }
+        s_fileDefinitions.swap(newDefinitions);
+        // Written only when it changes: the outputs read it with no lock.
+        if (hasAutoCreate && autoCreate != fileAutoCreate) {
+            autoCreate = fileAutoCreate;
+        }
+        if (anyChange) {
+            LogInfo(VB_CHANNELOUT, "Pixel overlay models reloaded: %d removed or replaced, %d created\n",
+                    (int)changed.size(), (int)toAdd.size());
+        }
+    }
+    for (auto& o : retired) {
+        finishRetiring(std::move(o));
+    }
+    for (auto& c : toAdd) {
+        try {
+            addModel(c);
+        } catch (const std::exception& e) {
+            LogErr(VB_CHANNELOUT, "model-overlays.json: skipping a model: %s\n", e.what());
+        }
+    }
+}
+
 void PixelOverlayManager::ConvertCMMFileToJSON() {
     FILE* fp;
     char buf[64];
@@ -1830,7 +2042,8 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
 }
 /**
  * Replace the overlay model definitions (writes config/model-overlays.json) and
- * flag fppd for restart.
+ * load them. Changed and new models are live when it answers; fppd is flagged
+ * for restart only when autoCreate changed.
  *
  * @route POST /api/models
  * @response 200 Model overlay configuration saved.
@@ -1894,8 +2107,22 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
             close(fp);
             LogDebug(VB_COMMAND, "POST /api/models from %s: saved %zu bytes to %s\n",
                      getEffectiveClientIP(req).c_str(), content.length(), filename);
-            std::string nvresults;
-            urlPut("http://127.0.0.1/api/settings/restartFlag", "1", nvresults);
+            // The models are live when this answers; the file's own change
+            // notification then finds nothing left to do. Only autoCreate
+            // still needs a restart: the outputs make their models at start.
+            bool oldAutoCreate;
+            {
+                std::unique_lock<std::recursive_mutex> lock(modelsLock);
+                oldAutoCreate = autoCreate;
+            }
+            reloadModels();
+            std::unique_lock<std::recursive_mutex> lock(modelsLock);
+            bool autoCreateChanged = autoCreate != oldAutoCreate;
+            lock.unlock();
+            if (autoCreateChanged) {
+                std::string nvresults;
+                urlPut("http://127.0.0.1/api/settings/restartFlag", "1", nvresults);
+            }
             return makeStringResponse("{ \"Status\": \"OK\", \"Message\": \"\"}", 200);
         }
     }
@@ -2550,58 +2777,13 @@ void PixelOverlayManager::addAutoOverlayModel(const std::string& name,
 }
 void PixelOverlayManager::removeAutoOverlayModel(const std::string& name) {
     std::unique_lock<std::recursive_mutex> lock(modelsLock);
-    PixelOverlayModel* pmodel = models[name].model;
-    if (pmodel && pmodel->isAutoCreated()) {
-        // Every submodel of this model lets go of it before it is freed. A
-        // submodel caches its parent pointer the first time it resolves it,
-        // and the parent's destructor only reaches the children currently
-        // enabled within it, so a disabled one (or one refused for lying
-        // outside the parent) kept a dangling pointer across an output
-        // reload. Enabling it again called into the freed model and put it
-        // back on the active list. Done under modelsLock, before the model
-        // leaves the map, so nothing can resolve it again in between.
-        for (auto& m : models) {
-            PixelOverlayModelSub* sub = dynamic_cast<PixelOverlayModelSub*>(m.second.model);
-            if (sub && sub->getParentName() == name) {
-                sub->resetParent();
-            }
-        }
-        // Retired before it leaves the map: from here a reference holder can
-        // still use it, but nothing may schedule it or make it active again.
-        {
-            std::lock_guard<std::mutex> l(s_retiredLock);
-            s_retired.insert(pmodel);
-        }
-        // Its shm names go now, under modelsLock, before a replacement can
-        // be created with them: a holder can keep it alive past that, and its
-        // destructor unlinked the replacement's segments.
-        pmodel->releaseSharedMemoryNames();
-        std::shared_ptr<PixelOverlayModel> owner = std::move(models[name].owner);
-        modelNames.remove(name);
-        models[name].model = nullptr;
-        ++modelsGeneration;
-        for (auto& l : models[name].listeners) {
-            l.second(nullptr);
-        }
-        lock.unlock();
-
-        // The only caller that actually frees a model, so the only one that
-        // needs to wait for a running update to finish.  modelsLock was
-        // released above, which this variant requires.
-        removePeriodicUpdateAndWait(pmodel);
-        std::unique_lock<std::recursive_mutex> alock(activeModelsLock);
-        activeModels.remove(pmodel);
-        updateActiveCountLocked();
-        alock.unlock();
-
-        // Frees it now, or when the last getModelShared() holder lets go -
-        // a bulk data PUT or effect start that looked it up before this, a
-        // playlist image entry until its next draw, or a submodel's
-        // setState() on the effect or output thread. The destructor takes no
-        // overlay lock and touches nothing by name, so any of those threads
-        // can run it.
-        owner.reset();
+    auto it = models.find(name);
+    if (it == models.end() || !it->second.model || !it->second.model->isAutoCreated()) {
+        return;
     }
+    std::shared_ptr<PixelOverlayModel> owner = retireModelLocked(name);
+    lock.unlock();
+    finishRetiring(std::move(owner));
 }
 
 Json::Value PixelOverlayManager::getActiveOverlayEffects() {

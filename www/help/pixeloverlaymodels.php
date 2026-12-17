@@ -7,8 +7,8 @@
 <ul>
     <li><b>Add</b> (plus, top right) — Opens <b>Add Pixel Overlay Model</b> dialog with three choices: <b>Channel Model</b> (channel range, see below), <b>Frame Buffer Model</b> (FB, for video/image overlays), and <b>Sub-Model</b> (derived from an xLights model). The dialog uses the same form as the table but creates a new row.</li>
     <li><b>Delete xLights Generated</b> — Removes models that were auto-imported from xLights. Use when you have re-exported models under new names.</li>
-    <li><b>Save</b> (green) — Posts the whole table to <code>api/configfile/model-overlays.json</code> via <code>SetChannelMemMaps()</code>. A growl confirms when saved.</li>
-    <li><b>Create Overlays Automatically From Outputs</b> (checkbox, below table) — When checked, FPP creates overlay models automatically from your Channel Outputs. Uncheck if you want only manually defined models.</li>
+    <li><b>Save</b> (green) — Posts the whole table to <code>api/models</code> via <code>SetChannelMemMaps()</code>. A growl confirms when saved. fppd loads the saved models straight away, with no restart: a model you didn't change keeps running whatever it was doing.</li>
+    <li><b>Create Overlays Automatically From Outputs</b> (checkbox, below table) — When checked, FPP creates overlay models automatically from your Channel Outputs. Uncheck if you want only manually defined models. The outputs create these models when fppd starts, so changing this setting asks for an fppd restart.</li>
 </ul>
 
 <h4>Table columns (each row)</h4>

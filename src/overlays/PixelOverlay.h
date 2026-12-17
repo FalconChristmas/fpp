@@ -168,6 +168,11 @@ private:
 
     void ConvertCMMFileToJSON();
     void loadModelMap();
+    // Brings the loaded models in line with model-overlays.json and the
+    // xLights submodel and group files while fppd runs (see the .cpp).
+    void reloadModels();
+    std::shared_ptr<PixelOverlayModel> retireModelLocked(const std::string& name);
+    void finishRetiring(std::shared_ptr<PixelOverlayModel> owner);
     void RegisterCommands();
     PixelOverlayModel* getModelLocked(const std::string& name);
 
