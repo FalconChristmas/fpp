@@ -255,19 +255,28 @@ if (!isset($simplifiedPlaylist)) {
                 <tr>
                     <td>Type:</td>
                     <td><select id="pe_type" size="1" onchange="PlaylistTypeChanged();">
-                            <?
-                            foreach ($playlistEntryTypes as $pet) {
-                                if ((!isset($pet['deprecated'])) || ($pet['deprecated'] == 0)) {
-                                    echo "<option value='" . $pet['name'] . "'";
-                                    if ($pet['name'] == 'both') {
-                                        echo " selected";
-                                    }
-
-                                    echo ">" . (isset($pet['longDescription']) ? $pet['longDescription'] : $pet['description']) . "</option>\n";
-                                }
-                            }
-                            ?>
                         </select>
+                        <script>
+                            // The entry types that are not deprecated, from
+                            // playlistEntryTypes.json (playlistEntryTypes.php),
+                            // in its order, "both" chosen.  Filled here, as the
+                            // page is read, so the list is there before anything
+                            // on the page asks for its value.
+                            (function () {
+                                var select = document.getElementById('pe_type');
+                                Object.keys(playlistEntryTypes).forEach(function (key) {
+                                    var pet = playlistEntryTypes[key];
+                                    if (pet.deprecated && pet.deprecated != 0) {
+                                        return;
+                                    }
+                                    var option = document.createElement('option');
+                                    option.value = pet.name;
+                                    option.textContent = (pet.longDescription != null) ? pet.longDescription : pet.description;
+                                    option.defaultSelected = option.selected = (pet.name == 'both');
+                                    select.appendChild(option);
+                                });
+                            })();
+                        </script>
                         <span id='autoSelectWrapper' class='playlistOptions'><input type='checkbox'
                                 id='autoSelectMatches' checked> Auto-Select Matching Media/Sequence</span>
                         <span id='filterSequencesWrapper' class='playlistOptions'><input type='checkbox'

@@ -15,15 +15,14 @@
     <title>
         <? echo $pageTitle; ?>
     </title>
-    <?
-    if (isset($_GET['playlist'])) {
-        ?>
-        <script>
-            var initialPlaylist = "<? echo htmlspecialchars($_GET['playlist']); ?>";
-        </script>
-        <?
-    }
-    ?>
+    <script>
+        // The playlist to open, from ?playlist=, as the browser decodes it, so
+        // a name with a '&', a quote or a backslash arrives as it is.  (It was
+        // echoed through htmlspecialchars() into a JS string, where '&' came
+        // through as "&amp;" and a backslash escaped the next character.)  null
+        // when there is none.
+        var initialPlaylist = new URLSearchParams(window.location.search).get('playlist');
+    </script>
 
     <script>
         console.log('Playlists.php loaded - version 2025-12-29-v2');
@@ -359,8 +358,24 @@
         }
 
 
+        // Opens the playlist ?playlist= names, once, when the list has loaded:
+        // the list loads after the page does, and before it has, there is
+        // nothing to pick (it was called then, so no link ever opened one).
+        // A name the list does not have leaves the editor closed.
         function LoadInitialPlaylist() {
-            $('#playlistSelect').val(initialPlaylist).trigger('change');
+            if (initialPlaylist === null) {
+                return;
+            }
+            var name = initialPlaylist;
+            initialPlaylist = null;
+            var found = $('#playlistSelect option').filter(function () {
+                return this.value === name;
+            }).length > 0;
+            if (found) {
+                $('#playlistSelect').val(name).trigger('change');
+            } else {
+                $('#playlistSelect').prepend('<option value="" disabled selected>-- Select a Playlist --</option>');
+            }
         }
 
         function handleDeleteButtonClick(name = "") {
@@ -448,6 +463,7 @@
                 $('.playlistSelectBody').append($playlistCol)
             })
 
+            LoadInitialPlaylist();
         }
 
         $(function () {
@@ -672,9 +688,8 @@
                 onPlaylistArrayLoaded: onPlaylistArrayLoaded
             });
 
-            if (typeof initialPlaylist !== 'undefined') {
-                LoadInitialPlaylist();
-            } else {
+            // With ?playlist=, LoadInitialPlaylist() opens it once the list is in.
+            if (initialPlaylist === null) {
                 $('#playlistSelect').prepend('<option value="" disabled selected>-- Select a Playlist --</option>');
             }
 
