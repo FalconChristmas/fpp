@@ -1587,7 +1587,7 @@ int Playlist::Process(void) {
     }
 
     Playlist* pl = nullptr;
-    if (m_currentSection->at(m_sectionPosition)->IsPaused() && !m_insertedPlaylist.empty()) {
+    if (m_currentSection->at(m_sectionPosition)->IsPaused() && !m_insertedPlaylist.empty() && m_insertedPlaylistImmediate) {
         if ((pl = SwitchToInsertedPlaylist()) == nullptr) {
             // The insert was refused (nesting limit) or failed to start.  A
             // failed start already resumed us from the child's SetIdle; a
@@ -2055,6 +2055,7 @@ Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
             LogErr(VB_PLAYLIST, "Not inserting playlist '%s': the playlist it interrupts is not owned by the player\n",
                    m_insertedPlaylist.c_str());
             m_insertedPlaylist = "";
+            m_insertedPlaylistImmediate = false;
             return nullptr;
         }
 
@@ -2072,6 +2073,7 @@ Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
                    m_insertedPlaylist.c_str(), depth - 1);
             WarningHolder::AddWarningTimeout(60, 24, "Recursive playlist: too many nested inserts trying to start '" + m_insertedPlaylist + "'");
             m_insertedPlaylist = "";
+            m_insertedPlaylistImmediate = false;
             return nullptr;
         }
 
@@ -2085,6 +2087,7 @@ Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
         // the public Play() would defer it.
         pl->PlayImpl(m_insertedPlaylist.c_str(), m_insertedPlaylistPosition, 0, m_scheduleEntry, m_insertedPlaylistEndPosition);
         m_insertedPlaylist = "";
+        m_insertedPlaylistImmediate = false;
         // An instance is condemned to PL_CLEANUPS only once it is no longer
         // the current playlist — the drain drops the owning reference
         // unconditionally, so condemning the instance the player is still
@@ -2149,6 +2152,7 @@ void Playlist::SetIdle(bool exit) {
     // An insert still waiting for the current item to end goes with the
     // playlist it was for.  Not in Cleanup(), which a reload also runs.
     m_insertedPlaylist = "";
+    m_insertedPlaylistImmediate = false;
 
     bool publishIdle = true;
     // Walk up past parents that are already condemned to PL_CLEANUPS — making
@@ -2359,6 +2363,7 @@ void Playlist::InsertPlaylistImmediate(const std::string& filename, const int po
         m_insertedPlaylist = filename;
         m_insertedPlaylistPosition = position;
         m_insertedPlaylistEndPosition = endPosition;
+        m_insertedPlaylistImmediate = true;
     }
 }
 
