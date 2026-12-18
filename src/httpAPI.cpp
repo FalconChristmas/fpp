@@ -800,15 +800,39 @@ void APIServer::Init(void) {
     // unconditionally -- it's what makes third-party plugin routes work at
     // all, so it can't be restricted just for this one path), but it's no
     // longer listed anywhere or reachable at a guessable /api/ path.
-    auto handlePluginApiRoutes = [](const HttpRequestPtr& req,
-                                    std::function<void(const HttpResponsePtr&)>&& callback) {
-        static const char* methodNames[] = {"GET", "POST", "HEAD", "PUT", "DELETE", "OPTIONS", "PATCH", "INVALID"};
+    // A method's name, by drogon's enumerators rather than by their values:
+    // drogon has added methods ahead of Invalid (1.9.x put Propfind, Mkcol,
+    // Copy and Move there), so a table indexed by value read past its end.
+    auto methodName = [](drogon::HttpMethod m) -> const char* {
+        switch (m) {
+        case drogon::Get:
+            return "GET";
+        case drogon::Post:
+            return "POST";
+        case drogon::Head:
+            return "HEAD";
+        case drogon::Put:
+            return "PUT";
+        case drogon::Delete:
+            return "DELETE";
+        case drogon::Options:
+            return "OPTIONS";
+        case drogon::Patch:
+            return "PATCH";
+        case drogon::Invalid:
+            return "INVALID";
+        default:
+            return "UNKNOWN";
+        }
+    };
+    auto handlePluginApiRoutes = [methodName](const HttpRequestPtr& req,
+                                              std::function<void(const HttpResponsePtr&)>&& callback) {
         Json::Value result(Json::arrayValue);
         for (auto& info : drogon::app().getHandlersInfo()) {
             Json::Value entry;
             entry["path"] = std::get<0>(info);
             drogon::HttpMethod m = std::get<1>(info);
-            entry["method"] = (m >= 0 && m <= drogon::Invalid) ? methodNames[m] : "UNKNOWN";
+            entry["method"] = methodName(m);
             entry["description"] = std::get<2>(info);
             result.append(entry);
         }
@@ -816,7 +840,7 @@ void APIServer::Init(void) {
         for (auto& [path, m] : FPPPlugins::listPluginApiRoutes()) {
             Json::Value entry;
             entry["path"] = path;
-            entry["method"] = (m >= 0 && m <= drogon::Invalid) ? methodNames[m] : "UNKNOWN";
+            entry["method"] = methodName(m);
             entry["description"] = "";
             result.append(entry);
         }
