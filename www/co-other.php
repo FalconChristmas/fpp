@@ -3,7 +3,10 @@
 
     $(document).ready(function () {
         PopulateAddOutputMenu();
-        GetChannelOutputs();
+        // The outputs that draw on a model need the list first, answered or not.
+        LoadPixelOverlayModels().always(function () {
+            GetChannelOutputs();
+        });
     });
 
     /////////////////////////////////////////////////////////////////////////////

@@ -396,25 +396,37 @@
     }
     ?>
 
+    // The Pixel Overlay Models an output can draw on (frame buffer and
+    // sub-models), with their size.  Asked of fppd from the browser before
+    // the outputs are listed (co-other.php), not while the page is built:
+    // an fppd that accepts and never answers held the whole page for about a
+    // minute.  Without fppd the list is empty, and an output still keeps the
+    // model it has (CreateSelect() lists a current value it does not know).
     var PixelOverlayModels = new Array();
     var PixelOverlayModelChannels = new Array();
-    <?
-    $json = file_get_contents('http://localhost/api/models');
-    $models = json_decode($json, true);
-    foreach ($models as $model) {
-        $modelName = $model['Name'];
-        $pixelSize = isset($model['PixelSize']) ? $model['PixelSize'] : 1;
-        if ((($model['Type'] == 'FB') || ($model['Type'] == 'Sub')) && ($modelName != 'FB - fb0') && ($modelName != 'FB - fb1')) {
-            $width = intval($model['Width'] / $pixelSize);
-            $height = intval($model['Height'] / $pixelSize);
-            // Model names are user data; json_encode() with the HEX flags keeps
-            // a quote or a </script> from ending the string inside this script.
-            $jsName = json_encode($modelName, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP);
-            echo "PixelOverlayModels[" . $jsName . "] = " . json_encode($modelName . " (" . $width . 'x' . $height . ")", JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) . ";\n";
-            echo "PixelOverlayModelChannels[" . $jsName . "] = " . intval($model['ChannelCount']) . ";\n";
-        }
+
+    function LoadPixelOverlayModels() {
+        return $.ajax({ url: 'api/models', dataType: 'json', timeout: 15000 }).done(function (models) {
+            (Array.isArray(models) ? models : []).forEach(function (model) {
+                var name = model.Name;
+                if ((model.Type == 'FB' || model.Type == 'Sub') && name != 'FB - fb0' && name != 'FB - fb1') {
+                    var pixelSize = model.PixelSize ? model.PixelSize : 1;
+                    var width = Math.trunc(model.Width / pixelSize) || 0;
+                    var height = Math.trunc(model.Height / pixelSize) || 0;
+                    PixelOverlayModels[name] = name + ' (' + width + 'x' + height + ')';
+                    PixelOverlayModelChannels[name] = parseInt(model.ChannelCount) || 0;
+                }
+            });
+            // The model a new output starts on, which the outputs' constructors
+            // below picked when the list was there as they ran.
+            output_modules.forEach(function (m) {
+                if (m._devices === PixelOverlayModels && m._config && m._config.modelName === '' &&
+                    Object.keys(PixelOverlayModels).length > 1) {
+                    m._config.modelName = Object.keys(PixelOverlayModels)[1];
+                }
+            });
+        });
     }
-    ?>
 
 
     /////////////////////////////////////////////////////////////////////////////
@@ -1042,8 +1054,18 @@
         }
     }
 
-    $data = file_get_contents('http://127.0.0.1:32322/gpio');
-    $gpiojson = json_decode($data, true);
+    // fppd's list of the pins, asked while the page is built (the outputs
+    // offered depend on it).  It goes straight to fppd, past Apache's proxy
+    // limits, so without one of its own an fppd that accepts and never
+    // answers held the page for PHP's default_socket_timeout (900 s).  fppd
+    // answers in milliseconds; without an answer no GPIO outputs are offered,
+    // as when fppd is stopped.
+    $gpioCtx = stream_context_create(array('http' => array('timeout' => 5)));
+    $data = @file_get_contents('http://127.0.0.1:32322/gpio', false, $gpioCtx);
+    $gpiojson = ($data === false) ? array() : json_decode($data, true);
+    if (!is_array($gpiojson)) {
+        $gpiojson = array();
+    }
     foreach ($gpiojson as $gpio) {
         $pn = $gpio['pin'];
 
