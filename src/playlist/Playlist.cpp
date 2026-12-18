@@ -3401,10 +3401,18 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
             result["time_elapsed"] = secondsToTime(secsElapsed);
             result["time_remaining"] = secondsToTime(secsRemaining);
         } else {
-            // Normal item progress
-            int msecs = ple->GetElapsedMS();
+            // Normal item progress.  A finished entry has played out and this
+            // playlist has not moved past it yet: an inserted playlist took
+            // over the player while this read waited for our lock, or an
+            // insert has just handed the player back and our next Process()
+            // has not advanced.  Its media is closed by then, so
+            // GetElapsedMS() says 0 and the entry read as restarted with its
+            // whole length to go; the global sequence fields below belong to
+            // whatever plays next.  Report it at its end instead.
+            const bool finished = ple->IsFinished();
+            int msecs = finished ? ple->GetLengthInMS() : ple->GetElapsedMS();
             int secsElapsed = (int)(msecs / 1000);
-            int secsRemaining = (int)((ple->GetLengthInMS() - ple->GetElapsedMS()) / 1000);
+            int secsRemaining = finished ? 0 : (int)((ple->GetLengthInMS() - ple->GetElapsedMS()) / 1000);
             
             std::string currentSeq;
             std::string currentSong;
@@ -3418,8 +3426,10 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
             } else if (type == "sequence") {
                 PlaylistEntrySequence* seq = dynamic_cast<PlaylistEntrySequence*>(ple);
                 currentSeq = seq->GetSequenceName();
-                secsElapsed = sequence->m_seqMSElapsed / 1000;
-                secsRemaining = sequence->m_seqMSRemaining / 1000;
+                if (!finished) {
+                    secsElapsed = sequence->m_seqMSElapsed / 1000;
+                    secsRemaining = sequence->m_seqMSRemaining / 1000;
+                }
             } else if (type == "script") {
                 PlaylistEntryScript* scr = dynamic_cast<PlaylistEntryScript*>(ple);
                 currentSeq = scr->GetScriptName();
