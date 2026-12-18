@@ -38,6 +38,9 @@ error_reporting(E_ALL);
         });
     </script>
     <script>
+        // Player's local date (fppd's "today"), not the browser's.
+        var schedulePlayerToday = '<?= date('Y-m-d') ?>';
+
         // Populates a schedule row's Command dropdown via the shared
         // FillInCommandTemplate/LoadCommandList path (categorized + UI-level
         // filtered), then removes "Start Playlist" from THIS row only --
@@ -46,6 +49,18 @@ error_reporting(E_ALL);
         function FillInScheduleCommandTemplate(row, data) {
             FillInCommandTemplate(row, data);
             row.find(".cmdTmplCommand option[value='Start Playlist']").remove();
+        }
+
+        // Selects a row's saved playlist or sequence.  One that has been deleted or
+        // renamed is not in the list, which left nothing selected: a sequence row
+        // threw, so no row got its time pickers, and Save wrote null over the name.
+        // Keep it as a "(missing)" choice instead, for ValidateScheduleRow to flag.
+        function SelectSavedName(sel, name, label) {
+            sel.val(name);
+            if (name && sel.val() !== name) {
+                $('<option>').val(name).text(label + ' (missing)').attr('data-missing', '1').appendTo(sel);
+                sel.val(name);
+            }
         }
 
         function AddScheduleEntry(data = {}) {
@@ -119,21 +134,21 @@ error_reporting(E_ALL);
                 if (data.hasOwnProperty('sequence') && data.sequence == 1) {
                     row.find('.schOptionsPlaylist').hide();
                     row.find('.schOptionsSequence').show();
-                    row.find('.schSequence').val(data.playlist);
                     row.find('.schType').val('sequence');
 
                     var v = row.find('.schSequence');
+                    SelectSavedName(v, data.playlist, (data.playlist || '').replace(/\.fseq$/, ''));
                     v.tooltip();
-                    v.attr("data-bs-original-title", v.val().replace(/.fseq$/, ''));
+                    v.attr("data-bs-original-title", (v.val() || '').replace(/\.fseq$/, ''));
                 } else {
                     row.find('.schOptionsSequence').hide();
                     row.find('.schOptionsPlaylist').show();
-                    row.find('.schPlaylist').val(data.playlist);
                     row.find('.schType').val('playlist');
 
                     var v = row.find('.schPlaylist');
+                    SelectSavedName(v, data.playlist, data.playlist);
                     v.tooltip();
-                    v.attr("data-bs-original-title", v.val());
+                    v.attr("data-bs-original-title", v.val() || '');
                 }
             } else {
                 // FPP Command
@@ -203,52 +218,85 @@ error_reporting(E_ALL);
             return [year, month, day].join('-');
         }
 
+        // Save stays off until the saved schedule is on the page: before that
+        // (still loading, or the load failed) the table is empty, and saving it
+        // writes an empty schedule over the real one.
+        var scheduleLoaded = false;
+
+        function ScheduleNotLoaded(why, damaged) {
+            DialogError('Schedule Not Loaded',
+                'The saved schedule could not be read (' + EscapeHtml(why) + '). ' +
+                'Save is disabled so it is not written over. ' +
+                (damaged ?
+                    'Fix or delete schedule.json in the File Manager (Config tab), or restore a backup, then reload this page.' :
+                    'Reload the page to try again.'));
+        }
+
         function getSchedule() {
+            scheduleLoaded = false;
+            $('#btnSaveSchedule').prop('disabled', true);
             $('#tblScheduleBody').empty();
 
             $.get('api/schedule', function (data) {
-                GetPlaylistArray(false);
-
-                var options = "";
-                for (j = 0; j < playListArray.length; j++) {
-                    options += "<option value=\"" + EscapeHtmlAttr(playListArray[j].name) + "\">" + EscapeHtml(playListArray[j].name) + "</option>";
+                if (!Array.isArray(data)) {
+                    ScheduleNotLoaded('schedule.json on the player is damaged', true);
+                    return;
                 }
-                $('.fppTableRowTemplate').find('.schPlaylist').html(options);
+                try {
+                    GetPlaylistArray(false);
 
-                GetSequenceArray();
-                options = "";
-                for (j = 0; j < sequenceArray.length; j++) {
-                    options += "<option value=\"" + EscapeHtmlAttr(sequenceArray[j]) + ".fseq\">" + EscapeHtml(sequenceArray[j]) + "</option>";
-                }
-                $('.fppTableRowTemplate').find('.schSequence').html(options);
+                    var options = "";
+                    for (j = 0; j < playListArray.length; j++) {
+                        options += "<option value=\"" + EscapeHtmlAttr(playListArray[j].name) + "\">" + EscapeHtml(playListArray[j].name) + "</option>";
+                    }
+                    $('.fppTableRowTemplate').find('.schPlaylist').html(options);
 
-                var ScheduleSeconds = 0;
-                var checkTimes = false;
-                if ((!settings.hasOwnProperty('ScheduleSeconds')) ||
-                    ((settings['ScheduleSeconds'] != '1') &&
-                        (settings['ScheduleSeconds'] != '0'))) {
-                    checkTimes = true;
-                }
+                    GetSequenceArray();
+                    options = "";
+                    for (j = 0; j < sequenceArray.length; j++) {
+                        options += "<option value=\"" + EscapeHtmlAttr(sequenceArray[j]) + ".fseq\">" + EscapeHtml(sequenceArray[j]) + "</option>";
+                    }
+                    $('.fppTableRowTemplate').find('.schSequence').html(options);
 
-                for (var i = 0; i < data.length; i++) {
-                    if (checkTimes) {
-                        if (((data[i].startTime.indexOf(':') != -1) &&
-                            (!data[i].startTime.endsWith(':00'))) ||
-                            ((data[i].endTime.indexOf(':') != -1) &&
-                                (!data[i].endTime.endsWith(':00')))) {
-                            ScheduleSeconds = 1;
-                            settings['ScheduleSeconds'] = 1;
-                        }
+                    var ScheduleSeconds = 0;
+                    var checkTimes = false;
+                    if ((!settings.hasOwnProperty('ScheduleSeconds')) ||
+                        ((settings['ScheduleSeconds'] != '1') &&
+                            (settings['ScheduleSeconds'] != '0'))) {
+                        checkTimes = true;
                     }
 
-                    AddScheduleEntry(data[i]);
+                    for (var i = 0; i < data.length; i++) {
+                        if (checkTimes) {
+                            if (((data[i].startTime.indexOf(':') != -1) &&
+                                (!data[i].startTime.endsWith(':00'))) ||
+                                ((data[i].endTime.indexOf(':') != -1) &&
+                                    (!data[i].endTime.endsWith(':00')))) {
+                                ScheduleSeconds = 1;
+                                settings['ScheduleSeconds'] = 1;
+                            }
+                        }
+
+                        AddScheduleEntry(data[i]);
+                    }
+
+                    if (checkTimes)
+                        SetSetting('ScheduleSeconds', ScheduleSeconds, 0, 0);
+
+                    SetScheduleInputNames();
+                } catch (e) {
+                    // Rows up to the one that threw are on the page; saving them would
+                    // drop the rest.
+                    ScheduleNotLoaded('the page could not show it: ' + e.message, true);
+                    return;
                 }
 
-                if (checkTimes)
-                    SetSetting('ScheduleSeconds', ScheduleSeconds, 0, 0);
-
-                SetScheduleInputNames();
-            }).fail(function () {
+                scheduleLoaded = true;
+                $('#btnSaveSchedule').prop('disabled', false);
+            }).fail(function (xhr, textStatus) {
+                // A 200 here is an answer that is not JSON (parsererror).
+                ScheduleNotLoaded(!xhr.status ? 'no answer' :
+                    (xhr.status == 200 ? textStatus : (xhr.status + ' ' + xhr.statusText).trim()));
             });
         }
 
@@ -383,6 +431,7 @@ error_reporting(E_ALL);
                                     $(input).parent().find('.holidays').val('Christmas');
                                     $(input).parent().find('.holidays').show();
                                     $(input).parent().find('.dateOffset').show();
+                                    ValidateScheduleRow($(input).closest('tr'));
                                 }
                             }).appendTo(buttonPane).addClass("ui-datepicker-clear ui-state-default ui-priority-primary ui-corner-all");
 
@@ -391,6 +440,8 @@ error_reporting(E_ALL);
                                 click: function () {
                                     $(input).datepicker('setDate', new Date());
                                     $('.ui-datepicker').hide();
+                                    // setDate fires no change event.
+                                    ValidateScheduleRow($(input).closest('tr'));
                                 }
                             }).appendTo(buttonPane).addClass("ui-datepicker-clear ui-state-default ui-priority-primary ui-corner-all");
                         }, 1);
@@ -405,15 +456,18 @@ error_reporting(E_ALL);
             var isValid = true;
 
             // Remove previous warnings
-            var hadWarning = $(row).find('.schPlaylistWarning').remove().length > 0;
-            $(row).find('.schPlaylist').removeClass('inputWarning');
-            $(row).find('.schSequence').removeClass('inputWarning');
-            $(row).find('.cmdTmplCommand').removeClass('inputWarning');
+            var hadWarning = $(row).find('.schPlaylistWarning, .schDateTimeWarning').remove().length > 0;
+            $(row).find('.schPlaylist, .schSequence, .cmdTmplCommand, .schEndDate, .schEndTime').removeClass('inputWarning');
 
             if (schType == 'playlist') {
                 var playlistVal = $(row).find('.schPlaylist').val();
                 if (!playlistVal || playlistVal === '' || playlistVal === 'null') {
                     $(row).find('.schPlaylist').addClass('inputWarning');
+                    isValid = false;
+                } else if ($(row).find('.schPlaylist option:selected').attr('data-missing')) {
+                    $(row).find('.schPlaylist').addClass('inputWarning');
+                    WarningIcon([], 'This playlist is not on this player: it may have been deleted or renamed.', 'schPlaylistWarning')
+                        .insertAfter($(row).find('.schPlaylist'));
                     isValid = false;
                 } else {
                     // A playlist that exists but would not play cleanly is
@@ -432,6 +486,11 @@ error_reporting(E_ALL);
                 if (!sequenceVal || sequenceVal === '' || sequenceVal === 'null') {
                     $(row).find('.schSequence').addClass('inputWarning');
                     isValid = false;
+                } else if ($(row).find('.schSequence option:selected').attr('data-missing')) {
+                    $(row).find('.schSequence').addClass('inputWarning');
+                    WarningIcon([], 'This sequence is not on this player: it may have been deleted or renamed.', 'schPlaylistWarning')
+                        .insertAfter($(row).find('.schSequence'));
+                    isValid = false;
                 }
             } else if (schType == 'command') {
                 var commandVal = $(row).find('.cmdTmplCommand').val();
@@ -441,10 +500,53 @@ error_reporting(E_ALL);
                 }
             }
 
-            if (hadWarning || $(row).find('.schPlaylistWarning').length)
+            // Warn only, like a playlist with problems: still savable.
+            ScheduleRowDateTimeProblems(row).forEach(function (p) {
+                var field = $(row).find(p.field);
+                field.addClass('inputWarning');
+                WarningIcon([], p.text, 'schDateTimeWarning').insertAfter(field);
+            });
+
+            if (hadWarning || $(row).find('.schPlaylistWarning, .schDateTimeWarning').length)
                 QueueScheduleWarningToolTips();
 
             return isValid;
+        }
+
+        // "YYYY-MM-DD" with a real year, else null.  A holiday/yearless end
+        // makes fppd's DateInRange() repeat the range yearly: not checked.
+        function ScheduleDatedDay(val) {
+            var d = (val || '').replace(/\//g, '-');
+            return /^\d{4}-\d{2}-\d{2}$/.test(d) && d.substr(0, 4) != '0000' ? d : null;
+        }
+
+        // The ways a row will never run: [{ field: selector, text: tooltip }].
+        function ScheduleRowDateTimeProblems(row) {
+            var problems = [];
+            var start = ScheduleDatedDay($(row).find('.schStartDate').val());
+            var end = ScheduleDatedDay($(row).find('.schEndDate').val());
+
+            if (start && end && end < start) {
+                problems.push({ field: '.schEndDate', text: 'End Date is before Start Date, so this will never run. Check the year.' });
+            } else if (start && end && end < schedulePlayerToday && $(row).find('.schEnable').is(':checked')) {
+                // A disabled expired row is usually last season's, kept on purpose.
+                problems.push({ field: '.schEndDate', text: 'End Date has passed, so this will not run again.' });
+            }
+
+            // Equal Start/End Time = zero-length window, never plays
+            // (Scheduler.cpp endTime <= now).  Both fields share one format,
+            // so compare text; offsets only matter for sun times.  Commands
+            // fire at Start Time, so skip them.
+            if ($(row).find('.schType').val() != 'command') {
+                var startTime = $(row).find('.schStartTime').val();
+                if (startTime && startTime == $(row).find('.schEndTime').val() &&
+                    (!/dawn|sunrise|sunset|dusk/i.test(startTime) ||
+                        $(row).find('.schStartTimeOffset').val() == $(row).find('.schEndTimeOffset').val())) {
+                    problems.push({ field: '.schEndTime', text: 'Start and End Time are the same, so this will never play. For all day, end at ' + Convert24HToUIFormat('24:00:00') + '.' });
+                }
+            }
+
+            return problems;
         }
 
         // Loading or saving the schedule validates every row: one sweep of
@@ -531,6 +633,7 @@ error_reporting(E_ALL);
             } else {
                 $(item).val("0:00:00");
             }
+            ValidateScheduleRow($(item).closest('tr'));
         }
 
         function DateChanged(item) {
@@ -557,6 +660,7 @@ error_reporting(E_ALL);
                 $(item).parent().find('.dateOffset').hide();
                 $(item).parent().find('.dateOffset input').val(0);
             }
+            ValidateScheduleRow($(item).closest('tr'));
         }
 
         function CloneSelectedEntry() {
@@ -578,6 +682,7 @@ error_reporting(E_ALL);
                 $(item).parent().find('.date').hide();
                 $(item).parent().find('.dateOffset').show();
             }
+            ValidateScheduleRow($(item).closest('tr'));
         }
 
         var userHolidays = [];
@@ -940,6 +1045,9 @@ error_reporting(E_ALL);
         }
 
         function SaveSchedule() {
+            if (!scheduleLoaded)
+                return;
+
             var data = [];
             var showTypeWarning = false;
 
@@ -1187,8 +1295,8 @@ error_reporting(E_ALL);
                                 <div><button class="buttons btn-outline-success form-actions-button-primary ms-1"
                                         type="button" onClick="AddScheduleEntry();"><i class="fas fa-plus"></i>
                                         Add</button></div>
-                                <div><input class="buttons btn-success form-actions-button-primary" type='button'
-                                        value="Save" onClick='SaveSchedule();' /></div>
+                                <div><input id="btnSaveSchedule" class="buttons btn-success form-actions-button-primary"
+                                        type='button' value="Save" onClick='SaveSchedule();' disabled /></div>
                             </div>
                         </div>
                     </div>
@@ -1207,7 +1315,8 @@ error_reporting(E_ALL);
                                             <i class="rowGripIcon fpp-icon-grip"></i>
                                         </div>
                                     </td>
-                                    <td class='center'><input class='schEnable' type='checkbox' /></td>
+                                    <td class='center'><input class='schEnable' type='checkbox'
+                                            onChange='ValidateScheduleRow($(this).closest("tr"));' /></td>
                                     <td><input class='date schStartDate' type='text' size='9'
                                             onChange='DateChanged(this);' />
                                         <span class='offset dateOffset startDateOffset'><br><input
@@ -1265,7 +1374,7 @@ error_reporting(E_ALL);
                                     </td>
                                     <td><input class='time schStartTime' type='text' size='6'
                                             onChange='TimeChanged(this);' />
-                                        <span class='offset startOffset'><br><input class='schStartTimeOffset'
+                                        <span class='offset startOffset'><br><input class='schStartTimeOffset' onChange='ValidateScheduleRow($(this).closest("tr"));'
                                                 type='number' size='4' value='0' min='-120' max='120'>min</span>
                                     </td>
                                     <td><select class='schType' onChange='ScheduleEntryTypeChanged(this);'>
@@ -1312,7 +1421,7 @@ error_reporting(E_ALL);
                                     <td>
                                         <input class='time schEndTime' type='text' size='6'
                                             onChange='TimeChanged(this);' />
-                                        <span class='offset endOffset'><br>+<input class='schEndTimeOffset'
+                                        <span class='offset endOffset'><br>+<input class='schEndTimeOffset' onChange='ValidateScheduleRow($(this).closest("tr"));'
                                                 type='number' size='4' value='0' min='-120' max='120'>min</span>
                                     </td>
                                     <td class=''>

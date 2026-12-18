@@ -316,9 +316,13 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
 
             return str;
         }
+        // fppd loads saved models without a restart; the automatic models
+        // are made by the outputs at start, so only this setting needs one.
+        var savedAutoCreate = null;
         function PopulatePixelOverlaySettings(data) {
             if (data != null) {
                 $("#AutoCreatePixelOverlays").prop('checked', data["autoCreate"]);
+                savedAutoCreate = $("#AutoCreatePixelOverlays").is(':checked');
             }
         }
 
@@ -735,10 +739,14 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
             data.models = models;
             data.autoCreate = $("#AutoCreatePixelOverlays").is(':checked');
             postData = JSON.stringify(data, null, 2);
+            var autoCreate = data.autoCreate;
 
             $.post("api/models", postData).done(function (data) {
                 $.jGrowl("Pixel Overlay Models saved.", { themeState: 'success' });
-                SetRestartFlag(2);
+                if (autoCreate !== savedAutoCreate) {
+                    SetRestartFlag(2);
+                }
+                savedAutoCreate = autoCreate;
                 common_ViewPortChange();
             }).fail(function () {
                 DialogError("Save Pixel Overlay Models", "Save Failed, is fppd running?");

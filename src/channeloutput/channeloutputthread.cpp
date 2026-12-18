@@ -291,6 +291,21 @@ void RunChannelOutputThread(void) {
         // created just before shutdown stopped the output; touch nothing
         return;
     }
+    if (ThreadIsRunning) {
+        // Another output thread is still in its loop: only one may be.  A
+        // starter that finds the thread in its idle wait gives it 10 ms to
+        // say it is staying, and past that takes it for one on its way out
+        // and spawns a replacement.  A thread woken and then kept off the CPU
+        // longer than that (a busy single-core BeagleBone) carries on all the
+        // same, for the start it was woken for, and the replacement ran
+        // beside it: each pass reads and sends a frame, so sequences ran up
+        // to twice as fast until fppd restarted.  A thread that does exit
+        // clears ThreadIsRunning before it lets go of outputThreadLock, which
+        // a real replacement waits on above, so one seeing it set here is
+        // never needed.
+        LogInfo(VB_CHANNELOUT, "Channel output thread already running; not starting another\n");
+        return;
+    }
     outputThreadId = std::this_thread::get_id();
     struct ClearThreadId {
         // Only our own id: this runs after outputThreadLock is released, by
@@ -353,6 +368,9 @@ void RunChannelOutputThread(void) {
         }
 
         doForceOutput |= forceOutput();
+        // The frame this pass sends (or, with output disabled, would have
+        // sent): the read below moves on only from that one.
+        const uint64_t framesLoaded = sequence->FramesLoaded();
         if (OutputFrames.load(relaxed) || sendWhileDisabled) {
             sendWhileDisabled = false;
             if (!sequence->isDataProcessed() || sequence->hasBridgeData()) {
@@ -387,7 +405,7 @@ void RunChannelOutputThread(void) {
                     sequence->SkipFrames(FrameSkip);
                 }
             }
-            sequence->ReadSequenceData();
+            sequence->ReadNextSequenceData(framesLoaded);
         }
         readTime = GetMonotonicTimeMicros();
 
@@ -467,17 +485,44 @@ void RunChannelOutputThread(void) {
                 // thread's timeout below cleared RunThread under it.
                 // Shutdown ends the wait too: left to time out, every fppd
                 // stop took the rest of the 2.5 s.
-                if (outputThreadSatusCond.wait_for(statusLock, std::chrono::milliseconds(2500),
-                                                   [startsSeen, forceSeen]() {
-                                                       return outputThreadShutDown ||
-                                                              outputStartRequests.load() != startsSeen ||
-                                                              outputForceRequests.load() != forceSeen;
-                                                   }) &&
-                    !outputThreadShutDown) {
+                //
+                // outputThreadLock is let go for the wait: nothing walks the
+                // output list or sends while idle, and an output reload
+                // (LockOutputThread() on the main loop) landing just after a
+                // test or sequence stopped otherwise held the main loop for
+                // the rest of the 2.5 s, so the UI's command-socket calls got
+                // no answer.  ThreadIsRunning stays set, so outputs added
+                // meanwhile get their StartingOutput() and the StoppingOutput()
+                // at exit still pairs with it.  Retaken below, after statusLock
+                // is let go: outputThreadLock is always taken first.
+                lock.unlock();
+                auto wanted = [startsSeen, forceSeen]() {
+                    return outputThreadShutDown ||
+                           outputStartRequests.load() != startsSeen ||
+                           outputForceRequests.load() != forceSeen;
+                };
+                bool keepGoing = outputThreadSatusCond.wait_for(statusLock, std::chrono::milliseconds(2500), wanted) &&
+                                 !outputThreadShutDown;
+                if (!keepGoing) {
+                    // Timed out.  Retake outputThreadLock before deciding to
+                    // exit, and count as running meanwhile: a start in this
+                    // gap then leaves its request to this thread rather than
+                    // spawning a replacement, which could take the lock first
+                    // and run while this one goes on to StoppingOutput().
+                    ThreadIsExiting = 0;
+                    statusLock.unlock();
+                    lock.lock();
+                    statusLock.lock();
+                    keepGoing = !outputThreadShutDown && wanted();
+                }
+                if (keepGoing) {
                     // signal to keep going
                     ThreadIsExiting = 0;
                     statusLock.unlock();
                     outputThreadSatusCond.notify_all();
+                    if (!lock.owns_lock()) {
+                        lock.lock();
+                    }
                     onceMore = 1;
                     // Back from idle: the cadence starts again at this wake.
                     // Left to the "more than a frame behind" test below, a
@@ -750,8 +795,13 @@ static double masterFrameUs = 0.0;
 /*
  * Reset the master frames played position
  */
+// GetMonotonicTimeMicros() of the last UpdateMasterPosition(), 0 for none
+// since the last reset.
+static std::atomic<long long> masterPositionAtUs{ 0 };
+
 void ResetMasterPosition(void) {
     MasterFramesPlayed = -1;
+    masterPositionAtUs = 0;
     std::unique_lock<std::mutex> l(masterEpochLock);
     masterEpochs.clear();
 }
@@ -798,6 +848,7 @@ void UpdateMasterPosition(int frameNumber) {
 
 void UpdateMasterPosition(int frameNumber, double framePosition) {
     MasterFramesPlayed = frameNumber;
+    masterPositionAtUs = GetMonotonicTimeMicros();
     // The master sends frame F's sync packet just before it puts F on the
     // wire, so F goes out there about when the packet arrives (the earliest
     // arrival of the last few, MasterFrame0()).  The frame this thread sends
@@ -898,6 +949,11 @@ void CalculateNewChannelOutputDelay(float mediaPosition) {
 /*
  * Calculate the new sync offset based on a desired frame number
  */
+bool MasterPositionUpdatedWithin(int withinMS) {
+    const long long at = masterPositionAtUs;
+    return at != 0 && (GetMonotonicTimeMicros() - at) < (long long)withinMS * 1000;
+}
+
 void CalculateNewChannelOutputDelayForFrame(int expectedFramesSent) {
     AdjustForFrame(expectedFramesSent, false);
 }

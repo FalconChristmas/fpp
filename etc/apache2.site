@@ -194,8 +194,25 @@ ServerTokens Prod
     RewriteCond %{SCRIPT_FILENAME} !-d
 
     # Proxy rules
-    RewriteRule ^fppd/(.*)$ http://localhost:32322/fppd/$1 [P]
+    # fppd's quick routes go to it as 127.0.0.1 and the rest as localhost:
+    # Apache keeps one set of proxy settings per host as written, so the two
+    # names are what let /fppd/ have a shorter timeout (the <Proxy> sections
+    # after the VirtualHost).  fppd always listens on 127.0.0.1.  Plugin
+    # load/unload, under /fppd/ but waited on for up to 30s, goes as localhost.
+    RewriteRule ^fppd/plugin/(.*)$ http://localhost:32322/fppd/plugin/$1 [P]
+    RewriteRule ^fppd/(.*)$ http://127.0.0.1:32322/fppd/$1 [P]
+    # A model name reaches fppd as the client escaped it.  mod_rewrite
+    # matches the decoded path, so $1 turned %2B back into '+', which fppd
+    # reads as a space, and a decoded %3F ended the path: a model or group
+    # named "a+b" or "a?b" could not be read.  These two pass the raw path
+    # from the request line instead (NE: it is already escaped), so a '+' the
+    # client sent unescaped still means what it did.  The plain rule after
+    # each is the fallback.
+    RewriteCond %{THE_REQUEST} ^\S+\s/api/overlays/([^\s?]*)
+    RewriteRule ^overlays/(.*)$ http://localhost:32322/overlays/%1 [P,NE]
     RewriteRule ^overlays/(.*)$ http://localhost:32322/overlays/$1 [P]
+    RewriteCond %{THE_REQUEST} ^\S+\s/api/models([^\s?]*)
+    RewriteRule ^models(.*)$ http://localhost:32322/models%1 [P,NE]
     RewriteRule ^models(.*)$ http://localhost:32322/models$1 [P]
     RewriteRule ^commands(.*)$ http://localhost:32322/commands$1 [P]
     RewriteRule ^command(.*)$ http://localhost:32322/command$1 [P]
@@ -361,17 +378,52 @@ ProxyPassReverse /fppdws ws://localhost:32322/fppdws
 
     RewriteEngine On
 
-  # WebSocket upgrade handling.  Never to this device itself: /proxy is not
-  # behind the UI password, and a request proxied to 127.x/0.x arrives from the
-  # local address, which "Require local" lets through.
-   RewriteCond %{HTTP:Upgrade} websocket [NC]
-   RewriteCond %{HTTP:Connection} Upgrade [NC]
-   RewriteCond %{REQUEST_URI} !^/proxy/(127|0)\.
-   RewriteRule ^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/(.*)$ ws://$1/$2 [P,L]
+  # WebSocket upgrades are proxied by the per-host rules in the two files
+  # included below, for the same hosts as plain requests and never to
+  # loopback.  There is no rule here for every address: /proxy is not
+  # behind the UI password, so one turned the player into a WebSocket relay
+  # to any host on the internet for anyone who could reach its web UI.
+
+  # A request line with a "." or ".." path segment, written out or escaped
+  # (%2e, and %2F or a backslash around it), is refused.  The rules below
+  # match the path Apache resolved, but some pass on the request line's
+  # own: "/proxy/<a>/api/../../<b>/api/x" matched <b>'s rule and was sent to
+  # <a> as written, which <a> read as /<b>/api/x, outside /api.  A browser
+  # resolves dot segments before it sends, so only a hand-made request
+  # carries one.
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy[^\s?]*(/|\\|%2[fF]|%5[cC])(\.|%2[eE]){1,2}(/|\\|%2[fF]|%5[cC]|[\s?])
+   RewriteRule ^ - [F]
 
   # Add trailing slash to /proxy/<IP> if missing
    RewriteCond %{REQUEST_URI} ^/proxy/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$
    RewriteRule ^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$ /proxy/$1/ [R=301,L]
+
+  # A private-subnet device's API, passed on with the path as the client
+  # escaped it (NE: it is already escaped).  The rules after these hand on the
+  # decoded path, which turned %2B into '+' (read as a space) and cut the path
+  # at a %3F, so another player's model or group with '+' or '?' in its name
+  # could not be reached.  Every private address's /api was already proxied,
+  # by its own rule or the generic ones at the end, to the same place.
+  # Only /api/<something> is taken here: a bare /api (with or without a
+  # query) goes on to the rules after these, as it did before 10.6.  A saved
+  # proxy's own rule passes it on as /api; the Falcon V5's UI posts its
+  # status to /proxy/<ip>/api, and its controller answers /api/ with a 404
+  # (#3263).  A WebSocket goes on to the saved proxies' own ws:// rules too:
+  # these hand an upgrade to mod_proxy_http, which does not pass it on.  A
+  # WebSocket is both headers, as those rules test them; the two tests come
+  # first ((A or B) and C), as %1 and the rest are from the last condition.
+   RewriteCond %{HTTP:Upgrade} !websocket [NC,OR]
+   RewriteCond %{HTTP:Connection} !upgrade [NC]
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(192\.168\.\d{1,3}\.\d{1,3})/api/([^\s?]*)
+   RewriteRule ^(192\.168\.\d{1,3}\.\d{1,3})/api/(.*)$ http://%1/api/%2 [P,L,NE]
+   RewriteCond %{HTTP:Upgrade} !websocket [NC,OR]
+   RewriteCond %{HTTP:Connection} !upgrade [NC]
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(10\.\d{1,3}\.\d{1,3}\.\d{1,3})/api/([^\s?]*)
+   RewriteRule ^(10\.\d{1,3}\.\d{1,3}\.\d{1,3})/api/(.*)$ http://%1/api/%2 [P,L,NE]
+   RewriteCond %{HTTP:Upgrade} !websocket [NC,OR]
+   RewriteCond %{HTTP:Connection} !upgrade [NC]
+   RewriteCond %{THE_REQUEST} ^\S+\s/proxy/(172\.(1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3})/api/([^\s?]*)
+   RewriteRule ^(172\.(1[6-9]|2[0-9]|3[0-1])\.\d{1,3}\.\d{1,3})/api/(.*)$ http://%1/api/%3 [P,L,NE]
 
   # Include proxy rewrite rules for devices configured via UI
   # These need occur before the generic "api" rules below
@@ -439,6 +491,34 @@ ProxyPassReverse /fppdws ws://localhost:32322/fppdws
     <Proxy fcgi://localhost enablereuse=off flushpackets=on>
     </Proxy>
 </IfModule>
+</IfModule>
+
+# fppd's own API (the RewriteRule [P] routes and /api/plugin-apis/).  Without
+# these, a request to fppd waited as long as ProxyTimeout above, 20 minutes,
+# which is meant for long PHP scripts: an fppd that is wedged (deadlocked, or
+# stopped in a debugger) accepts the connection and never answers, so every
+# status poll held an Apache worker for 20 minutes, and once enough of them
+# had piled up no page loaded at all -- including the ones needed to recover.
+# The timeouts are idle times on the socket, not totals, so a large upload or
+# a long answer still goes through.
+#
+#   127.0.0.1  /fppd/: status, warnings, schedule, stats, all answered at once.
+#   localhost  the rest: commands, models, overlays, plugin load/unload (which
+#              fppd waits up to 30s for its main loop to do, httpAPI.cpp), and
+#              plugins' own routes, whose time FPP does not know.
+#
+# Two host names, because Apache applies the last <Proxy> settings given for
+# a host and port to every path on it: a longer one for /fppd/plugin/ under
+# the same name took /fppd/ itself to 45s.  disablereuse keeps one connection
+# per request, as it was before these were defined: a pooled connection fppd
+# closes while idle fails the next POST.
+<IfModule proxy_http_module>
+    <Proxy "http://127.0.0.1:32322">
+        ProxySet connectiontimeout=5 timeout=10 disablereuse=On
+    </Proxy>
+    <Proxy "http://localhost:32322">
+        ProxySet connectiontimeout=5 timeout=60 disablereuse=On
+    </Proxy>
 </IfModule>
 
 
@@ -604,9 +684,22 @@ AddDefaultCharset utf-8
 
     ExpiresActive on
 
-  # By default, inform user agents to cache all resources for 1 year.
+  # A file a browser may keep without asking is one whose URL changes when the
+  # file does.  FPP's pages give their own scripts and stylesheets that URL
+  # (?ref=<filemtime>), and those are kept for a year below.  Everything else
+  # -- an include written without the buster, a fragment fpp.js loads, the
+  # fonts and images a stylesheet names, the modules a script imports, every
+  # file a plugin serves -- has the same URL before and after an upgrade.
+  # Given a lifetime, a browser goes on using its copy without a request for
+  # as long as that lifetime lasts, through every page load and, in Chrome,
+  # through a normal reload too (it revalidates only the page itself); only a
+  # hard reload gets the new file.  This used to be a year, and correctness
+  # then depended on every one of those URLs remembering a buster, which they
+  # did not.  Now nothing dynamic gets a lifetime: a browser keeps it and asks
+  # each time, which a validator answers with a 304 and no body.  Static
+  # assets without a buster get ten minutes (below).
 
-    ExpiresDefault                                   "access plus 1 year"
+    ExpiresDefault                                   "access plus 0 seconds"
 
 
   # Overwrite the previous for file types whose content usually changes
@@ -616,23 +709,6 @@ AddDefaultCharset utf-8
     # AppCache manifest files
 
         ExpiresByType text/cache-manifest            "access plus 0 seconds"
-
-
-    # /favicon.ico (cannot be renamed!)
-
-        # [!] If you have access to the main Apache configuration
-        #     file, you can match the root favicon exactly using the
-        #     `<Location>` directive. The same cannot be done inside
-        #     of a `.htaccess` file where only the `<Files>` directive
-        #     can be used, reason why the best that can be done is match
-        #     all files named `favicon.ico` (but that should work fine
-        #     if filename/path-based revving is used)
-        #
-        # See also: https://httpd.apache.org/docs/current/sections.html#file-and-web.
-
-        <Files "favicon.ico">
-            ExpiresByType image/x-icon               "access plus 1 hour"
-        </Files>
 
 
     # Data interchange
@@ -654,75 +730,31 @@ AddDefaultCharset utf-8
         ExpiresByType text/html                      "access plus 0 seconds"
         ExpiresByType text/plain                     "access plus 0 seconds"
 
-	# Images
-
-		ExpiresByType image/png                      "access plus 1 year"
-		ExpiresByType image/svg+xml				     "access plus 1 year"
-
 
     # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
-    # Where needed add `immutable` value to the `Cache-Control` header
-
+    # A file on disk asked for with ?ref= is kept for a year, as `immutable`:
+    # the buster is the file's own mtime, so a changed file has a new URL and
+    # the old one never needs asking about again, not even on a reload.
+    # Only a static file: a page or a PHP answer (plugin.php serving a
+    # plugin's script, say) can change under the same ?ref=, and nothing
+    # proxied qualifies (-f is false for it).  `immutable` was once added to
+    # everything and stripped back out by extension, which a URL with no
+    # buster could not escape; here it is given only where it holds.
+    #
+    # The same kind of file asked for without a buster -- a script, a
+    # stylesheet, an image or a font, on disk -- is kept for ten minutes.
+    # Asking every time costs a single-core board a request per file per page
+    # load (about 2ms of Apache's time each on a BeagleBone, some fifteen a
+    # page); ten minutes makes clicking between pages free again, and is
+    # shorter than an upgrade, so a copy from before one has run out by the
+    # time it finishes.  Only those types: other files under www/ are written
+    # while FPP runs (fppd rewrites warnings.json), and a plugin's files come
+    # through plugin.php, which is excluded because a plugin update takes
+    # seconds, not minutes.
     <IfModule mod_headers.c>
-
-        # Because `mod_headers` cannot match based on the content-type,
-        # the following workaround needs to be done.
-
-        # 1) Add the `immutable` value to the `Cache-Control` header
-        #    to all resources.
-
-        Header merge Cache-Control immutable
-
-        # 2) Remove the value for all resources that shouldn't be have it.
-        #
-        # js/css are in this list deliberately. They inherit ExpiresDefault
-        # (1 year) above, and FPP's pages append ?ref=<filemtime> so an
-        # upgraded asset is fetched under a new URL. `immutable` would be
-        # correct only if EVERY asset carried that buster -- and any tag that
-        # is missing one becomes unrecoverable, because `immutable` tells the
-        # browser not to revalidate even on a normal reload. The user is then
-        # left running a stale library against fresh FPP script with no way
-        # out short of a hard reload (Ctrl+F5), which is exactly the failure
-        # this caused in the file manager: bootstrap-table.min.js had no
-        # buster, so an upgrade left the cached copy in place and every tab
-        # rendered empty. Dropping `immutable` here costs one conditional GET
-        # per asset per session (a 304, no body) and makes that class of
-        # mistake self-healing on the next reload.
-
-        # php belongs in this list for a stronger reason than the rest: every
-        # FPP page is a .php, they carry "access plus 0 seconds" (max-age=0)
-        # from ExpiresByType above, and it is the page HTML that carries the
-        # ?ref=<filemtime> busters for css/js. `immutable` on a max-age=0
-        # document is self-contradictory, and browsers that honour it skip
-        # revalidation on a normal reload -- so the browser keeps serving the
-        # cached page, which still names the OLD ?ref for every asset, and
-        # those old URLs are cached for a year. The result is that a CSS or JS
-        # change is invisible no matter how many times the user reloads, even
-        # though the server is serving the new file correctly. Ctrl+F5 is the
-        # only way out, which is exactly the trap the note above set out to
-        # avoid.
-        #
-        # The separator goes with it. And when PHP set its own Cache-Control
-        # (the file-backed /api routes send no-cache), the merge above added
-        # `immutable` as a second Cache-Control header rather than to PHP's,
-        # and taking the word out of it left an empty one: the two went out
-        # as "Cache-Control: no-cache, ". An emptied header is dropped.
-        <FilesMatch "\.(appcache|css|cur|geojson|m?js|json(ld)?|php|x?html?|topojson|xml)$">
-            Header edit Cache-Control "\s*,?\s*\bimmutable\b" ""
-            Header unset Cache-Control "expr=-z resp('Cache-Control')"
-        </FilesMatch>
-
-        # 3) And remove it from anything that says max-age=0, whatever it is
-        #    named. FilesMatch can only see an extension, so every extension-
-        #    less route -- which is all of /api/ -- fell through the list above
-        #    and was served as `max-age=0, immutable`. That pairing is the same
-        #    self-contradiction described for .php, and it is worse on an API:
-        #    a client told never to revalidate cannot pick up new state at all,
-        #    and cannot even send a conditional request to find out. Matching on
-        #    the value rather than the name covers both cases for good.
-        Header edit Cache-Control "max-age=0,\s*immutable" "max-age=0"
-
+        Header set Cache-Control "max-age=31536000, immutable" "expr=%{QUERY_STRING} =~ /(?:^|&)ref=[^&]/ && -f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} !~ /\.(?:ph(?:ar|p[0-9]?|t|tml)|phps)$/"
+        Header set Cache-Control "max-age=600" "expr=%{QUERY_STRING} !~ /(?:^|&)ref=[^&]/ && -f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} =~ /\.(?:m?js|css|png|gif|jpe?g|svg|ico|webp|woff2?|ttf|otf|eot)$/i"
     </IfModule>
 
     # Compress JSON.
@@ -743,5 +775,17 @@ AddDefaultCharset utf-8
         AddOutputFilterByType DEFLATE application/json application/json+ld
         AddOutputFilterByType DEFLATE application/manifest+json text/csv
     </IfModule>
+
+    # A compressed answer's ETag used to go out with "-gzip" added, and the
+    # browser sends that form back to revalidate.  Apache's own file handler
+    # does not recognise it, so every revalidation of a compressed script,
+    # stylesheet or SVG got the whole file again instead of a 304 -- and with
+    # an unversioned file revalidated on every page load (ExpiresDefault
+    # above), that was every page load.  Both encodings of a file now carry
+    # its one ETag.  The directive is Apache 2.4.58+; older ones skip it and
+    # go on sending the body.
+    <IfDirective DeflateAlterETag>
+        DeflateAlterETag NoChange
+    </IfDirective>
 
 </IfModule>

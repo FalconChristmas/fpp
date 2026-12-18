@@ -95,7 +95,7 @@
         },
         {
             "id": 11,
-            "Title": "Received bridging data while sequence is running",
+            "Title": "Received bridging data while a sequence is running (ignored)",
             "HelpTxt": "",
             "HelpPageType": "md",
             "WarningGroup": "Network_Warnings"

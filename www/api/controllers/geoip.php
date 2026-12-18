@@ -113,10 +113,12 @@ function GetGeoIP()
     if ($tzHint !== '') {
         $j['timezone'] = $tzHint;
     }
-    // Browsers report legacy names (Asia/Calcutta) that the Time Zone list
-    // lacks without tzdata-legacy; answer with the name they link to.
+    // Browsers report legacy names (Asia/Calcutta); answer with the name they
+    // link to, so the setting does not depend on tzdata-legacy staying installed.
+    // Only those: main tzdata's own links (Europe/Bratislava) are current names.
     if (isset($j['timezone']) && is_string($j['timezone']) && $j['timezone'] !== '' &&
-        strpos($j['timezone'], '..') === false && !is_file('/usr/share/zoneinfo/' . $j['timezone'])) {
+        strpos($j['timezone'], '..') === false &&
+        (isset(LegacyTimeZones()[$j['timezone']]) || !is_file('/usr/share/zoneinfo/' . $j['timezone']))) {
         $j['timezone'] = CanonicalTimeZone($j['timezone']);
     }
 

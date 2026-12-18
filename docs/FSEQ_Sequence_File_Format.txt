@@ -61,6 +61,15 @@ Variable Length Headers in FSEQ  spec
     vh[3] = 'p'
     vh[4-Len] = NULL terminated string of producer of the fseq file
                ex: "xLights Macintosh 2019.22"
+  - 'eS' - Effect Sequence (written by xLights for "Effect" type sequences)
+    vh[0] = 5
+    vh[1] = 0
+    vh[2] = 'e'
+    vh[3] = 'S'
+    vh[4] = 1 (version/flag)
+    The file only contains the channels of its own models (normally as
+    sparse ranges), so readers should not expect it to cover every
+    output.  FPP does not warn about missing output channels for it.
 With FSEQ files, the total header length is limitted to 65535 bytes
 (two bytes in the headaer for the sequence data offset). This needs
 to include all the variable headers, the sparse range table, the

@@ -165,11 +165,12 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 						</div>
 						<div class="col-md-auto form-inline" style='display: none;' id="sourceInterfaceDiv">
 							<div><b>Source Interface:</b></div>
-							<div><select class='form-select' id="selE131interfaces"><? PopulateInterfaces(); ?></select>
+							<div><select class='form-select' id="selE131interfaces"
+									title="The network port E1.31 multicast and sync, Art-Net broadcast, Art-Net sent from the ArtNet port (6454) and ArtSync go out of. Set it to the port your controllers are on: these packets are sent from its address, so on the wrong port they leave with an address the controllers can't answer, or not at all."><? PopulateInterfaces(); ?></select>
 							</div>
 
 						</div>
-						<div class="col-md-auto form-inline" <? if ($uiLevel < 1) { ?> style="display:none;" <? } ?>>
+						<div class="col-md-auto form-inline<? if ($uiLevel < 1) { ?> d-none<? } ?>">
 							<div><i class="fas fa-fw fa-graduation-cap ui-level-1"></i><b> Pacing:</b></div>
 							<div>
 								<select class='form-select' id="E131PacingRate" onchange="PacingRateChanged();"
@@ -184,7 +185,7 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 								</select>
 							</div>
 						</div>
-						<div class="col-md-auto form-inline" <? if ($uiLevel < 1) { ?> style="display:none;" <? } ?>>
+						<div class="col-md-auto form-inline<? if ($uiLevel < 1) { ?> d-none<? } ?>">
 							<div><i class="fas fa-fw fa-graduation-cap ui-level-1"></i><b> Sending:</b></div>
 							<div>
 								<select class='form-select' id="E131ThreadedOutput">
@@ -194,6 +195,11 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 									<option value="3">Multi-Threaded Non-Blocking</option>
 								</select>
 							</div>
+						</div>
+						<div class="col-md-auto form-inline<? if ($uiLevel < 1) { ?> d-none<? } ?>">
+							<div><i class="fas fa-fw fa-graduation-cap ui-level-1"></i><b> ArtSync:</b></div>
+							<div><input type="checkbox" id="E131ArtNetSync" onchange="UpdateSourceInterfaceVisibility();"
+									title="Broadcast an Art-Net ArtSync packet after each frame, so controllers that support it show every universe of the frame at the same moment. It goes to every node on the network, so leave it off when more than one player sends Art-Net there: a controller can latch a frame on another player's sync. Has no effect on E1.31 (sync is set per output with its Sync Universe) or DDP."></div>
 						</div>
 						<div class="col-md-auto form-inline">
 							<div><b>Outputs Count: </b></div>
@@ -240,15 +246,15 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 												class="fas fa-gauge-high"></i></span></th>
 									<th aria-label='Monitor controller'>Monitor <span data-bs-toggle='tooltip'
 											data-bs-html='true' data-bs-placement='auto'
-											data-bs-title='Monitor incoming data for this controller/universe. Useful for debugging and verifying that data is being received.'><i
+											data-bs-title='Check this controller is reachable: FPP pings it every 15 seconds, and if it stops answering (and does not answer a web request either) FPP stops sending to it and shows a warning until it answers again. Turn this off for a controller that does not answer ping, so it is always sent data.'><i
 												class="fas fa-eye"></i></span></th>
 									<th aria-label='Suppress Duplicate network packets'>DeDup <span
 											data-bs-toggle='tooltip' data-bs-html='true' data-bs-placement='auto'
 											data-bs-title='De-Duplication: Suppress sending duplicate network packets when channel data has not changed. Reduces network traffic and controller processing load.'><i
 												class="fas fa-filter"></i></span></th>
-									<th aria-label='Test ping controller'>Ping <span data-bs-toggle='tooltip'
+									<th aria-label='Test ping controller or open its web page'>Ping / Open <span data-bs-toggle='tooltip'
 											data-bs-html='true' data-bs-placement='auto'
-											data-bs-title='Test network connectivity by pinging the controller. Helps verify that the controller is reachable on the network.'><i
+											data-bs-title='Ping tests network connectivity to the controller. Open opens the controller&apos;s web page in a new tab, through this FPP&apos;s proxy if the controller is on the proxy list.'><i
 												class="fas fa-network-wired"></i></span></th>
 								</tr>
 							</thead>

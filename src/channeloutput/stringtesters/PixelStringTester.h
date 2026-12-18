@@ -12,6 +12,9 @@
  */
 
 #include <cstdint>
+#include <vector>
+
+#include "fpp-json-fwd.h"
 
 class PixelString;
 class VirtualString;
@@ -28,4 +31,22 @@ public:
     virtual uint8_t* createTestData(PixelString* string, int cycleCount, float percentOfCycle, uint8_t* inChannelData, uint32_t &newLen) = 0;
 
     static PixelStringTester* getPixelStringTester(int i);
+};
+
+// Which ports an "Output Specific" test lights.  The test's extra config may
+// carry "ports": an array of 0-based port numbers (each PixelString's
+// m_portNumber).  Only those ports show the test; every other port keeps
+// sending its normal channel data, so props can be found one port at a time.
+// No "ports" member tests every port, which is what every caller did before.
+class PixelStringTestPorts {
+public:
+    // Called with the config of every test frame (cheap: a few dozen ints).
+    void set(const Json::Value& config);
+    bool includes(int port) const {
+        return m_all || (port >= 0 && port < (int)m_ports.size() && m_ports[port]);
+    }
+
+private:
+    bool m_all = true;
+    std::vector<bool> m_ports;
 };

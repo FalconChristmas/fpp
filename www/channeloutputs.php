@@ -91,10 +91,11 @@
            choice - most are ws281x only, where it would be a static label.
            UpdateProtocolColumnVisibility() in co-pixelStrings.php sets this
            class from the loaded cape, so it follows the subtype dropdown
-           rather than the platform. */
-        body.noPixelProtocolColumn #PixelString tr>th:nth-of-type(2),
-        body.noPixelProtocolColumn #PixelString tr>td:nth-of-type(2),
-        body.noPixelProtocolColumn div[aria-labelledby="PixelString"] .floatThead-table tr>th:nth-of-type(2) {
+           rather than the platform.
+           Hidden by class, not column position: the port test column put in
+           front of it moved it, and a position-based rule hid the Port column. */
+        body.noPixelProtocolColumn #PixelString .pixelProtocolCell,
+        body.noPixelProtocolColumn div[aria-labelledby="PixelString"] .floatThead-table .pixelProtocolCell {
             display: none;
         }
 
@@ -102,8 +103,8 @@
         if ((isset($settings['cape-info']) && $settings['cape-info']['id'] == "Unsupported")) {
             // don't support virtual strings
             ?>
-            #PixelString tr>th:nth-of-type(3),
-            div[aria-labelledby="PixelString"] .floatThead-table tr>th:nth-of-type(3) #PixelString tr>td:nth-of-type(3) {
+            #PixelString .pixelVStringCell,
+            div[aria-labelledby="PixelString"] .floatThead-table .pixelVStringCell {
                 display: none;
             }
 
@@ -254,7 +255,6 @@
             ).done(function (data) {
                 $.jGrowl(" Channel Output configuration saved", { themeState: 'success' });
                 channelOutputs = JSON.parse(configStr);
-                //UpdateChannelOutputsFromConfigJSON();
                 HandleChangesInUIValues();
                 //PopulateChannelOutputLookup();
                 //DisplaySaveWarningIfRequired();
@@ -275,23 +275,6 @@
             }).fail(function () {
                 DialogError("Save Channel Output Config", "Save Failed");
             });
-        }
-
-        function UpdateChannelOutputsFromConfigJSON() {
-            if (verboseDebug) {
-                console.trace("UpdateChannelOutputsFromConfigJSON called");
-            }
-            const path = "<? echo $settings['channelOutputsJSON']; ?>";
-            const $filename = path.split('/').pop();
-            var channelOutputsJSON = $.getJSON("api/configfile/" + $filename, function (data) {
-                console.log("Channel Outputs JSON loaded");
-                console.log(data);
-                channelOutputs = data;
-                if (channelOutputs == null || channelOutputs.channelOutputs == null) {
-                    channelOutputs = { "channelOutputs": [] };
-                }
-            });
-
         }
 
         function inputsAreSane() {

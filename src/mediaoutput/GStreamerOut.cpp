@@ -23,11 +23,16 @@
 
 #include <gst/gst.h>
 #include <gst/app/gstappsink.h>
+#include <climits>
+#include <condition_variable>
 #include <cstdlib>
 #include <cctype>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -40,6 +45,7 @@
 #include <thread>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 // DRM/KMS is Linux-only. Without libdrm (macOS) there is no kmssink to hand a
 // DRM fd or plane to, so the helpers below report "none" and every caller
 // already falls back on that.
@@ -55,6 +61,11 @@
 #include <libdrm/drm_mode.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#endif
+
+#if defined(HAS_GST_ALLOCATORS) && __has_include(<gst/allocators/gstdmabuf.h>)
+#include <gst/allocators/gstdmabuf.h>
+#define FPP_KMS_BRANCH_ISOLATION 1
 #endif
 
 #include "common.h"
@@ -84,6 +95,161 @@ std::vector<GStreamerOutput*> GStreamerOutput::m_overlayOutputs;
 
 // Raised once per run, so long enough to outlast a looping playlist's pass.
 static constexpr int MEDIA_FAILURE_WARNING_SECONDS = 300;
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Keeping kmssinks behind one video tee from using each other's framebuffers.
+//
+// With two kmssinks on the tee -- two outputs of a video group, or the primary
+// display plus one -- each on its own DRM lease, kmssink shares framebuffers
+// across them two ways, both in gst-plugins-bad:
+//
+//  - A decoder that allocates from a kmssink's buffer pool (proposed back up
+//    through the tee) hands every sink that sink's KMS memories, and kmssink
+//    shows any KMS memory by its framebuffer id without checking which sink
+//    made it (gst_kms_sink_get_input_buffer()).  The other sink scans out
+//    framebuffers that belong to the first one's DRM fd.
+//  - A DMABuf frame (a hardware decoder's) is imported as a framebuffer and
+//    cached on the upstream GstMemory under one qdata key ("kmsmem") shared by
+//    every kmssink in the process (gst_kms_allocator_cache()/get_cached(); its
+//    own source notes it "is not tee safe").  Each sink finds the other's
+//    framebuffer cached and uses it, or replaces it, which frees the
+//    framebuffer the other sink is scanning out.
+//
+// When the owning sink frees one of those framebuffers, the other sink's next
+// drmModeSetPlane fails with ENOENT (and its branch is cut off), or its plane
+// is left on a stale framebuffer and stops updating.  Which side loses changes
+// from run to run.
+//
+// So, only when two or more kmssinks share the tee, each branch
+//  - keeps its sink's pool to itself: the pools are taken out of the
+//    allocation query on the way back up, so the decoder allocates its own
+//    buffers.  A software decoder's frames then reach each sink in system
+//    memory, and each sink copies them into framebuffers of its own; and
+//  - gets its own GstMemory per decoder DMABuf memory: a wrapper around a
+//    dup() of the same fd, which is still zero-copy.  kmssink then caches on
+//    objects only it sees.  The wrapper is kept as qdata on the decoder memory
+//    under a key unique to the branch, so it lives as long as the decoder's
+//    pooled memory (one import per pool buffer, as with a single sink) and is
+//    freed with it.
+// A lone kmssink is left exactly as it was, zero-copy from its own pool.
+static GstPadProbeReturn DropKmsBranchPools(GstPad*, GstPadProbeInfo* info, gpointer) {
+    GstQuery* query = GST_PAD_PROBE_INFO_QUERY(info);
+    if (query && GST_QUERY_TYPE(query) == GST_QUERY_ALLOCATION) {
+        while (gst_query_get_n_allocation_pools(query) > 0) {
+            gst_query_remove_nth_allocation_pool(query, 0);
+        }
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+#ifdef FPP_KMS_BRANCH_ISOLATION
+static GstAllocator* KmsBranchDmabufAllocator() {
+    static GstAllocator* alloc = gst_dmabuf_allocator_new();
+    return alloc;
+}
+
+// The branch's wrapper for `mem`, made (or remade, if the decoder memory's
+// region moved since) as needed.  A new reference, or nullptr on failure.
+static GstMemory* KmsBranchWrapper(GstMemory* mem, GQuark key) {
+    gsize offset = 0, maxsize = 0;
+    gsize size = gst_memory_get_sizes(mem, &offset, &maxsize);
+    GstMemory* w = (GstMemory*)gst_mini_object_get_qdata(GST_MINI_OBJECT_CAST(mem), key);
+    if (w && w->offset == offset && w->size == size && w->maxsize == maxsize) {
+        return gst_memory_ref(w);
+    }
+    GstAllocator* alloc = KmsBranchDmabufAllocator();
+    if (!alloc) {
+        return nullptr;
+    }
+    int fd = dup(gst_dmabuf_memory_get_fd(mem));
+    if (fd < 0) {
+        return nullptr;
+    }
+    w = gst_dmabuf_allocator_alloc(alloc, fd, maxsize);
+    if (!w) {
+        close(fd);
+        return nullptr;
+    }
+    if (offset != 0 || size != maxsize) {
+        gst_memory_resize(w, (gssize)offset, size);
+    }
+    // The decoder memory owns the wrapper (replacing, and so releasing, any
+    // stale one); buffers this branch has already sent keep their own refs.
+    gst_mini_object_set_qdata(GST_MINI_OBJECT_CAST(mem), key, w, (GDestroyNotify)gst_memory_unref);
+    return gst_memory_ref(w);
+}
+
+static GstPadProbeReturn IsolateKmsBranchProbe(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    GstBuffer* in = GST_PAD_PROBE_INFO_BUFFER(info);
+    if (!in) {
+        return GST_PAD_PROBE_OK;
+    }
+    guint n = gst_buffer_n_memory(in);
+    if (n == 0) {
+        return GST_PAD_PROBE_OK;
+    }
+    for (guint i = 0; i < n; i++) {
+        if (!gst_is_dmabuf_memory(gst_buffer_peek_memory(in, i))) {
+            return GST_PAD_PROBE_OK;
+        }
+    }
+    GQuark key = (GQuark)GPOINTER_TO_UINT(data);
+    GstBuffer* out = gst_buffer_new();
+    for (guint i = 0; i < n; i++) {
+        GstMemory* w = KmsBranchWrapper(gst_buffer_peek_memory(in, i), key);
+        if (!w) {
+            // Pass the shared memory on rather than drop the frame.
+            gst_buffer_unref(out);
+            return GST_PAD_PROBE_OK;
+        }
+        gst_buffer_append_memory(out, w);
+    }
+    gst_buffer_copy_into(out, in, (GstBufferCopyFlags)(GST_BUFFER_COPY_FLAGS | GST_BUFFER_COPY_TIMESTAMPS | GST_BUFFER_COPY_META), 0, -1);
+    // Without COPY_MEMORY, copy_into leaves out the metas tagged as describing
+    // the memory -- GstVideoMeta's plane offsets and strides among them, which
+    // kmssink needs.  The memories are equivalent, so copy those through each
+    // meta's own transform.
+    GQuark memoryTag = g_quark_from_static_string(GST_META_TAG_MEMORY_STR);
+    gpointer state = nullptr;
+    while (GstMeta* meta = gst_buffer_iterate_meta(in, &state)) {
+        if (meta->info->transform_func && gst_meta_api_type_has_tag(meta->info->api, memoryTag)) {
+            GstMetaTransformCopy copy = { FALSE, 0, (gsize)-1 };
+            meta->info->transform_func(out, meta, in, _gst_meta_transform_copy, &copy);
+        }
+    }
+    // Keeps the decoder's buffer (and its slot in the decoder's pool) busy
+    // until the sink is done showing the frame, as passing it through did.
+    gst_buffer_add_parent_buffer_meta(out, in);
+    gst_buffer_unref(in);
+    GST_PAD_PROBE_INFO_DATA(info) = out;
+    return GST_PAD_PROBE_OK;
+}
+#endif
+
+// Isolate the kmssink branches on one tee from each other, if there is more
+// than one.  Each entry is a branch's first element after the tee (its queue)
+// and a name unique to the branch.
+static void IsolateKmsBranches(const std::vector<std::pair<GstElement*, std::string>>& branches) {
+    if (branches.size() < 2) {
+        return;
+    }
+    for (const auto& [queue, branch] : branches) {
+        GstPad* src = gst_element_get_static_pad(queue, "src");
+        if (!src) {
+            continue;
+        }
+        // PULL: the query on its way back, answered by the branch's sink.
+        gst_pad_add_probe(src, (GstPadProbeType)(GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM | GST_PAD_PROBE_TYPE_PULL),
+                          DropKmsBranchPools, nullptr, nullptr);
+#ifdef FPP_KMS_BRANCH_ISOLATION
+        GQuark key = g_quark_from_string(("fpp-kms-branch-" + branch).c_str());
+        gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_BUFFER, IsolateKmsBranchProbe, GUINT_TO_POINTER(key), nullptr);
+#endif
+        gst_object_unref(src);
+    }
+    LogDebug(VB_MEDIAOUT, "GStreamer: %zu kmssink branches on the video tee, isolated from each other\n",
+             branches.size());
+}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Wedged-decoder recovery (issue #2695).
@@ -299,6 +465,154 @@ static bool PipelineHasHwVideoDecoder(GstElement* pipeline) {
 static const char* const kMediaDidNotStartWarning =
     "Media playback did not start (audio backend connection lost — restart FPPD)";
 
+// Reboot for a decoder wedge, failing back to a restart where there is no
+// reboot (a container, a dev box).  The warning is permanent: the reboot
+// that follows clears it.
+static void RebootForWedge(const char* warning) {
+    WarningHolder::AddWarning(37, warning);
+    sync();
+    if (system("/usr/sbin/reboot") != 0) {
+        LogErr(VB_MEDIAOUT, "GStreamer: reboot command failed, falling back to fppd restart\n");
+        RestartFPPDResumingPlaylist();
+        return;
+    }
+    // Exit cleanly while the system goes down.
+    ShutdownFPPD(false);
+}
+
+// Whether the kernel itself is what wedged, so that no fppd restart can help,
+// as a line for the log ("" when nothing says so).  A restart replaces the
+// process (execve) and exiting ends it, and both first wait for every one of
+// its threads to die.  A thread asleep uninterruptibly in a driver never
+// does: on a Pi 4 whose bcm2835-codec oopsed in its buffer callback, the
+// thread that had asked the decoder to stop waited for that callback for
+// good, the restart never finished and the box sat with no fppd, and no
+// second restart to escalate from, until someone rebooted it.  Two signs:
+//   - the kernel has oopsed since boot (taint flag D, bit 7).  The oops may
+//     have been elsewhere, but a kernel that has died once in a driver is
+//     not one to restart into while the decoder is wedged.
+//   - a thread of ours stays in uninterruptible sleep (state D) across three
+//     looks a second apart.  A thread waiting on the SD card leaves it in
+//     milliseconds.  Its kernel stack goes to the log: it names the driver.
+// Blocks the caller about 2 s; only called on the way to a restart.
+static std::string KernelWedgeEvidence() {
+#ifdef __linux__
+    FILE* t = fopen("/proc/sys/kernel/tainted", "r");
+    if (t) {
+        unsigned long long taint = 0;
+        int n = fscanf(t, "%llu", &taint);
+        fclose(t);
+        if (n == 1 && (taint & (1ULL << 7))) {
+            return "the kernel has oopsed since boot (tainted " + std::to_string(taint) + ")";
+        }
+    }
+    auto uninterruptible = []() {
+        std::vector<std::string> tids;
+        DIR* d = opendir("/proc/self/task");
+        if (!d) {
+            return tids;
+        }
+        while (struct dirent* e = readdir(d)) {
+            if (e->d_name[0] == '.') {
+                continue;
+            }
+            std::ifstream in(std::string("/proc/self/task/") + e->d_name + "/stat");
+            std::string stat;
+            std::getline(in, stat);
+            // "tid (comm) S ...": comm can hold spaces and parentheses.
+            size_t close = stat.rfind(')');
+            if (close != std::string::npos && close + 2 < stat.size() && stat[close + 2] == 'D') {
+                tids.push_back(e->d_name);
+            }
+        }
+        closedir(d);
+        return tids;
+    };
+    std::vector<std::string> stuck = uninterruptible();
+    for (int i = 0; i < 2 && !stuck.empty(); i++) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        std::vector<std::string> now = uninterruptible();
+        std::vector<std::string> both;
+        for (auto& tid : stuck) {
+            if (std::find(now.begin(), now.end(), tid) != now.end()) {
+                both.push_back(tid);
+            }
+        }
+        stuck.swap(both);
+    }
+    if (!stuck.empty()) {
+        std::string tid = stuck.front();
+        std::ifstream sin("/proc/self/task/" + tid + "/stack");
+        std::string stack, line;
+        while (std::getline(sin, line)) {
+            // "[<0>] vb2_core_streamoff+0x2c/0xe0 [videobuf2_common]"
+            size_t from = line.find("] ");
+            from = (from == std::string::npos) ? 0 : from + 2;
+            stack += (stack.empty() ? "" : " < ") + line.substr(from, line.find('+', from) - from);
+        }
+        return std::to_string(stuck.size()) + " thread(s) stuck in the kernel (tid " + tid +
+               (stack.empty() ? std::string() : ": " + stack) + ")";
+    }
+#endif
+    return "";
+}
+
+// Start scripts/fppd_restart_watchdog on this process: it reboots the box
+// when the restart that follows never completes (a thread of fppd still
+// stuck in the kernel, nothing answering the API), whatever got it stuck
+// after KernelWedgeEvidence() looked.  Run apart from fppd, which by then
+// can do nothing: double-forked so neither image of fppd has to reap it, and
+// with none of fppd's files.  Only fork() and async-signal-safe calls happen
+// in the child of this multithreaded process.
+static void StartRestartWatchdog() {
+#ifdef __linux__
+    std::string script = getFPPDDir("/scripts/fppd_restart_watchdog");
+    std::string pid = std::to_string(getpid());
+    std::string logFile = getSetting("logFile");
+    if (access(script.c_str(), X_OK) != 0) {
+        LogErr(VB_MEDIAOUT, "GStreamer: %s is missing, a restart that hangs will not be rebooted\n", script.c_str());
+        return;
+    }
+    const char* argv[] = { script.c_str(), pid.c_str(), logFile.c_str(), nullptr };
+    pid_t child = fork();
+    if (child == 0) {
+        if (fork() == 0) {
+            setsid();
+            int fd = open("/dev/null", O_RDWR);
+            if (fd >= 0) {
+                dup2(fd, 0);
+                dup2(fd, 1);
+                dup2(fd, 2);
+            }
+            for (int i = 3; i < 1024; i++) {
+                close(i);
+            }
+            execv(argv[0], (char* const*)argv);
+        }
+        _exit(0);
+    }
+    if (child > 0) {
+        waitpid(child, nullptr, 0);
+    }
+#endif
+}
+
+// A wedge restart: or a reboot, when the kernel itself is stuck and a restart
+// could only hang.  rebootLimit 0 (the reboot rung turned off) restarts
+// regardless and leaves out the watchdog, which reboots.
+static void RestartOrRebootForWedge(int rebootLimit) {
+    if (rebootLimit > 0) {
+        std::string kernel = KernelWedgeEvidence();
+        if (!kernel.empty()) {
+            LogErr(VB_MEDIAOUT, "GStreamer: %s — an fppd restart cannot finish, REBOOTING the system\n", kernel.c_str());
+            RebootForWedge("Rebooting: the kernel's video driver is stuck; an fppd restart cannot recover it");
+            return;
+        }
+        StartRestartWatchdog();
+    }
+    RestartFPPDResumingPlaylist();
+}
+
 static void RecordWedgeEventAndMaybeRestart(const char* what, bool hwDecoder) {
     if (!hwDecoder) {
         LogErr(VB_MEDIAOUT, "GStreamer: %s (no hardware decoder involved, not counted toward a restart)\n", what);
@@ -332,18 +646,7 @@ static void RecordWedgeEventAndMaybeRestart(const char* what, bool hwDecoder) {
         LogErr(VB_MEDIAOUT, "GStreamer: %d wedge-triggered fppd restarts within %d minutes did not recover the decoder — "
                             "VideoCore firmware is wedged (issues #2695/#2727), REBOOTING the system\n",
                recentRestarts, (int)(WEDGE_RESTART_WINDOW_MS / 60000));
-        // Permanent: the reboot that follows clears it.
-        WarningHolder::AddWarning(37, "Rebooting: hardware video decoder firmware wedged; fppd restart did not recover it");
-        sync();
-        if (system("/usr/sbin/reboot") != 0) {
-            // Reboot unavailable (container, dev box) — fall back to the
-            // restart rung rather than doing nothing.
-            LogErr(VB_MEDIAOUT, "GStreamer: reboot command failed, falling back to fppd restart\n");
-            RestartFPPDResumingPlaylist();
-            return;
-        }
-        // Exit cleanly while the system goes down.
-        ShutdownFPPD(false);
+        RebootForWedge("Rebooting: hardware video decoder firmware wedged; fppd restart did not recover it");
         return;
     }
 
@@ -352,7 +655,7 @@ static void RecordWedgeEventAndMaybeRestart(const char* what, bool hwDecoder) {
     WarningHolder::AddWarningTimeout(300, 37, "Restarting fppd: hardware media decoder wedged (repeated pipeline hangs, issue #2695)");
     // Resume whatever was playing: the restart exists to keep the show (and
     // the remotes syncing to it) alive, not just to reset the decoder.
-    RestartFPPDResumingPlaylist();
+    RestartOrRebootForWedge(rebootLimit);
 }
 
 // Reaper threads still inside gst_element_set_state(NULL): the teardowns in
@@ -370,7 +673,8 @@ static std::atomic<int> s_liveReapers{ 0 };
 static constexpr int STUCK_TEARDOWN_RESTART_LIMIT = 4;
 
 // Restart fppd, resuming the playlist, because abandoned teardowns are piling
-// up.  Not a decoder recovery: it does not feed the reboot rung.
+// up.  Not a decoder recovery: it does not count toward the reboot rung, but
+// a kernel too stuck for any restart still reboots (RestartOrRebootForWedge).
 static void RestartForStuckTeardowns(const char* why) {
     if (getSettingInt("GStreamerWedgeRestartLimit", 3) <= 0) {
         return; // self-restarts are turned off; the pipelines stay leaked
@@ -380,7 +684,7 @@ static void RestartForStuckTeardowns(const char* why) {
     }
     LogErr(VB_MEDIAOUT, "GStreamer: %s, restarting fppd\n", why);
     WarningHolder::AddWarningTimeout(300, 37, "Restarting fppd: media pipeline teardowns stuck");
-    RestartFPPDResumingPlaylist();
+    RestartOrRebootForWedge(getSettingInt("GStreamerWedgeRebootLimit", 2));
 }
 
 // Drive a pipeline to GST_STATE_NULL on a reaper thread with a deadline.
@@ -402,6 +706,52 @@ static std::array<std::atomic<int64_t>, StreamSlotManager::MAX_SLOTS + 1> s_pict
 // difference is the two boxes' output delays, the same from track to track.
 static std::array<std::atomic<int>, StreamSlotManager::MAX_SLOTS + 1> s_remoteStartAdjustMs{};
 static constexpr int kMaxRemoteStartAdjustMs = 250;
+
+// Hand the memory a finished track freed back to the system, a few seconds
+// after it closes.  Each track starts streaming threads of its own, and on a
+// 64-bit board glibc gives them arenas of up to 64 MB each, which keep what
+// those threads freed for reuse: a remote looping a 15 s video grew from 128
+// to 157 MB over five hours, all of it given back by a malloc_trim().  Done
+// on a thread of its own once the next track is playing (each close pushes
+// it back), so nothing on the way from one track to the next waits for it.
+static void TrimHeapSoon() {
+#ifdef __GLIBC__
+    struct Trimmer {
+        std::mutex lock;
+        std::condition_variable cv;
+        uint64_t dueMs = 0;
+    };
+    // Never freed: its thread waits on it for the life of the process.
+    static Trimmer* trimmer = [] {
+        Trimmer* t = new Trimmer();
+        std::thread([t]() {
+            SetThreadName("FPP-HeapTrim");
+            std::unique_lock<std::mutex> lock(t->lock);
+            while (true) {
+                t->cv.wait(lock, [t] { return t->dueMs != 0; });
+                uint64_t now = GetMonotonicTimeMS();
+                if (now < t->dueMs) {
+                    t->cv.wait_for(lock, std::chrono::milliseconds(t->dueMs - now));
+                    continue;
+                }
+                t->dueMs = 0;
+                lock.unlock();
+                auto t0 = std::chrono::steady_clock::now();
+                malloc_trim(0);
+                double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                LogDebug(VB_MEDIAOUT, "GStreamer: returned freed memory to the system in %.1f ms\n", ms);
+                lock.lock();
+            }
+        }).detach();
+        return t;
+    }();
+    {
+        std::lock_guard<std::mutex> lock(trimmer->lock);
+        trimmer->dueMs = GetMonotonicTimeMS() + 3000;
+    }
+    trimmer->cv.notify_one();
+#endif
+}
 
 // `ifLate` runs on the teardown thread if the pipeline does reach NULL after
 // all, once the caller has given up on it (returned false).
@@ -660,6 +1010,10 @@ static void GuardVideoConvert(GstElement* element) {
 // not play.
 static constexpr int SOFTWARE_HEVC_MAX_PIXELS_PER_SECOND = 1920 * 1080 * 60;
 
+// How late a frame may reach a pixel overlay model's appsink and still be
+// shown (GstBaseSink's max-lateness): GStreamer's own video sinks use 20 ms.
+static constexpr int VIDEO_OVERLAY_MAX_LATENESS_MS = 20;
+
 static bool SkipStatelessHevcDecoder(GstCaps* caps, GstElementFactory* factory) {
     const gchar* name = gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory));
     if (!name || strcmp(name, "v4l2slh265dec") != 0 || !caps || gst_caps_is_empty(caps)) {
@@ -702,10 +1056,522 @@ static gint OnAutoplugSelect(GstElement* decodebin, GstPad*, GstCaps* caps, GstE
     return 0;
 }
 
+// The Pi 5's H.265 decoder writes only the Broadcom SAND layout (NV12_128C8:
+// 128-byte columns), which kmssink cannot show: in GStreamer 1.26 the DRM
+// modifier it hands the display leaves out the column height, and the AddFB
+// fails.  So every frame went through videoconvert to be untiled by the CPU,
+// and at 3840x2160 that cannot keep up: a 4K60 video showed about half its
+// frames, on a whole core.  The Pi 5's ISP back end (PiSP) untiles and
+// converts in hardware, and pispconvert (package gstreamer1.0-pispconvert)
+// drives it: every frame of the same video, for about a quarter of a core.
+// It goes between the decoder and the rest of the chain, so every output gets
+// linear NV12: the display takes that as it is, and the converters after it
+// (pixel overlay models, PipeWire video) no longer see a tiled frame.
+
+// The decoder's DMABuf frames, in the SAND128 layout (DRM modifier
+// 0x0700000000000004, 8- or 10-bit): what pispconvert is given.  It is never
+// given SAND frames in system memory -- see OfferSandToIsp().
+static bool CapsAreDmaSand(const GstCaps* caps) {
+    if (!caps) {
+        return false;
+    }
+    for (guint i = 0, n = gst_caps_get_size(caps); i < n; i++) {
+        const GstStructure* st = gst_caps_get_structure(caps, i);
+        const gchar* format = gst_structure_get_string(st, "format");
+        const gchar* drm = gst_structure_get_string(st, "drm-format");
+        if (format && drm && !strcmp(format, "DMA_DRM") && g_str_has_suffix(drm, ":0x0700000000000004")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The same layout in system memory: what the decoder writes when nothing
+// answered its question for a converter (see OfferSandToIsp()).
+static bool CapsAreSystemSand(const GstCaps* caps) {
+    if (!caps) {
+        return false;
+    }
+    for (guint i = 0, n = gst_caps_get_size(caps); i < n; i++) {
+        const gchar* format = gst_structure_get_string(gst_caps_get_structure(caps, i), "format");
+        if (format && (!strcmp(format, "NV12_128C8") || !strcmp(format, "NV12_10LE32_128C8"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// pispconvert installed, and a PiSP back end to run it: a Pi 4 can have the
+// package (the image is shared) but has no PiSP.
+static bool HavePispConverter() {
+    static const bool have = [] {
+        GstElementFactory* factory = gst_element_factory_find("pispconvert");
+        if (!factory) {
+            return false;
+        }
+        gst_object_unref(factory);
+        bool backend = false;
+        if (DIR* dir = opendir("/sys/bus/media/devices")) {
+            while (struct dirent* ent = readdir(dir)) {
+                if (ent->d_name[0] == '.') {
+                    continue;
+                }
+                std::string model = GetFileContents(std::string("/sys/bus/media/devices/") + ent->d_name + "/model");
+                if (model.rfind("pispbe", 0) == 0) {
+                    backend = true;
+                    break;
+                }
+            }
+            closedir(dir);
+        }
+        return backend;
+    }();
+    return have;
+}
+
+// pispconvert's colour conversion.  It always goes YUV -> RGB -> YUV, and in
+// pispconvert 1.8.0 (libpisp 1.8.0) every limited-range colour space on the
+// input side (rec709, smpte170m) wrecks the chroma -- red comes out magenta --
+// while full-range BT.601 ("jpeg") in and out comes back within a level or
+// two of the decoded picture (52 dB against a software decode, 8- and
+// 10-bit).  That round trip is a near-identity whatever the stream's real
+// colour space is, so the converter is told "jpeg" on both sides, and the
+// stream's own colorimetry is put back on the caps after it, so everything
+// downstream sees what it would have seen without the converter.
+static const char* SAND_ISP_COLORIMETRY = "1:4:0:0";  // full range, BT.601
+static const char* SAND_COLORIMETRY_KEY = "fpp-sand-colorimetry";
+
+static GstCaps* CapsWithColorimetry(const GstCaps* caps, const char* colorimetry) {
+    GstCaps* out = gst_caps_copy(caps);
+    for (guint i = 0, n = gst_caps_get_size(out); i < n; i++) {
+        GstStructure* st = gst_caps_get_structure(out, i);
+        if (colorimetry && *colorimetry) {
+            gst_structure_set(st, "colorimetry", G_TYPE_STRING, colorimetry, NULL);
+        } else {
+            gst_structure_remove_field(st, "colorimetry");
+        }
+    }
+    return out;
+}
+
+static void ReplaceCapsEvent(GstPadProbeInfo* info, GstCaps* caps) {
+    GstEvent* replacement = gst_event_new_caps(caps);
+    gst_caps_unref(caps);
+    gst_event_unref(GST_PAD_PROBE_INFO_EVENT(info));
+    GST_PAD_PROBE_INFO_DATA(info) = replacement;
+}
+
+// pispconvert does not take its output size from its input: with none given
+// downstream it fails ("no width property given").  So the size is pinned in
+// a capsfilter after it, from each caps event the decoder sends, which also
+// follows a stream that changes size.  The display can import the DMABuf
+// frames as they are; a converter downstream takes system memory instead.
+static void SetSandOutputCaps(GstElement* capsfilter, const GstCaps* inCaps) {
+    gint w = 0, h = 0;
+    const GstStructure* st = gst_caps_get_structure(inCaps, 0);
+    if (!st || !gst_structure_get_int(st, "width", &w) || !gst_structure_get_int(st, "height", &h)) {
+        return;
+    }
+    GstCaps* out = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "DMA_DRM",
+                                       "drm-format", G_TYPE_STRING, "NV12",
+                                       "width", G_TYPE_INT, w, "height", G_TYPE_INT, h,
+                                       "colorimetry", G_TYPE_STRING, SAND_ISP_COLORIMETRY, NULL);
+    gst_caps_set_features(out, 0, gst_caps_features_new("memory:DMABuf", NULL));
+    gst_caps_append(out, gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "NV12",
+                                             "width", G_TYPE_INT, w, "height", G_TYPE_INT, h,
+                                             "colorimetry", G_TYPE_STRING, SAND_ISP_COLORIMETRY, NULL));
+    g_object_set(capsfilter, "caps", out, NULL);
+    gst_caps_unref(out);
+}
+
+// Into the converter: remember the stream's colorimetry, size the output, and
+// hand the converter "jpeg".
+static GstPadProbeReturn OnSandConverterCaps(GstPad*, GstPadProbeInfo* info, gpointer capsfilter) {
+    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+    if (!event || GST_EVENT_TYPE(event) != GST_EVENT_CAPS) {
+        return GST_PAD_PROBE_OK;
+    }
+    GstCaps* caps = nullptr;
+    gst_event_parse_caps(event, &caps);
+    if (!caps || gst_caps_is_empty(caps)) {
+        return GST_PAD_PROBE_OK;
+    }
+    const gchar* colorimetry = gst_structure_get_string(gst_caps_get_structure(caps, 0), "colorimetry");
+    g_object_set_data_full(G_OBJECT(capsfilter), SAND_COLORIMETRY_KEY, g_strdup(colorimetry ? colorimetry : ""), g_free);
+    SetSandOutputCaps(GST_ELEMENT(capsfilter), caps);
+    ReplaceCapsEvent(info, CapsWithColorimetry(caps, SAND_ISP_COLORIMETRY));
+    return GST_PAD_PROBE_OK;
+}
+
+// Out of the capsfilter: the stream's own colorimetry again.
+static GstPadProbeReturn OnSandOutputCaps(GstPad*, GstPadProbeInfo* info, gpointer capsfilter) {
+    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+    if (!event || GST_EVENT_TYPE(event) != GST_EVENT_CAPS) {
+        return GST_PAD_PROBE_OK;
+    }
+    GstCaps* caps = nullptr;
+    gst_event_parse_caps(event, &caps);
+    const gchar* colorimetry = (const gchar*)g_object_get_data(G_OBJECT(capsfilter), SAND_COLORIMETRY_KEY);
+    if (caps && colorimetry) {
+        ReplaceCapsEvent(info, CapsWithColorimetry(caps, colorimetry));
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+// One pispconvert takes one PiSP back end for as long as it runs.  A Pi 5 has
+// two, shared with the camera stack, and libpisp 1.8.0 hands only one of them
+// to any one process: its device lock is a POSIX record lock, which never
+// conflicts within a process, so a second converter in fppd picks the same
+// back end and fails to start.  So a converter is started before anything
+// depends on it, and when it cannot be, the video goes the way it went
+// before: untiled by the CPU (and see OnPadAdded() for a prepared one).
+static GstElement* StartPispConverter() {
+    GstElement* convert = gst_element_factory_make("pispconvert", "vpisp");
+    if (!convert) {
+        return nullptr;
+    }
+    gst_object_ref_sink(convert);
+    if (gst_element_set_state(convert, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {
+        gst_element_set_state(convert, GST_STATE_NULL);
+        gst_object_unref(convert);
+        return nullptr;
+    }
+    return convert;
+}
+
+static void StopPispConverter(gpointer convert) {
+    gst_element_set_state(GST_ELEMENT(convert), GST_STATE_NULL);
+    gst_object_unref(convert);
+}
+
+// A decodebin's converter, started when its decoder asked what to produce
+// and waiting for the decoder's pad (AddSandConverter()); and a mark that
+// the attempt was made, so a busy ISP is not asked again for every query.
+static const char* PISP_CONVERTER_KEY = "fpp-pispconvert";
+static const char* PISP_TRIED_KEY = "fpp-pispconvert-tried";
+
+// decodebin's "autoplug-query" for a decoder that can write SAND frames.  The
+// decoder picks the form of its output once, before decodebin has exposed its
+// pad, so before anything is linked to it, and with nothing downstream it
+// picks system memory: pispconvert then copies every tiled frame in with the
+// CPU, near half a core at 4K60.  Answered with what pispconvert takes, the
+// decoder hands over its DMABuf frames instead, which the ISP reads in place.
+// Only answered once a converter has started, because a DMABuf SAND frame is
+// one that nothing else here can read.
+static gboolean OfferSandToIsp(GstElement* bin, GstPad* pad, GstElement* element, GstQuery* query, gpointer) {
+    if (GST_QUERY_TYPE(query) != GST_QUERY_CAPS || GST_PAD_DIRECTION(pad) != GST_PAD_SRC || !HavePispConverter()) {
+        return FALSE;
+    }
+    // Asked for a video decoder whose output templates name the SAND formats.
+    // `pad` is decodebin's own pad, whose template is ANY, so the decoder's
+    // factory is what says; a demuxer's ANY template would match them too.
+    GstElementFactory* factory = element ? gst_element_get_factory(element) : nullptr;
+    const gchar* klass = factory ? gst_element_factory_get_metadata(factory, GST_ELEMENT_METADATA_KLASS) : nullptr;
+    if (!klass || !strstr(klass, "Decoder") || !strstr(klass, "Video")) {
+        return FALSE;
+    }
+    static GstStaticCaps sandCaps = GST_STATIC_CAPS("video/x-raw, format=(string){ NV12_128C8, NV12_10LE32_128C8 }");
+    GstCaps* sand = gst_static_caps_get(&sandCaps);
+    bool writesSand = false;
+    for (const GList* t = gst_element_factory_get_static_pad_templates(factory); t && !writesSand; t = t->next) {
+        GstStaticPadTemplate* tmpl = (GstStaticPadTemplate*)t->data;
+        if (tmpl->direction == GST_PAD_SRC) {
+            GstCaps* caps = gst_static_caps_get(&tmpl->static_caps);
+            writesSand = !gst_caps_is_any(caps) && gst_caps_can_intersect(caps, sand);
+            gst_caps_unref(caps);
+        }
+    }
+    gst_caps_unref(sand);
+    if (!writesSand) {
+        return FALSE;
+    }
+    GstElement* convert = GST_ELEMENT(g_object_get_data(G_OBJECT(bin), PISP_CONVERTER_KEY));
+    if (!convert && !g_object_get_data(G_OBJECT(bin), PISP_TRIED_KEY)) {
+        g_object_set_data(G_OBJECT(bin), PISP_TRIED_KEY, GINT_TO_POINTER(1));
+        if ((convert = StartPispConverter())) {
+            g_object_set_data_full(G_OBJECT(bin), PISP_CONVERTER_KEY, convert, StopPispConverter);
+        }
+    }
+    if (!convert) {
+        return FALSE;
+    }
+    GstCaps* filter = nullptr;
+    gst_query_parse_caps(query, &filter);
+    GstPad* sink = gst_element_get_static_pad(convert, "sink");
+    GstCaps* accepted = gst_pad_query_caps(sink, filter);
+    gst_object_unref(sink);
+    gst_query_set_caps_result(query, accepted);
+    gst_caps_unref(accepted);
+    return TRUE;
+}
+
+// Whether every structure of `caps` is in system memory.
+static bool CapsAreSystemMemoryOnly(const GstCaps* caps) {
+    if (!caps || gst_caps_is_empty(caps) || gst_caps_is_any(caps)) {
+        return false;
+    }
+    for (guint i = 0, n = gst_caps_get_size(caps); i < n; i++) {
+        GstCapsFeatures* f = gst_caps_get_features(caps, i);
+        if (f && (gst_caps_features_is_any(f) || !gst_caps_features_is_equal(f, GST_CAPS_FEATURES_MEMORY_SYSTEM_MEMORY))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// decodebin's "autoplug-query" for a hardware video decoder that can write
+// DMABuf frames, when the video chain it will be linked to reads only system
+// memory: a pixel overlay model's converter (videoconvertscale to RGB), or a
+// branch of one.  The decoder picks the form of its output before decodebin
+// has exposed its pad, with nothing linked downstream, and then picks its
+// first template: DMABuf.  The Pi 4's H.264 decoder does, and a converter
+// can't read DMABuf -- it can only pass it through.  Once linked, the chain
+// asks the decoder to change to system memory, but by then the first frame
+// may be on its way in DMABuf, and the play fails "not-negotiated" before it
+// starts.  Answered with what the chain takes, the decoder picks system
+// memory from the start.  A chain that does take DMABuf (the display, through
+// a converter in passthrough) is left to the decoder, as before.
+static gboolean OfferChainCapsToDecoder(GstElement* bin, GstPad* pad, GstElement* element, GstQuery* query) {
+    if (GST_QUERY_TYPE(query) != GST_QUERY_CAPS || GST_PAD_DIRECTION(pad) != GST_PAD_SRC || !element) {
+        return FALSE;
+    }
+    GstElementFactory* factory = gst_element_get_factory(element);
+    const gchar* klass = factory ? gst_element_factory_get_metadata(factory, GST_ELEMENT_METADATA_KLASS) : nullptr;
+    if (!klass || !strstr(klass, "Decoder") || !strstr(klass, "Video")) {
+        return FALSE;
+    }
+    bool writesDmaBuf = false;
+    for (const GList* t = gst_element_factory_get_static_pad_templates(factory); t && !writesDmaBuf; t = t->next) {
+        GstStaticPadTemplate* tmpl = (GstStaticPadTemplate*)t->data;
+        if (tmpl->direction != GST_PAD_SRC) {
+            continue;
+        }
+        GstCaps* caps = gst_static_caps_get(&tmpl->static_caps);
+        for (guint i = 0, n = gst_caps_is_any(caps) ? 0 : gst_caps_get_size(caps); i < n && !writesDmaBuf; i++) {
+            GstCapsFeatures* f = gst_caps_get_features(caps, i);
+            writesDmaBuf = f && gst_caps_features_contains(f, "memory:DMABuf");  // GST_CAPS_FEATURE_MEMORY_DMABUF, from gstreamer-allocators
+        }
+        gst_caps_unref(caps);
+    }
+    if (!writesDmaBuf) {
+        return FALSE;
+    }
+    // The video chain starts at the pipeline's "vq", next to the decodebin.
+    GstObject* parent = gst_object_get_parent(GST_OBJECT(bin));
+    GstElement* chainHead = (parent && GST_IS_BIN(parent)) ? gst_bin_get_by_name(GST_BIN(parent), "vq") : nullptr;
+    if (parent) {
+        gst_object_unref(parent);
+    }
+    if (!chainHead) {
+        return FALSE;
+    }
+    GstCaps* filter = nullptr;
+    gst_query_parse_caps(query, &filter);
+    GstPad* sink = gst_element_get_static_pad(chainHead, "sink");
+    GstCaps* accepted = sink ? gst_pad_query_caps(sink, filter) : nullptr;
+    if (sink) {
+        gst_object_unref(sink);
+    }
+    gst_object_unref(chainHead);
+    gboolean answered = FALSE;
+    if (CapsAreSystemMemoryOnly(accepted)) {
+        gst_query_set_caps_result(query, accepted);
+        answered = TRUE;
+    }
+    if (accepted) {
+        gst_caps_unref(accepted);
+    }
+    return answered;
+}
+
+static gboolean OnAutoplugQuery(GstElement* bin, GstPad* pad, GstElement* element, GstQuery* query, gpointer data) {
+    return OfferSandToIsp(bin, pad, element, query, data) || OfferChainCapsToDecoder(bin, pad, element, query);
+}
+
+#ifdef FPP_KMS_BRANCH_ISOLATION
+// pispconvert (libpisp 1.8.0) writes its frames into a fixed ring of
+// output-buffer-count buffers, round-robin, and hands each one downstream as
+// a new DMABuf on the same memory, with nothing to tell it when downstream is
+// done with one.  So it wrote frame N+4 into frame N's buffer whether or not
+// frame N was still held: queued, waiting to be shown, or on the display, which
+// scans a frame out of its buffer for as long as it shows it.  More than four
+// are often held between the ISP and the display (a queue, the persistent
+// display's hand-off, the frame on screen and the one waiting for the flip),
+// and the display then showed the ISP writing the next frame over the one it
+// was showing: the picture tore in the ISP's tiles.
+//
+// So each frame the ISP hands out is followed until every piece of memory
+// holding it has been freed, and before the ISP is given a frame, it waits
+// until the buffer that frame will be written into -- the one it wrote
+// output-buffer-count frames ago -- is no longer held.  It waits as a full
+// queue would: the frames ahead of it are shown and released in their time.
+// A flush or a stop wakes it.
+struct IspOutputRing {
+    std::mutex lock;
+    std::condition_variable released;
+    guint count = 0;
+    guint64 frames = 0;              // frames given to the ISP so far
+    std::vector<ino_t> written;      // by frame % count: the buffer that frame was written into
+    std::map<ino_t, int> held;       // memories alive per ISP buffer
+};
+
+static GQuark IspHoldQuark() {
+    static GQuark quark = g_quark_from_static_string("fpp-isp-output-hold");
+    return quark;
+}
+
+struct IspHold {
+    std::shared_ptr<IspOutputRing> ring;
+    ino_t buffer;
+};
+
+static void ReleaseIspHold(gpointer data) {
+    IspHold* hold = static_cast<IspHold*>(data);
+    {
+        std::lock_guard<std::mutex> l(hold->ring->lock);
+        auto it = hold->ring->held.find(hold->buffer);
+        if (it != hold->ring->held.end() && --it->second <= 0) {
+            hold->ring->held.erase(it);
+        }
+    }
+    hold->ring->released.notify_all();
+    delete hold;
+}
+
+static ino_t IspBufferOf(GstMemory* mem) {
+    struct stat st;
+    if (!mem || !gst_is_dmabuf_memory(mem) || fstat(gst_dmabuf_memory_get_fd(mem), &st) != 0) {
+        return 0;
+    }
+    return st.st_ino;
+}
+
+// The ISP's output: note which of its buffers the frame is in, and follow
+// every memory of it until it is freed.
+static GstPadProbeReturn OnIspOutput(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto ring = *static_cast<std::shared_ptr<IspOutputRing>*>(data);
+    GstBuffer* buf = GST_PAD_PROBE_INFO_BUFFER(info);
+    if (!buf) {
+        return GST_PAD_PROBE_OK;
+    }
+    std::lock_guard<std::mutex> l(ring->lock);
+    ino_t first = 0;
+    for (guint i = 0, n = gst_buffer_n_memory(buf); i < n; i++) {
+        GstMemory* mem = gst_buffer_peek_memory(buf, i);
+        ino_t id = IspBufferOf(mem);
+        if (!id || gst_mini_object_get_qdata(GST_MINI_OBJECT(mem), IspHoldQuark())) {
+            continue;
+        }
+        if (!first) {
+            first = id;
+        }
+        ring->held[id]++;
+        gst_mini_object_set_qdata(GST_MINI_OBJECT(mem), IspHoldQuark(), new IspHold{ ring, id }, ReleaseIspHold);
+    }
+    // The frame the ISP has just written is frame `frames - 1`.
+    if (ring->frames > 0 && ring->count) {
+        ring->written[(ring->frames - 1) % ring->count] = first;
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+// A frame for the ISP: wait until the buffer it will be written into is free.
+static GstPadProbeReturn OnIspInput(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    auto ring = *static_cast<std::shared_ptr<IspOutputRing>*>(data);
+    std::unique_lock<std::mutex> l(ring->lock);
+    if (!ring->count) {
+        return GST_PAD_PROBE_OK;
+    }
+    ino_t target = ring->written[ring->frames % ring->count];
+    auto start = std::chrono::steady_clock::now();
+    bool logged = false;
+    while (target && ring->held.count(target)) {
+        if (GST_PAD_IS_FLUSHING(pad)) {
+            return GST_PAD_PROBE_DROP;
+        }
+        ring->released.wait_for(l, std::chrono::milliseconds(20));
+        if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
+            LogDebug(VB_MEDIAOUT, "GStreamer: the Pi 5 ISP has waited 2 s for a frame it wrote to be released\n");
+            logged = true;
+        }
+    }
+    ring->frames++;
+    return GST_PAD_PROBE_OK;
+}
+
+static void DeleteIspRing(gpointer data) {
+    delete static_cast<std::shared_ptr<IspOutputRing>*>(data);
+}
+
+static void FollowIspOutput(GstElement* convert, GstPad* sink) {
+    auto ring = std::make_shared<IspOutputRing>();
+    guint count = 0;
+    g_object_get(convert, "output-buffer-count", &count, NULL);
+    ring->count = count;
+    ring->written.assign(count, 0);
+    if (GstPad* src = gst_element_get_static_pad(convert, "src0")) {
+        gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_BUFFER, OnIspOutput, new std::shared_ptr<IspOutputRing>(ring),
+                          DeleteIspRing);
+        gst_object_unref(src);
+    }
+    gst_pad_add_probe(sink, GST_PAD_PROBE_TYPE_BUFFER, OnIspInput, new std::shared_ptr<IspOutputRing>(ring),
+                      DeleteIspRing);
+}
+#endif
+
+// Puts pispconvert ! capsfilter ahead of `chainHead` for a decoder pad
+// carrying SAND frames, and returns the pad the decoder should link to, or
+// nullptr to link it to the chain as before.  The converter is the one
+// OfferSandToIsp() started, else one started now.
+static GstPad* AddSandConverter(GstElement* decodebin, GstElement* pipeline, GstElement* chainHead, GstCaps* caps) {
+    GstElement* convert = GST_ELEMENT(g_object_steal_data(G_OBJECT(decodebin), PISP_CONVERTER_KEY));
+    if (!pipeline || !chainHead || !CapsAreDmaSand(caps) || !HavePispConverter()) {
+        if (convert) {
+            StopPispConverter(convert);
+        }
+        return nullptr;
+    }
+    if (!convert && !(convert = StartPispConverter())) {
+        return nullptr;
+    }
+    GstElement* capsfilter = gst_element_factory_make("capsfilter", "vpispcaps");
+    if (!capsfilter) {
+        StopPispConverter(convert);
+        return nullptr;
+    }
+    SetSandOutputCaps(capsfilter, caps);
+    GstPad* sink = gst_element_get_static_pad(convert, "sink");
+    gst_pad_add_probe(sink, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, OnSandConverterCaps, capsfilter, nullptr);
+    if (GstPad* src = gst_element_get_static_pad(capsfilter, "src")) {
+        gst_pad_add_probe(src, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, OnSandOutputCaps, capsfilter, nullptr);
+        gst_object_unref(src);
+    }
+#ifdef FPP_KMS_BRANCH_ISOLATION
+    FollowIspOutput(convert, sink);
+#endif
+
+    gst_bin_add_many(GST_BIN(pipeline), convert, capsfilter, NULL);
+    gst_object_unref(convert);  // the bin has it now
+    bool ok = gst_element_link_pads(convert, "src0", capsfilter, "sink") && gst_element_link(capsfilter, chainHead) &&
+              gst_element_sync_state_with_parent(capsfilter) && gst_element_sync_state_with_parent(convert);
+    if (!ok) {
+        LogWarn(VB_MEDIAOUT, "GStreamer: could not put the Pi 5 ISP (pispconvert) in the video chain; untiling the video on the CPU\n");
+        for (GstElement* e : { convert, capsfilter }) {
+            gst_element_set_state(e, GST_STATE_NULL);
+            gst_bin_remove(GST_BIN(pipeline), e);  // unlinks, and drops the bin's ref
+        }
+        gst_object_unref(sink);
+        return nullptr;
+    }
+    LogInfo(VB_MEDIAOUT, "GStreamer: untiling the decoder's SAND frames with the Pi 5 ISP (pispconvert)\n");
+    return sink;
+}
+
 static void WatchDecoderChoice(GstElement* element) {
     GstElementFactory* factory = gst_element_get_factory(element);
     if (factory && strcmp(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)), "decodebin") == 0) {
         g_signal_connect(element, "autoplug-select", G_CALLBACK(OnAutoplugSelect), nullptr);
+        g_signal_connect(element, "autoplug-query", G_CALLBACK(OnAutoplugQuery), nullptr);
     }
 }
 
@@ -1894,9 +2760,24 @@ int GStreamerOutput::Start(int msTime) {
         AttachAES67Branches(tee);
 #endif
 
-        // Build video sub-chain: videoconvert ! videoscale ! capsfilter(RGB,WxH) ! appsink
-        GstElement* videoconvert = gst_element_factory_make("videoconvert", "vconv");
-        GstElement* videoscale = gst_element_factory_make("videoscale", "vscale");
+        // Build video sub-chain: videoconvertscale ! capsfilter(RGB,WxH) ! appsink
+        //
+        // One videoconvertscale, not videoconvert ! videoscale: the caps
+        // pin RGB, so videoscale would scale RGB and videoconvert had to
+        // convert each whole decoded frame to RGB before the scale threw
+        // nearly all of it away.  videoconvertscale scales the decoder's
+        // frame first and converts only the model-sized result: a 1080p60
+        // file to a 384x192 model took 183 s of one Pi 5 core at 1.5 GHz
+        // per 180 s of video, and takes 78.  It takes the same formats as
+        // videoconvert (a Pi 4 decoder's NV12_128C8 included), and
+        // GuardVideoConvert() guards it the same way.  GStreamer before
+        // 1.22 doesn't have it, and keeps the pair.
+        GstElement* videoconvert = gst_element_factory_make("videoconvertscale", "vconv");
+        GstElement* videoscale = nullptr;
+        if (!videoconvert) {
+            videoconvert = gst_element_factory_make("videoconvert", "vconv");
+            videoscale = gst_element_factory_make("videoscale", "vscale");
+        }
         GstElement* capsfilterVideo = gst_element_factory_make("capsfilter", "vcapsf");
         GstElement* videoQueue = gst_element_factory_make("queue", "vq");
         m_videoAppsink = gst_element_factory_make("appsink", "videosink");
@@ -1913,19 +2794,36 @@ int GStreamerOutput::Start(int msTime) {
         // Without sync=TRUE, all frames are consumed immediately and position jumps to EOF,
         // falsely triggering stall detection (especially for video-only files).
         // drop=TRUE ensures old frames are discarded if ProcessVideoOverlay can't keep up.
+        //
+        // qos + max-lateness: a frame that reaches the sink later than that
+        // is dropped, and the QoS events that go upstream let the converter
+        // and the decoder skip the frames that would only be late too.  An
+        // appsink renders late frames by default, so a box that couldn't
+        // decode and convert the video in real time showed every frame
+        // late: the full queue held up the demuxer, which starved the sound,
+        // and picture, sound and the lights following them all fell behind
+        // the clock for good -- seconds over a song.  Dropping keeps them on
+        // time and shows what the box can manage.
         g_object_set(m_videoAppsink, "emit-signals", TRUE, "sync", TRUE,
-                     "max-buffers", 2, "drop", TRUE, NULL);
+                     "max-buffers", 2, "drop", TRUE,
+                     "qos", TRUE, "max-lateness", (gint64)(VIDEO_OVERLAY_MAX_LATENESS_MS * GST_MSECOND), NULL);
 
         // Add video elements to pipeline
-        gst_bin_add_many(GST_BIN(m_pipeline), videoQueue, videoconvert, videoscale,
+        gst_bin_add_many(GST_BIN(m_pipeline), videoQueue, videoconvert,
                          capsfilterVideo, m_videoAppsink, NULL);
+        if (videoscale) {
+            gst_bin_add(GST_BIN(m_pipeline), videoscale);
+        }
 
         // Take our own ref on the video appsink pointer
         gst_object_ref(m_videoAppsink);
 
         // Link video chain
-        if (!gst_element_link_many(videoQueue, videoconvert, videoscale, capsfilterVideo,
-                              m_videoAppsink, NULL)) {
+        bool linked = videoscale ? gst_element_link_many(videoQueue, videoconvert, videoscale, capsfilterVideo,
+                                                         m_videoAppsink, NULL)
+                                 : gst_element_link_many(videoQueue, videoconvert, capsfilterVideo,
+                                                         m_videoAppsink, NULL);
+        if (!linked) {
             LogErr(VB_MEDIAOUT, "GStreamer: Failed to link video chain\n");
         }
 
@@ -2237,6 +3135,8 @@ int GStreamerOutput::Start(int msTime) {
 
             GstElement* vtee = gst_element_factory_make("tee", "vtee");
             g_object_set(vtee, "allow-not-linked", TRUE, NULL);
+            // Each kmssink branch's first element, for IsolateKmsBranches().
+            std::vector<std::pair<GstElement*, std::string>> kmsBranches;
 
             // Link videoQueue directly to vtee — skip videoconvert/videoscale.
             // kmssink accepts the HW decoder's native output (NV12 DMA buffers)
@@ -2269,6 +3169,7 @@ int GStreamerOutput::Start(int msTime) {
                 if (!AddAndLinkChain(m_pipeline, kmsChain)) {
                     LogErr(VB_MEDIAOUT, "GStreamer: Failed to link primary kmssink chain\n");
                 }
+                kmsBranches.emplace_back(kmsQueue, "primary-" + std::to_string(m_hdmiConnectorId));
                 GstPad* teeSrc = gst_element_request_pad_simple(vtee, "src_%u");
                 GstPad* kmsQSink = gst_element_get_static_pad(kmsQueue, "sink");
                 gst_pad_link(teeSrc, kmsQSink);
@@ -2418,6 +3319,7 @@ int GStreamerOutput::Start(int msTime) {
                     gst_object_unref(dQSink);
 
                     if (lr == GST_PAD_LINK_OK) {
+                        kmsBranches.emplace_back(dQueue, std::to_string(resolvedConnId));
                         m_directConnectorIds.insert(resolvedConnId);
                         LogDebug(VB_MEDIAOUT, "GStreamer: direct kmssink for connector %d (%dx%d) linked to vtee (pre-PLAYING)\n",
                                 resolvedConnId, hc.width, hc.height);
@@ -2427,6 +3329,8 @@ int GStreamerOutput::Start(int msTime) {
                     }
                 }
             }
+
+            IsolateKmsBranches(kmsBranches);
 
             // ── Slot channel for the other consumers ──
             // Overlay and RTP members of a playback group, and RTSP streams
@@ -3372,7 +4276,7 @@ int GStreamerOutput::Go(int msTime, const std::string& pipelineSinkName, double 
     }
 
     Starting();
-    LogInfo(VB_MEDIAOUT, "GStreamer started playing: %s\n", m_mediaFilename.c_str());
+    LogDebug(VB_MEDIAOUT, "GStreamer started playing: %s\n", m_mediaFilename.c_str());
     return 1;
 }
 
@@ -3440,6 +4344,7 @@ int GStreamerOutput::Stop(void) {
                 m_videoAppsinkSignalId = 0;
             }
             g_object_set(m_videoAppsink, "emit-signals", FALSE, NULL);
+            LogVideoOverlayDrops();
         }
 
         // Remove bus sync handler before state change
@@ -3648,6 +4553,34 @@ std::string GStreamerOutput::OverlayListenerId() const {
 
 bool GStreamerOutput::SetPipelineToNullBounded(GstElement* pipeline, int timeoutMs) {
     return SetPipelineToNullSupervised(pipeline, timeoutMs);
+}
+
+// A video played to a pixel overlay model drops the frames it can't show on
+// time (see the video appsink's max-lateness).  A box that drops many can't
+// decode and scale the file in real time; say so once per track, so a report
+// of a choppy matrix comes with the reason.
+void GStreamerOutput::LogVideoOverlayDrops() {
+    GstStructure* stats = nullptr;
+    g_object_get(m_videoAppsink, "stats", &stats, NULL);
+    if (!stats) {
+        return;
+    }
+    guint64 rendered = 0, dropped = 0;
+    gst_structure_get_uint64(stats, "rendered", &rendered);
+    gst_structure_get_uint64(stats, "dropped", &dropped);
+    gst_structure_free(stats);
+    // The decoder skips frames for the QoS events too, and those never reach
+    // the sink, so its counts are a floor on what was lost, not a share of
+    // the file.
+    if (dropped * 20 > rendered + dropped) {
+        LogInfo(VB_MEDIAOUT, "GStreamer: %s showed %" G_GUINT64_FORMAT " video frames on %s and dropped %" G_GUINT64_FORMAT
+                             " that came late (the decoder may have skipped more): this box can't decode and scale it in "
+                             "real time; a lower resolution or frame rate would play whole\n",
+                m_mediaFilename.c_str(), rendered, m_videoOut.c_str(), dropped);
+    } else {
+        LogDebug(VB_MEDIAOUT, "GStreamer: %s showed %" G_GUINT64_FORMAT " video frames on %s, dropped %" G_GUINT64_FORMAT " late\n",
+                 m_mediaFilename.c_str(), rendered, m_videoOut.c_str(), dropped);
+    }
 }
 
 // A video whose sound feeds the output stream shows each frame when the feed
@@ -4082,22 +5015,46 @@ static int ReadIntField(const std::string& text, const char* key) {
     return std::atoi(text.c_str() + c + 1);
 }
 
-// Say once, per media, that the position is going out uncorrected and why.
-// Deliberately not a WarningHolder banner: on a board with no usable sink this
-// would fire on every track forever, and the condition is a tuning shortfall
-// rather than a fault the user must act on immediately.
+// Say once that the position is going out uncorrected and why: once per
+// media at most, and once per reason for the whole run -- each pass of a
+// looping clip is a new media output, and a board with no usable sink would
+// otherwise log it at every pass.  Deliberately not a WarningHolder banner:
+// the condition is a tuning shortfall rather than a fault the user must act
+// on immediately.
 void GStreamerOutput::NoteNoSinkLatency(const std::string& why) {
     if (m_warnedNoSinkLatency) {
         return;
     }
     m_warnedNoSinkLatency = true;
+    static std::mutex saidLock;
+    static std::set<std::string> said;
+    {
+        std::lock_guard<std::mutex> lock(saidLock);
+        if (!said.insert(why).second) {
+            LogDebug(VB_MEDIAOUT, "GStreamer: no audio sink latency available (%s)\n", why.c_str());
+            return;
+        }
+    }
     LogWarn(VB_MEDIAOUT,
             "GStreamer: no audio sink latency available (%s) — reported position is not "
             "corrected for the card's queue, so the sequence may lead the audio by tens of ms\n",
             why.c_str());
 }
 
-int64_t GStreamerOutput::AudioSinkLatencyNs() {
+// The card's queue depth as last read, by status path.  It belongs to the
+// card, not to the track: every track has its own GStreamerOutput, and while
+// the reading was kept per track each one started from no reading at all.
+// The first track after the card had suspended (the default between songs)
+// then found the card still waking, took that as "no correction" for 250 ms,
+// and reported a position the whole queue (50-80 ms) ahead of the sound until
+// the first real reading snapped it back (GH #3212).
+static std::mutex s_cardLatencyLock;
+static std::map<std::string, int64_t> s_cardLatencyNs;
+
+int64_t GStreamerOutput::AudioSinkLatencyNs(bool* notRunning) {
+    if (notRunning) {
+        *notRunning = false;
+    }
     // The queue depth is essentially constant while a track plays; re-reading
     // it on every Process() would put a /proc read in the main loop at frame
     // rate for no benefit.
@@ -4105,9 +5062,9 @@ int64_t GStreamerOutput::AudioSinkLatencyNs() {
     if (m_sinkLatencyCheckedMs != 0 && (now - m_sinkLatencyCheckedMs) < 250) {
         return m_sinkLatencyNs;
     }
-    m_sinkLatencyCheckedMs = now;
 
     if (m_alsaStatusPath.empty()) {
+        m_sinkLatencyCheckedMs = now;
         int card = AlsaSinkCardNumber();
         if (card < 0) {
             // Nothing to read means no correction, which is not a small thing:
@@ -4130,18 +5087,27 @@ int64_t GStreamerOutput::AudioSinkLatencyNs() {
             m_sinkLatencyNs = 0;
             return 0;
         }
+        std::lock_guard<std::mutex> lock(s_cardLatencyLock);
+        auto it = s_cardLatencyNs.find(m_alsaStatusPath);
+        m_sinkLatencyNs = it == s_cardLatencyNs.end() ? 0 : it->second;
     }
 
     std::string status = GetFileContents(m_alsaStatusPath);
-    if (status.empty() || status.compare(0, 6, "closed") == 0) {
-        // Suspended between tracks: keep the last good value rather than
-        // snapping the reported position by tens of ms at every gap.
-        return m_sinkLatencyNs;
-    }
-    int delayFrames = ReadIntField(status, "delay");
+    int delayFrames = status.find("state: RUNNING") == std::string::npos ? 0 : ReadIntField(status, "delay");
     if (delayFrames <= 0) {
+        // Not playing.  Before it has played any of this track (opening, or
+        // waking from suspend) nothing of it is heard yet; later on (an xrun)
+        // the position carries on as it was.  Not cached, so the first
+        // reading once it runs is taken at the next call rather than up to
+        // 250 ms later.  What it queued last time is still the best guess at
+        // what it will queue now.
+        if (notRunning && !m_sinkSeenRunning) {
+            *notRunning = true;
+        }
         return m_sinkLatencyNs;
     }
+    m_sinkLatencyCheckedMs = now;
+    m_sinkSeenRunning = true;
     if (m_alsaRate <= 0) {
         m_alsaRate = ReadIntField(GetFileContents(m_alsaHwParamsPath), "rate");
     }
@@ -4167,6 +5133,8 @@ int64_t GStreamerOutput::AudioSinkLatencyNs() {
     // (~2 s at one every 250 ms): taken raw, they moved the position, and the
     // lights with it, by up to a quantum every quarter second.
     m_sinkLatencyNs = m_sinkLatencyNs > 0 ? m_sinkLatencyNs + (ns - m_sinkLatencyNs) / 8 : ns;
+    std::lock_guard<std::mutex> lock(s_cardLatencyLock);
+    s_cardLatencyNs[m_alsaStatusPath] = m_sinkLatencyNs;
     return m_sinkLatencyNs;
 }
 
@@ -4449,17 +5417,35 @@ int GStreamerOutput::Process(void) {
                         // track's tail) is still playing.  It is at its start.
                         latNs = pos;
                         measured = true;
+                    } else if (heard == -2 && m_pictureDelayNs > 0) {
+                        // Nothing of it in the stream (a seek flushed it and
+                        // the pipeline is prerolling again, or it ran dry):
+                        // what was last measured still holds.  Measured now,
+                        // it would grow by the wait, and the picture held
+                        // back by that much showed the seek's first frame
+                        // seconds late.
+                        latNs = m_pictureDelayNs;
+                        measured = true;
                     }
                 }
-                if (!measured) {
+                if (measured) {
+                    m_measuredLatNs = latNs;
+                    m_measuredLatMs = GetMonotonicTimeMS();
+                } else {
                     // No timing from PipeWire: the card's own queue, and the
-                    // lead a track carrying on the timeline runs ahead.
-                    latNs = AudioSinkLatencyNs();
-                    if (m_timelineShiftNs) {
-                        latNs += m_timelineShiftNs->load();
-                    }
-                    if (m_pwFeed) {
-                        AlignPictureToSound(latNs);
+                    // lead a track carrying on the timeline runs ahead.  A
+                    // card not yet playing has played none of it.
+                    bool notRunning = false;
+                    latNs = AudioSinkLatencyNs(&notRunning);
+                    if (notRunning) {
+                        latNs = pos;
+                    } else {
+                        if (m_timelineShiftNs) {
+                            latNs += m_timelineShiftNs->load();
+                        }
+                        if (m_pwFeed) {
+                            AlignPictureToSound(latNs);
+                        }
                     }
                 }
                 float latSec = (float)latNs / 1000000000.0f;
@@ -4471,7 +5457,10 @@ int GStreamerOutput::Process(void) {
                 if (remaining < 0.0f) {
                     remaining = 0.0f;
                 }
-                if (!m_loggedSinkLatency && latSec != 0.0f && (!measured || latNs != pos)) {
+                // Not while the position is held at the start (latNs == pos:
+                // none of the track heard yet): that is no correction, and
+                // logged once it stood in for the one that follows.
+                if (!m_loggedSinkLatency && latSec != 0.0f && latNs != pos) {
                     m_loggedSinkLatency = true;
                     LogDebug(VB_MEDIAOUT, "GStreamer: position backed up %.1f ms to the sound (%s)\n",
                             latSec * 1000.0f, measured ? "measured" : "estimated");
@@ -4811,7 +5800,7 @@ GstBusSyncReply GStreamerOutput::BusSyncHandler(GstBus* bus, GstMessage* msg, gp
 
     switch (GST_MESSAGE_TYPE(msg)) {
     case GST_MESSAGE_EOS:
-        LogInfo(VB_MEDIAOUT, "GStreamer sync: End of stream\n");
+        LogDebug(VB_MEDIAOUT, "GStreamer sync: End of stream\n");
         if (self->m_loopCount > 0 || self->m_loopCount == -1) {
             if (self->m_loopCount > 0)
                 self->m_loopCount--;
@@ -5204,15 +6193,26 @@ int GStreamerOutput::Close(void) {
     // see ClearSlot()'s ownership check).
     StreamSlotManager::Instance().ClearSlot(m_streamSlot, this);
 
-    // Per-track CMA trend line — logged unconditionally (not just when
-    // m_pipeline was set) so 24h soak-test logs show CMA after every Close(),
-    // including failed-Start cycles, letting a slow leak be correlated with
-    // build/teardown count instead of only track count.
-    {
+    // Per-track CMA trend line -- after every Close() of a video output (not
+    // just when m_pipeline was set), including failed-Start cycles, so a slow
+    // leak can be correlated with build/teardown count instead of only track
+    // count.  Not for sound: it uses no CMA, and a Pi with RAM to spare lends
+    // CMA to page cache, so CmaFree after an mp3 only follows the cache.
+    // At info only when free CMA reaches a new low by a MB or more: a leak
+    // still shows as a run of those, and a show looping one clip all night
+    // doesn't write a line to the SD card at every pass.
+    if (!m_videoOut.empty() && m_videoOut != "--Disabled--") {
+        static std::atomic<long> lowestFreeKB{ LONG_MAX };
         long cmaFreeKB = ReadMeminfoKB("CmaFree");
         long cmaTotalKB = ReadMeminfoKB("CmaTotal");
-        LogInfo(VB_MEDIAOUT, "GStreamer: post-close CmaFree=%ld kB / CmaTotal=%ld kB\n", cmaFreeKB, cmaTotalKB);
+        long lowest = lowestFreeKB.load();
+        if (cmaFreeKB >= 0 && cmaFreeKB + 1024 <= lowest && lowestFreeKB.compare_exchange_strong(lowest, cmaFreeKB)) {
+            LogInfo(VB_MEDIAOUT, "GStreamer: post-close CmaFree=%ld kB / CmaTotal=%ld kB (lowest yet)\n", cmaFreeKB, cmaTotalKB);
+        } else {
+            LogDebug(VB_MEDIAOUT, "GStreamer: post-close CmaFree=%ld kB / CmaTotal=%ld kB\n", cmaFreeKB, cmaTotalKB);
+        }
     }
+    TrimHeapSoon();
 
     return 1;
 }
@@ -5469,10 +6469,25 @@ int GStreamerOutput::AdjustFeedSpeed(float masterMediaPosition) {
     // handed over, less the card's queue) -- but read now: the last
     // Process() can be tens of ms old on a remote, which made every error
     // reading tens of ms off.
+    //
+    // Backed up by what Process() last measured, as Process() does: the card
+    // queue estimate alone isn't what the master's position (or this one's
+    // own reports) are measured by, and at the first song after the card had
+    // suspended it isn't known at all.
     double local = m_mediaOutputStatus->mediaSeconds;
     gint64 pos = 0;
     if (gst_element_query_position(m_pwFeed, GST_FORMAT_TIME, &pos) && pos >= 0) {
-        local = std::max(0.0, (double)(pos - AudioSinkLatencyNs()) / GST_SECOND - mediaOffset);
+        int64_t latNs;
+        if (m_measuredLatMs != 0 && now - m_measuredLatMs < 1000) {
+            latNs = m_measuredLatNs;
+        } else {
+            bool notRunning = false;
+            latNs = AudioSinkLatencyNs(&notRunning);
+            if (notRunning) {
+                latNs = pos;
+            }
+        }
+        local = std::max(0.0, (double)(pos - latNs) / GST_SECOND - mediaOffset);
     }
     double raw = local - masterMediaPosition;  // > 0: this remote is ahead
 
@@ -6131,6 +7146,23 @@ void GStreamerOutput::OnPadAdded(GstElement* element, GstPad* pad, gpointer user
     } else if (g_str_has_prefix(name, "video/") && self->m_videoChain) {
         GstPad* sinkPad = gst_element_get_static_pad(self->m_videoChain, "sink");
         if (sinkPad && !gst_pad_is_linked(sinkPad)) {
+            if (GstPad* convertPad = AddSandConverter(element, self->m_pipeline, self->m_videoChain, caps)) {
+                gst_object_unref(sinkPad);
+                sinkPad = convertPad;
+            } else if (CapsAreSystemSand(caps) && HavePispConverter()) {
+                // The ISP was taken.  Prepared, that is most likely by the
+                // track playing now -- the same video, when it repeats --
+                // which lets go before this one starts: so build it again
+                // then rather than play it on the CPU.
+                if (self->m_prepared) {
+                    LogDebug(VB_MEDIAOUT, "GStreamer: no Pi 5 ISP free to prepare %s; it will be built again when it starts\n",
+                             self->m_mediaFilename.c_str());
+                    self->m_pipelineFailed = true;
+                } else {
+                    LogWarn(VB_MEDIAOUT, "GStreamer: no Pi 5 ISP free (pispconvert) for %s; untiling the video on the CPU, which may not keep up\n",
+                            self->m_mediaFilename.c_str());
+                }
+            }
             GstPadLinkReturn ret = gst_pad_link(pad, sinkPad);
             if (GST_PAD_LINK_FAILED(ret)) {
                 LogErr(VB_MEDIAOUT, "GStreamer: Failed to link video pad: %d\n", ret);

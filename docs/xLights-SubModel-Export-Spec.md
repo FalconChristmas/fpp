@@ -1,5 +1,11 @@
 # Spec / Prompt for xLights: native `xlights-submodels.json` export to FPP
 
+> **Status: implemented in xLights 2026.18** (xLights commit `cc28232868`).
+> FPP Connect uploads `xlights-submodels.json` and `xlights-modelgroups.json`
+> when Models is set to *All* or *Local*, to FPP 10 and later. This document is
+> kept as the format reference; the FPP scripts named below are now only a
+> fallback for older xLights.
+
 This document is intended to be handed to the **xLights** developers. It
 specifies a new file that xLights FPP Connect should upload to FPP so that FPP
 can display submodels under their parent model and run effects on a submodel
@@ -147,7 +153,9 @@ should match what that script produces from the same `rgbeffects.xml`.
   above.
 - **Phase 2 (optional, later):** `type="subbuffer"` submodels. Define a second
   `SubType` and coordinate the schema with the FPP team before implementing;
-  FPP does not yet consume it.
+  FPP does not yet consume it. *(xLights 2026.18 handles subbuffer submodels
+  without a new `SubType`: it builds every grid from its render buffer, falling
+  back to absolute channels where the node-slot form can't express a cell.)*
 
 ## Notes for the xLights side
 
@@ -169,8 +177,8 @@ should match what that script produces from the same `rgbeffects.xml`.
 
 FPP also supports xLights `<modelGroup>`s, rendered as a single combined buffer
 an effect runs across (the "moving across a symmetrical group" look). The bridge
-converter `scripts/genXlightsModelGroups.php` produces `xlights-modelgroups.json`
-today; xLights producing it natively is the Phase 2 goal here too.
+converter `scripts/genXlightsModelGroups.php` produces `xlights-modelgroups.json`;
+since xLights 2026.18, FPP Connect produces it natively.
 
 ### What to produce
 

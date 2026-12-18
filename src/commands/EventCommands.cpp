@@ -60,7 +60,8 @@ std::unique_ptr<Command::Result> TriggerPresetCommand::run(const std::vector<std
 
 TriggerPresetInFutureCommand::TriggerPresetInFutureCommand() :
     Command("Trigger Command Preset In Future") {
-    args.push_back(CommandArg("id", "string", "Identifier"));
+    args.push_back(CommandArg("id", "string", "Identifier")
+                       .setHelp("Optional. Leave blank to schedule an independent timer. A name lets a later trigger with the same name replace this one before it fires."));
     args.push_back(CommandArg("ms", "int", "MS In Future").setRange(0, 86400000));
     args.push_back(CommandArg("name", "datalist", "Preset Name").setContentListUrl("api/commandPresets?names=true"));
 }
@@ -74,10 +75,11 @@ std::unique_ptr<Command::Result> TriggerPresetInFutureCommand::run(const std::ve
     LogDebug(VB_COMMAND, "\"Trigger Command Preset In Future\" identifier \"%s\" scheduling preset \"%s\" to trigger in %dms\n",
             args[0].c_str(), args[2].c_str(), val);
     // The identifier lets a later trigger with the same one replace a pending
-    // timer. Kept in its own namespace: Timers ids are shared with fppd's own
-    // timers, and a user id of "FileMonitor" or "SequencePresets" replaced
-    // that timer's work with the preset.
-    Timers::INSTANCE.addTimer("preset:" + args[0], tv, args[2]);
+    // timer. Kept in its own namespace so a user id can't take over one of
+    // fppd's own timers ("FileMonitor", "SequencePresets"). A blank id stays
+    // blank so blank triggers never replace each other.
+    std::string id = args[0].empty() ? "" : "preset:" + args[0];
+    Timers::INSTANCE.addTimer(id, tv, args[2]);
     return std::make_unique<Command::Result>("Timer Started");
 }
 
@@ -196,7 +198,9 @@ StartEffectCommand::StartEffectCommand() :
     args.push_back(CommandArg("effect", "string", "Effect Name").setContentListUrl("api/effects"));
     args.push_back(CommandArg("startChannel", "int", "Start Channel"));
     args.push_back(CommandArg("loop", "bool", "Loop Effect").setDefaultValue("true"));
-    args.push_back(CommandArg("bg", "bool", "Background"));
+    args.push_back(CommandArg("bg", "bool", "Background")
+                       .setHelp("Lets the effect keep running underneath a playlist, so it resumes "
+                                "when the playlist finishes rather than being cut off"));
     args.push_back(CommandArg("ifNotRunning", "bool", "If Not Running", true)
                        .setDefaultValue("false")
                        .setHelp("Checks to see if this exact item is already running and "
@@ -265,7 +269,9 @@ StartFSEQAsEffectCommand::StartFSEQAsEffectCommand() :
     Command("FSEQ Effect Start") {
     args.push_back(CommandArg("effect", "string", "FSEQ Name").setContentListUrl("api/sequence"));
     args.push_back(CommandArg("loop", "bool", "Loop Effect").setDefaultValue("true"));
-    args.push_back(CommandArg("bg", "bool", "Background"));
+    args.push_back(CommandArg("bg", "bool", "Background")
+                       .setHelp("Lets the effect keep running underneath a playlist, so it resumes "
+                                "when the playlist finishes rather than being cut off"));
     args.push_back(CommandArg("ifNotRunning", "bool", "If Not Running", true)
                        .setDefaultValue("false")
                        .setHelp("Checks to see if this exact item is already running and "

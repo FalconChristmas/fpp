@@ -67,7 +67,7 @@ FPPBRANCH=${FPPBRANCH:-"master"}
 # user-supplied --os-version so the .img / .fppos filenames match what's
 # baked into the image itself).
 FPPIMAGEVER=${FPPIMAGEVER:-"2026-09"}
-FPPCFGVER="165"
+FPPCFGVER="174"
 FPPPLATFORM="UNKNOWN"
 FPPDIR=/opt/fpp
 FPPUSER=fpp
@@ -689,7 +689,7 @@ install_base_packages() {
                       gstreamer1.0-libav gstreamer1.0-gl gstreamer1.0-x \
                       libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-0 \
                       libgstrtspserver-1.0-dev \
-                      flex bison pkg-config libasound2-dev python3-setuptools libssl-dev libtool bsdextrautils iw rsyslog tzdata libsystemd-dev \
+                      flex bison pkg-config libasound2-dev python3-setuptools libssl-dev libtool bsdextrautils iw rsyslog tzdata tzdata-legacy libsystemd-dev \
                       python3-pip yt-dlp"
 
         if [ "$FPPPLATFORM" == "Raspberry Pi" -o "$FPPPLATFORM" == "BeagleBone Black"  -o "$FPPPLATFORM" == "BeagleBone 64" ]; then
@@ -702,7 +702,9 @@ install_base_packages() {
             # place does the same for the BeagleBone images.
             PACKAGE_LIST="$PACKAGE_LIST firmware-realtek firmware-atheros firmware-brcm80211 firmware-libertas firmware-zd1211 firmware-ti-connectivity firmware-misc-nonfree zram-tools"
             if [ "$FPPPLATFORM" == "Raspberry Pi" ]; then
-                PACKAGE_LIST="$PACKAGE_LIST libva-dev smartmontools edid-decode kms++-utils"
+                # gstreamer1.0-pispconvert: the Pi 5's H.265 decoder writes a tiled
+                # format the display can't show, and the Pi 5 ISP untiles it.
+                PACKAGE_LIST="$PACKAGE_LIST libva-dev smartmontools edid-decode kms++-utils gstreamer1.0-pispconvert"
             fi
             if [ "$FPPPLATFORM" == "BeagleBone Black"  -o "$FPPPLATFORM" == "BeagleBone 64" ]; then
                 # firmware-misc-nonfree lives in Debian's non-free-firmware component.
@@ -2514,6 +2516,8 @@ finalize_image_services() {
     # A configured WiFi adapter that is missing must not stall boot (upgrade 152)
     mkdir -p "/etc/systemd/system/wpa_supplicant@.service.d"
     cp "/opt/fpp/etc/systemd/wpa_supplicant@.service.d/fpp-missing-adapter.conf" "/etc/systemd/system/wpa_supplicant@.service.d/"
+    # A reload of the WiFi client must not kill it (upgrade 169)
+    cp "/opt/fpp/etc/systemd/wpa_supplicant@.service.d/fpp-safe-reload.conf" "/etc/systemd/system/wpa_supplicant@.service.d/"
     cp /opt/fpp/etc/udev/rules.d/80-fpp-wpa-supplicant.rules /etc/udev/rules.d/
 }
 

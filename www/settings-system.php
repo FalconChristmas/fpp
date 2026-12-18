@@ -149,7 +149,7 @@ if ($showOSSecurity) {
 <?
     PrintSetting('osPasswordEnable');
     ?>
-    <div class='row osPasswordEnableChild d-none'>
+    <div class='row osPasswordEnableChild' style='display: none;'>
         <div class="printSettingLabelCol col-md-4 col-lg-3 col-xxxl-2">
             <div class='description'><i class="fas fa-fw fa-nbsp ui-level-0"></i>Username
             </div>

@@ -168,7 +168,15 @@ int PCF8574Output::Init(Json::Value config) {
         m_pinOrderingInvert = config["pinOrderingInvert"].asInt();
     }
 
-    m_lastVal = 0xFF;
+    // Put the pins in their off state now.  The chip powers up with every
+    // pin high and keeps whatever it was last sent across an fppd restart,
+    // and SendData() only writes a byte that differs from m_lastVal: with all
+    // 8 pins inverted (an active-low relay board) "all off" is 0xFF, the same
+    // as the old starting guess, so nothing was ever written and the relays
+    // stayed as the last run left them.
+    unsigned char off[8] = { 0 };
+    m_lastVal = PinByte(off);
+    i2c->writeByte(m_lastVal);
 
     return ChannelOutput::Init(config);
 }
@@ -188,6 +196,19 @@ int PCF8574Output::Close(void) {
 int PCF8574Output::SendData(unsigned char* channelData) {
     LogExcess(VB_CHANNELOUT, "PCF8574Output::SendData(%p)\n", channelData);
 
+    unsigned char byte1 = PinByte(channelData);
+    LogExcess(VB_CHANNELOUT,
+              "Byte: 0b" BYTETOBINARYPATTERN "\n",
+              BYTETOBINARY(byte1));
+    if (byte1 != m_lastVal) {
+        m_lastVal = byte1;
+        i2c->writeByte(byte1);
+    }
+
+    return m_channelCount;
+}
+
+unsigned char PCF8574Output::PinByte(unsigned char* channelData) {
     unsigned char* c = channelData;
     unsigned char byte1 = 0;
 
@@ -227,15 +248,7 @@ int PCF8574Output::SendData(unsigned char* channelData) {
         }
     }
 
-    LogExcess(VB_CHANNELOUT,
-              "Byte: 0b" BYTETOBINARYPATTERN "\n",
-              BYTETOBINARY(byte1));
-    if (byte1 != m_lastVal) {
-        m_lastVal = byte1;
-        i2c->writeByte(byte1);
-    }
-
-    return m_channelCount;
+    return byte1;
 }
 
 /*

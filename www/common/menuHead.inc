@@ -67,7 +67,7 @@ if (($settings['disableUIPopoverAlerts'] ?? '0') == '1') {
 <link rel="stylesheet" href="css/jquery-ui.css?ref=<?= filemtime('css/jquery-ui.css'); ?>">
 <link rel="stylesheet" href="css/jquery.jgrowl.min.css?ref=<?= filemtime('css/jquery.jgrowl.min.css'); ?>">
 
-<link rel="icon" href="favicon.ico" type="image/x-icon">
+<link rel="icon" href="favicon.ico?ref=<?= filemtime(__DIR__ . '/../favicon.ico'); ?>" type="image/x-icon">
 
 <!--
         Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com

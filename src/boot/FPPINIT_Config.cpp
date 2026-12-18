@@ -24,6 +24,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -777,39 +778,71 @@ void resizeRootFS() {
     // no reason to reload now.
     exec("systemctl disable --no-reload fpp-expand-rootfs.service");
 }
+
+// Zone named by the /etc/localtime symlink: the target looks like
+// ".../usr/share/zoneinfo/America/New_York"; the zone is everything after
+// "zoneinfo/". Empty if it isn't a symlink into zoneinfo.
+static std::string localtimeZone() {
+    std::string c;
+    std::error_code ec;
+    std::filesystem::path tzTarget = std::filesystem::read_symlink("/etc/localtime", ec);
+    if (!ec) {
+        std::string t = tzTarget.string();
+        size_t pos = t.find("zoneinfo/");
+        if (pos != std::string::npos) {
+            c = t.substr(pos + 9); // strlen("zoneinfo/")
+        }
+    }
+    TrimWhiteSpace(c);
+    return c;
+}
+
+// True if /etc/localtime is already the setting's zone file: US/Eastern
+// (tzdata-legacy) links to America/New_York, and tzdata's own setup rewrites
+// /etc/localtime to the real name.
+static bool localtimeIsZone(const std::string& zone) {
+    std::error_code ec;
+    return std::filesystem::equivalent("/usr/share/zoneinfo/" + zone, "/etc/localtime", ec) && !ec;
+}
+
 void setupTimezone() {
     std::string s;
     getRawSetting("TimeZone", s);
     TrimWhiteSpace(s);
     if (!s.empty()) {
-        // Debian 13 (trixie) no longer ships /etc/timezone -- the timezone is
+        // Debian 13 (trixie) no longer uses /etc/timezone -- the timezone is
         // tracked solely by the /etc/localtime symlink. Reading the old file
         // therefore always returned empty, so this used to run the expensive
         // `timedatectl set-timezone` (a dbus round-trip to systemd-timedated
         // that blocks ~15s on a single-core SBC) plus a backgrounded
         // `dpkg-reconfigure tzdata` on EVERY boot, and twice (fppinit start +
-        // postNetwork). Derive the current zone by reading the /etc/localtime
-        // symlink target (a single syscall, no fork) and only reconfigure when
-        // it actually differs. The target looks like
-        // ".../usr/share/zoneinfo/America/New_York"; the zone is everything
-        // after "zoneinfo/".
-        std::string c;
-        std::error_code ec;
-        std::filesystem::path tzTarget = std::filesystem::read_symlink("/etc/localtime", ec);
-        if (!ec) {
-            std::string t = tzTarget.string();
-            size_t pos = t.find("zoneinfo/");
-            if (pos != std::string::npos) {
-                c = t.substr(pos + 9); // strlen("zoneinfo/")
-            }
-        }
-        TrimWhiteSpace(c);
+        // postNetwork). Derive the current zone from the /etc/localtime
+        // symlink (a single syscall, no fork) and only reconfigure when it
+        // actually differs.
+        std::string c = localtimeZone();
         if (!isShellSafeWord(s)) {
             printf("Ignoring invalid TimeZone setting\n");
-        } else if (c != s) {
+        } else if (!FileExists("/usr/share/zoneinfo/" + s)) {
+            // timedatectl would refuse it: skip the slow call on every boot.
+            printf("TimeZone %s is not installed (old names such as US/Eastern need tzdata-legacy)\n", s.c_str());
+        } else if (c != s && !localtimeIsZone(s)) {
             printf("Resetting timezone from %s to %s\n", c.c_str(), s.c_str());
+            // timedatectl sets the link; a dpkg-reconfigure tzdata after it only
+            // renamed it (US/Eastern -> America/New_York).
             exec("/usr/bin/timedatectl set-timezone " + s);
-            execbg("/usr/sbin/dpkg-reconfigure -f noninteractive tzdata &");
+        }
+    }
+    // timedatectl doesn't touch /etc/timezone and Pi OS images ship one
+    // (Europe/London). If present, match it to the zone actually in effect.
+    std::string zone = localtimeZone();
+    struct stat st;
+    if (!zone.empty() && lstat("/etc/timezone", &st) == 0 && S_ISREG(st.st_mode)) {
+        std::string old = GetFileContents("/etc/timezone");
+        TrimWhiteSpace(old);
+        if (old != zone) {
+            if (PutFileContents("/etc/timezone", zone + "\n")) {
+                printf("Updated /etc/timezone from '%s' to '%s'\n", old.c_str(), zone.c_str());
+            }
         }
     }
 }
@@ -1114,46 +1147,50 @@ static bool anyPluginsInstalled() {
     return false;
 }
 
-// FPP 10 changed the default MultiSync send method from Multicast to
-// Unicast-to-known-remotes for fresh installs (see www/settings.json's
-// MultiSyncUnicast "default": 1). An FPPOS reflash replaces /opt/fpp
-// (settings.json included) but preserves /home/fpp/media/settings from the
-// prior install untouched -- so an existing multisync user who never
-// explicitly recorded a send method (multicast was implicit/default before
-// unicast existed) would otherwise silently flip to unicast the moment this
-// new code boots. Pin them to their historical multicast behavior instead.
-// (Fresh installs and normal in-place `fpp upgrade`s are handled separately,
-// by upgrade/122/upgrade.sh via the version-gated upgrade_config path.)
-static void migrateMultiSyncDefaultToMulticast() {
-    if (getRawSettingInt("MultiSyncEnabled", 0) != 1) {
+// The legacy fppMode "master" counts as MultiSync on: fppd's
+// migrateLegacyFppMode() converts it only after these migrations have run.
+static bool multiSyncWasEnabled() {
+    if (getRawSettingInt("MultiSyncEnabled", 0) == 1) {
+        return true;
+    }
+    std::string mode;
+    return getRawSetting("fppMode", mode) && mode == "master";
+}
+
+// FPP 9 defaulted MultiSyncMulticast to 1, so a box that never wrote the key
+// was sending multicast; FPP 10 has no default, so write the 1 down.  An
+// explicit 0 (unticked) stays: this used to test "!= 1" and re-ticked it on
+// every FPPOS upgrade (#3242).  Twin of upgrade/122/upgrade.sh.
+static void migrateMultiSyncMulticast() {
+    if (!multiSyncWasEnabled()) {
         return;
     }
-
-    // No send method recorded at all -> the user was relying on the pre-FPP-10
-    // implicit multicast behavior.  Make it explicit.
-    if (getRawSettingInt("MultiSyncMulticast", 0) != 1 &&
+    std::string multicast;
+    if (!getRawSetting("MultiSyncMulticast", multicast) &&
         getRawSettingInt("MultiSyncBroadcast", 0) != 1 &&
         getRawSettingInt("MultiSyncUnicast", 0) != 1) {
         setRawSetting("MultiSyncMulticast", "1");
     }
+}
 
-    // Pin MultiSyncUnicast off whenever the key is simply ABSENT, independent of
-    // what the other two are set to.  This must not be folded into the branch
-    // above: a user who had explicitly chosen multicast or broadcast skips that
-    // branch entirely, so the key stayed absent -- and an absent key is not
-    // neutral.  It resolves differently depending on who is asking:
-    //
-    //   www/common.php IfSettingEqualPrint() -> settings.json "default": 1
-    //   src/settings.cpp LoadSettingsInfo()  -> settings.json "default": 1
-    //   getRawSettingInt() (right here)      -> 0, the file is read directly
-    //
-    // So an upgraded box would show "Send MultiSync to ALL KNOWN remotes via
-    // Unicast" ticked in the UI *and* have fppd genuinely unicast to every
-    // remote, on top of whatever method the user actually chose -- while this
-    // migration, reading raw, saw nothing wrong.  Writing the key makes all
-    // three readers agree.
-    //
-    // Only absence is corrected: an explicit 0 or 1 is the user's own choice.
+// Twin of upgrade/132/upgrade.sh.  Pin MultiSyncUnicast off whenever the key
+// is simply ABSENT, independent of what the other two are set to: an absent
+// key is not neutral.  It resolves differently depending on who is asking:
+//
+//   www/common.php IfSettingEqualPrint() -> settings.json "default": 1
+//   src/settings.cpp LoadSettingsInfo()  -> settings.json "default": 1
+//   getRawSettingInt() (right here)      -> 0, the file is read directly
+//
+// So an upgraded box would show "Send MultiSync to ALL KNOWN remotes via
+// Unicast" ticked in the UI *and* have fppd genuinely unicast to every
+// remote, on top of whatever method the user actually chose.  Writing the key
+// makes all three readers agree.
+//
+// Only absence is corrected: an explicit 0 or 1 is the user's own choice.
+static void migrateMultiSyncUnicast() {
+    if (!multiSyncWasEnabled()) {
+        return;
+    }
     std::string existing;
     if (!getRawSetting("MultiSyncUnicast", existing)) {
         setRawSetting("MultiSyncUnicast", "0");
@@ -1286,18 +1323,67 @@ void migrateRemoteCommands() {
 // rest: the OS and the plugins built for it are still this box's.
 static const char* FPP_RESTORED_MARKER = "/fpp_restored";
 
-// Config-state migrations that must survive an FPPOS reflash, gated on the
-// same /fppos_upgraded marker as checkInstallPackages() (touched by
-// upgradeOS-part2.sh, which is always sourced from the target image being
-// flashed -- see the note in upgradeOS-part1.sh -- so this runs with current
-// code regardless of how old the box being upgraded was). Unlike
-// checkInstallPackages(), this does NOT unlink /fppos_upgraded itself: package
-// installs may still be retrying (e.g. no network yet), and each migration
-// here is written to be safely idempotent, so simply re-running on a later
-// boot is harmless. Add future OS-upgrade-surviving config migrations here.
+// A reflash replaces /etc/fpp/config_version, so upgrade/<n> scripts the box
+// had not run never run; each that changes settings has a twin here.  This
+// runs again on every boot until checkInstallPackages() removes the markers,
+// so each migration must be safe to repeat.
+//
+// upgradeOS-part2.sh writes the replaced system's config version into
+// /fppos_upgraded.  Unknown (-1) for a blank marker (an older image) or a
+// restore.
+struct MigrationSource {
+    bool reflashed = false;
+    bool restored = false;
+    int prevConfigVersion = -1;
+};
+
+static MigrationSource migrationSource() {
+    MigrationSource src;
+    src.reflashed = FileExists("/fppos_upgraded");
+    src.restored = FileExists(FPP_RESTORED_MARKER);
+    if (src.reflashed) {
+        std::string v = GetFileContents("/fppos_upgraded");
+        size_t end = 0;
+        while (end < v.size() && end < 9 && std::isdigit((unsigned char)v[end])) {
+            end++;
+        }
+        if (end > 0) {
+            src.prevConfigVersion = std::stoi(v.substr(0, end));
+        }
+    }
+    return src;
+}
+
+// True when the settings predate upgrade/<twin>.  A restore always does: the
+// backup could be from any release.  A blank marker never does: that older
+// image's fppinit already ran them.
+static bool fromBefore(const MigrationSource& src, int twin) {
+    if (src.restored) {
+        return true;
+    }
+    return src.prevConfigVersion >= 0 && src.prevConfigVersion < twin;
+}
+
+// Add future reflash-surviving config migrations here, each gated on
+// fromBefore(src, <its upgrade/ twin>) or src.reflashed / src.restored.
 void checkConfigMigrations() {
-    if (FileExists("/fppos_upgraded") || FileExists(FPP_RESTORED_MARKER)) {
-        migrateMultiSyncDefaultToMulticast();
+    MigrationSource src = migrationSource();
+    if (!src.reflashed && !src.restored) {
+        return;
+    }
+    if (src.restored) {
+        printf("FPP - Config migrations: restored settings, all run\n");
+    } else if (src.prevConfigVersion >= 0) {
+        printf("FPP - Config migrations: settings from config version %d\n", src.prevConfigVersion);
+    } else {
+        printf("FPP - Config migrations: previous config version unknown (blank OS upgrade marker), version-gated ones skipped\n");
+    }
+
+    if (fromBefore(src, 122)) {
+        migrateMultiSyncMulticast();
+    }
+    if (fromBefore(src, 132)) {
+        migrateMultiSyncUnicast();
     }
 }
 
@@ -1889,8 +1975,241 @@ void setup16KPageKernel(bool rebootIfChanged) {
 #endif
 }
 
-void setupChannelOutputs() {
+// The pixel string config names its cape's string definition by subType, and the cape's
+// defaults are only copied into place when there is no config yet.  Move the SD card to a
+// different cape and the old subType stays: the driver can't find a string definition
+// with that name and no outputs run at all.  When that happens, and the attached cape
+// ships a string definition that can carry the outputs that are configured, point the
+// config at it.
+
+// The driver a string definition is written for.  Older definitions don't say and are
+// for the platform's original string driver.
+static std::string stringsDriver(const Json::Value& def) {
+    if (def.isMember("driver") && def["driver"].isString()) {
+        return def["driver"].asString();
+    }
 #ifdef PLATFORM_PI
+    return "RPIWS281X";
+#else
+    return "BBB48String";
+#endif
+}
+
+static std::string platformStringsDir() {
+#if defined(PLATFORM_PI)
+    return "/opt/fpp/capes/pi/strings/";
+#elif defined(PLATFORM_BB64)
+    return "/opt/fpp/capes/bb64/strings/";
+#elif defined(PLATFORM_BBB)
+    // as getPlatformCapeDir() in CapeUtils: "TI AM335x PocketBeagle"
+    std::string model = GetFileContents("/proc/device-tree/model");
+    while (!model.empty() && model.back() == '\0') {
+        model.pop_back();
+    }
+    if (model.size() > 10 && model.substr(10) == "PocketBeagle") {
+        return "/opt/fpp/capes/pb/strings/";
+    }
+    return "/opt/fpp/capes/bbb/strings/";
+#else
+    return "";
+#endif
+}
+
+static bool stringsDefinitionExists(const std::string& name) {
+    if (name.empty()) {
+        return false;
+    }
+    if (FileExists(FPP_MEDIA_DIR + "/tmp/strings/" + name + ".json")) {
+        return true;
+    }
+    std::string dir = platformStringsDir();
+    return !dir.empty() && FileExists(dir + name + ".json");
+}
+
+// Mirrors how each driver looks up its string definition (BBShiftStringOutput::Init,
+// BBB48StringOutput::Init, DPIPixelsOutput::LoadStringConfig).
+static bool outputHasStringsDefinition(const Json::Value& co) {
+    std::string type = co["type"].asString();
+    std::string subType = co["subType"].asString();
+    if (stringsDefinitionExists(subType)) {
+        return true;
+    }
+    if (type == "BBB48String") {
+        std::string ver = co["pinoutVersion"].isString() ? co["pinoutVersion"].asString() : "";
+        if (ver == "2.x" && stringsDefinitionExists(subType + "-v2")) {
+            return true;
+        }
+        if (ver == "3.x" && stringsDefinitionExists(subType + "-v3")) {
+            return true;
+        }
+    } else if (type == "DPIPixels") {
+        if (subType == "PiHat" || subType == "rPi-MFC") {
+            return stringsDefinitionExists(subType + "-DPIPixels");
+        }
+        if (subType == "rPi-28D") {
+            return stringsDefinitionExists("rPi-28D-DPIPixels-4");
+        }
+        if (subType.empty() || subType == "DPIPixels") {
+            // the driver's generic, cape-less config
+            return true;
+        }
+        return stringsDefinitionExists(subType + "-DPIPixels");
+    }
+    return false;
+}
+
+// Can def drive every string co has configured?  Same driver, a port for every port with
+// pixels on it, and a differential port wherever a smart receiver is set up.
+static bool stringsDefinitionCompatible(const Json::Value& co, const Json::Value& def) {
+    if (stringsDriver(def) != co["type"].asString()) {
+        return false;
+    }
+    const Json::Value& defOutputs = def["outputs"];
+    if (!defOutputs.isArray()) {
+        return false;
+    }
+    std::vector<bool> differential(defOutputs.size(), false);
+    const Json::Value& groups = def["groups"];
+    for (Json::ArrayIndex g = 0; groups.isArray() && g < groups.size(); g++) {
+        const Json::Value& grp = groups[g];
+        if (!grp.isObject() || !grp["type"].isString() || grp["type"].asString() != "differential" ||
+            !grp["start"].isConvertibleTo(Json::intValue) || !grp["count"].isConvertibleTo(Json::intValue)) {
+            continue;
+        }
+        int start = grp["start"].asInt() - 1;
+        int count = grp["count"].asInt();
+        for (int p = std::max(start, 0); p < start + count && p < (int)differential.size(); p++) {
+            differential[p] = true;
+        }
+    }
+    const Json::Value& outputs = co["outputs"];
+    for (Json::ArrayIndex o = 0; outputs.isArray() && o < outputs.size(); o++) {
+        const Json::Value& out = outputs[o];
+        if (!out.isObject() || !out["portNumber"].isConvertibleTo(Json::intValue)) {
+            continue;
+        }
+        bool hasPixels = false;
+        const Json::Value& vs = out["virtualStrings"];
+        for (Json::ArrayIndex v = 0; vs.isArray() && v < vs.size(); v++) {
+            if (vs[v].isObject() && vs[v]["pixelCount"].isConvertibleTo(Json::intValue) && vs[v]["pixelCount"].asInt() > 0) {
+                hasPixels = true;
+            }
+        }
+        bool smartReceiver = out["differentialType"].isConvertibleTo(Json::intValue) && out["differentialType"].asInt() != 0;
+        if (!hasPixels && !smartReceiver) {
+            continue;
+        }
+        int port = out["portNumber"].asInt();
+        if (port < 0 || port >= (int)defOutputs.size()) {
+            return false;
+        }
+        if (smartReceiver && !differential[port]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void retargetStringOutputsToCape() {
+#if defined(PLATFORM_PI)
+    const std::string configName = "co-pixelStrings.json";
+#elif defined(PLATFORM_BBB) || defined(PLATFORM_BB64)
+    const std::string configName = "co-bbbStrings.json";
+#else
+    const std::string configName = "";
+#endif
+    std::string configFile = FPP_MEDIA_DIR + "/config/" + configName;
+    std::string capeStrings = FPP_MEDIA_DIR + "/tmp/strings";
+    if (configName.empty() || !FileExists(configFile) || !std::filesystem::is_directory(capeStrings)) {
+        return;
+    }
+    Json::Value config;
+    if (!LoadJsonFromString(GetFileContents(configFile), config, JsonRoot::Object) || !config["channelOutputs"].isArray()) {
+        return;
+    }
+
+    // The attached cape's string definitions, by file name without ".json"
+    std::map<std::string, Json::Value> defs;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(capeStrings, ec)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".json") {
+            continue;
+        }
+        Json::Value def;
+        if (LoadJsonFromString(GetFileContents(entry.path().string()), def, JsonRoot::Object)) {
+            defs[entry.path().stem().string()] = def;
+        }
+    }
+    if (defs.empty()) {
+        return;
+    }
+    // The cape's own default config says which of its definitions it prefers
+    std::string preferred;
+    Json::Value capeDefault;
+    if (LoadJsonFromString(GetFileContents(FPP_MEDIA_DIR + "/tmp/defaults/config/" + configName), capeDefault, JsonRoot::Object) &&
+        capeDefault["channelOutputs"].isArray() && capeDefault["channelOutputs"].size() > 0 &&
+        capeDefault["channelOutputs"][0]["subType"].isString()) {
+        preferred = capeDefault["channelOutputs"][0]["subType"].asString();
+    }
+
+    bool changed = false;
+    Json::Value& cos = config["channelOutputs"];
+    for (Json::ArrayIndex x = 0; x < cos.size(); x++) {
+        Json::Value& co = cos[x];
+        if (!co.isObject() || !co["type"].isString() || !co["enabled"].isConvertibleTo(Json::intValue) || co["enabled"].asInt() != 1) {
+            continue;
+        }
+        std::string type = co["type"].asString();
+        if (type != "BBShiftString" && type != "BBB48String" && type != "DPIPixels") {
+            continue;
+        }
+        if (outputHasStringsDefinition(co)) {
+            continue;
+        }
+        // Of the definitions that fit, the cape's default first, then the smallest.
+        std::string best;
+        for (const auto& [name, def] : defs) {
+            if (!stringsDefinitionCompatible(co, def)) {
+                continue;
+            }
+            if (best.empty() || name == preferred ||
+                (best != preferred && def["outputs"].size() < defs[best]["outputs"].size())) {
+                best = name;
+            }
+        }
+        std::string oldSubType = co["subType"].isString() ? co["subType"].asString() : "";
+        if (best.empty()) {
+            printf("FPP - No string definition for %s output '%s' and none of the cape's fit its configured outputs\n",
+                   type.c_str(), oldSubType.c_str());
+            continue;
+        }
+        std::string subType = best;
+        std::string pinoutVersion = defs[best]["pinoutVersion"].isString() ? defs[best]["pinoutVersion"].asString() : "1.x";
+        if (type == "BBB48String") {
+            // BBB48String finds "<subType>-v2" from subType and pinoutVersion 2.x
+            if (endsWith(best, "-v2")) {
+                subType = best.substr(0, best.size() - 3);
+                pinoutVersion = "2.x";
+            } else if (endsWith(best, "-v3")) {
+                subType = best.substr(0, best.size() - 3);
+                pinoutVersion = "3.x";
+            }
+        }
+        printf("FPP - String definition for %s output '%s' not found, switching it to the cape's '%s'\n",
+               type.c_str(), oldSubType.c_str(), best.c_str());
+        co["subType"] = subType;
+        co["pinoutVersion"] = pinoutVersion;
+        changed = true;
+    }
+    if (changed) {
+        PutFileContents(configFile, SaveJsonToString(config));
+    }
+}
+
+void setupChannelOutputs() {
+#ifndef PLATFORM_PI
+    retargetStringOutputsToCape();
+#else
     bool hasDPI = false;
     bool hasRPIMatrix = false;
     Json::Value v;
@@ -1951,6 +2270,8 @@ void setupChannelOutputs() {
             }
         }
     }
+    // after the RPIWS281X migration so it sees the migrated DPIPixels subType
+    retargetStringOutputsToCape();
     bool changed = false;
     // Only the RGBMatrix output still needs the onboard audio out of the way.  Pixel strings
     // are driven by DPI now, which coexists with snd_bcm2835.

@@ -183,6 +183,10 @@ static bool anyEthernetHasFQ(const std::string& primary) {
     }
     return false;
 }
+static void forgetFQ(const std::string& iface) {
+    std::lock_guard<std::mutex> lk(fqCacheLock);
+    fqCache.erase(iface);
+}
 // Send buffer for paced sockets: the kernel silently caps SO_SNDBUF at
 // wmem_max (set by fppinit at boot), so ask for exactly what it will grant.
 static int pacedSndBufSize() {
@@ -272,6 +276,9 @@ public:
     // decision is re-attempted periodically (pacedCheckCountdown frames).
     bool paced = false;
     bool pacedChecked = false;
+    // an ordinary socket stands in for one on the ArtNet port, which could
+    // not be opened (UDPOutput::createSocketFor); frame thread only
+    bool artnetFallback = false;
     int pacedCheckCountdown = 0;
     // Serializes all use/mutation of sockets/curSocket (errCount is atomic
     // and accessed outside the lock).  A worker that outlives its frame
@@ -646,11 +653,72 @@ static bool UniverseRangeFits(const Json::Value& s, int type) {
     return false;
 }
 
+// Puts fq on a show port that has an address and lacks it, when pacing is
+// wanted.  Forks tc, so not on the frame path: Init() and the network
+// callback only.
+void UDPOutput::InstallFQIfMissing(const std::string& dev) {
+#ifndef PLATFORM_OSX
+    if (!pacingWanted || !IsShowEthernetInterface(dev) || !InterfaceHasRoutableIPv4(dev)) {
+        return;
+    }
+    // asked fresh: the cached answer may predate the address
+    forgetFQ(dev);
+    if (!interfaceHasFQ(dev)) {
+        InstallShowTrafficQdisc(dev);
+        // whatever the install reported: fppd reaps its children itself
+        // (SA_NOCLDWAIT), so system() returns -1 even when tc succeeded.
+        // Forget the "no fq" just cached so the outputs ask again.
+        forgetFQ(dev);
+    }
+#endif
+}
+
+// Turns kernel pacing on once some show port has fq.  Init() calls it, and so
+// does the network callback when a port gets an address: a player that
+// started before any port had one (DHCP still waiting) would otherwise run
+// unpaced until fppd restarted.  The rates are set before the flag, which
+// the frame thread reads without socketMutex.
+bool UDPOutput::EnablePacing() {
+#ifndef PLATFORM_OSX
+    if (pacingEnabled) {
+        return true;
+    }
+    if (!pacingWanted || !anyEthernetHasFQ(outInterface)) {
+        return false;
+    }
+    // 0 when the global rate is Disabled: destinations without an
+    // override then stay unpaced while overridden ones still get capped
+    pacingRate = pacingMbpsConfig > 0 ? (unsigned int)(pacingMbpsConfig * 1000000ULL / 8) : 0;
+    // slowest positive rate in play, for the pre-sync drain-sleep math
+    unsigned int drain = pacingRate;
+    for (const auto& e : perDestPacingRate) {
+        if (e.second != ~0U && (drain == 0 || e.second < drain)) {
+            drain = e.second;
+        }
+    }
+    pacingDrainRate = drain;
+    pacingEnabled = true;
+    if (pacingMbpsConfig > 0) {
+        LogInfo(VB_CHANNELOUT, "UDP output pacing enabled at %d Mbps per destination (%d per-destination override(s))\n",
+                pacingMbpsConfig, (int)perDestPacingRate.size());
+    } else {
+        LogInfo(VB_CHANNELOUT, "UDP output pacing enabled for %d per-destination override(s), global rate disabled\n",
+                (int)perDestPacingRate.size());
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 int UDPOutput::Init(Json::Value config) {
     // a reload may have dropped the ArtNet output that last wanted the socket
     ResetArtNetSocketFailure();
     enabled = config["enabled"].asInt();
     hasArtNet = false;
+    bool artNetSync = config.isMember("artNetSync") && config["artNetSync"].asInt() != 0;
+    bool artNetPerDest = ArtNetSendSocketsSupported();
+    artnetPortKeys.clear();
     for (int i = 0; i < config["universes"].size(); i++) {
         Json::Value s = config["universes"][i];
         int type = s["type"].asInt();
@@ -667,7 +735,15 @@ int UDPOutput::Init(Json::Value config) {
         case 3:
         case 9:
             // ArtNet types
-            outputs.push_back(new ArtNetOutputData(s));
+            {
+                ArtNetOutputData* an = new ArtNetOutputData(s);
+                an->sendSync = artNetSync;
+                an->perDestSocket = artNetPerDest;
+                if (artNetPerDest && type == 3 && an->valid && an->active) {
+                    artnetPortKeys.insert(an->anAddress.sin_addr.s_addr);
+                }
+                outputs.push_back(an);
+            }
             hasArtNet = true;
             break;
         case 4:
@@ -780,46 +856,27 @@ int UDPOutput::Init(Json::Value config) {
             break;
         }
     }
+    pacingMbpsConfig = pacingMbps;
+    pacingWanted = pacingMbps > 0 || anyPerDestPacing;
     // a reload re-reads the qdiscs, and warms the cache here on the main
     // thread rather than in the first frame
     clearFQCache();
-    if (pacingMbps > 0 || anyPerDestPacing) {
-        if (!anyEthernetHasFQ(outInterface)) {
-            // fppinit only installs fq at boot; if the user enabled pacing
-            // since then, install it now so the setting takes effect on the
-            // fppd restart it advertises rather than silently needing a
-            // reboot.  Only interfaces with an IPv4 address can carry the
-            // routed UDP we pace - an address-less interface dedicated to a
-            // raw layer-2 output (ColorLight) keeps its default qdisc.
-            for (const auto& entry : std::filesystem::directory_iterator("/sys/class/net/")) {
-                std::string dev = entry.path().filename();
-                if (IsShowEthernetInterface(dev) && InterfaceHasRoutableIPv4(dev)) {
-                    InstallShowTrafficQdisc(dev);
-                }
-            }
-            clearFQCache();
+    if (pacingWanted) {
+        // fppinit only installs fq at boot, and only on interfaces that had an
+        // address by then - on a DHCP player, usually none: the lease comes
+        // seconds later.  So install it here where it is missing, and again
+        // when a port gets its address later (the network callback below).
+        // Every interface is checked on its own: one that already has fq (a
+        // second, management port) says nothing about the one the
+        // controllers are on, which would otherwise send unpaced with no sign
+        // of it beyond a log line.  Only interfaces with an IPv4 address can
+        // carry the routed UDP we pace - an address-less interface dedicated
+        // to a raw layer-2 output (ColorLight) keeps its default qdisc.
+        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/net/")) {
+            InstallFQIfMissing(entry.path().filename());
         }
-        if (anyEthernetHasFQ(outInterface)) {
-            pacingEnabled = true;
-            // 0 when the global rate is Disabled: destinations without an
-            // override then stay unpaced while overridden ones still get capped
-            pacingRate = pacingMbps > 0 ? (unsigned int)(pacingMbps * 1000000ULL / 8) : 0;
-            // slowest positive rate in play, for the drain-sleep math below
-            pacingDrainRate = pacingRate;
-            for (const auto& e : perDestPacingRate) {
-                if (e.second != ~0U && (pacingDrainRate == 0 || e.second < pacingDrainRate)) {
-                    pacingDrainRate = e.second;
-                }
-            }
-            if (pacingMbps > 0) {
-                LogInfo(VB_CHANNELOUT, "UDP output pacing enabled at %d Mbps per destination (%d per-destination override(s))\n",
-                        pacingMbps, (int)perDestPacingRate.size());
-            } else {
-                LogInfo(VB_CHANNELOUT, "UDP output pacing enabled for %d per-destination override(s), global rate disabled\n",
-                        (int)perDestPacingRate.size());
-            }
-        } else {
-            LogInfo(VB_CHANNELOUT, "UDP output pacing requested but %s does not have the fq qdisc, using buffer drain pacing\n",
+        if (!EnablePacing()) {
+            LogInfo(VB_CHANNELOUT, "UDP output pacing requested but %s does not have the fq qdisc, using buffer drain pacing until a show port has it\n",
                     outInterface.c_str());
         }
     } else {
@@ -847,6 +904,14 @@ int UDPOutput::Init(Json::Value config) {
 
     std::function<void(NetworkMonitor::NetEventType, int, const std::string&)> f = [this](NetworkMonitor::NetEventType i, int up, const std::string& s) {
         std::string interface = outInterface;
+        if (i == NetworkMonitor::NetEventType::NEW_ADDR && up && pacingWanted) {
+            // a port that got its address after fppd started (a DHCP lease
+            // later than fppd, a cable plugged in) never had fq put on it
+            InstallFQIfMissing(s);
+            if (!pacingEnabled) {
+                EnablePacing();
+            }
+        }
         if ((i == NetworkMonitor::NetEventType::NEW_ADDR && up) || i == NetworkMonitor::NetEventType::DEL_ADDR) {
             // any address change can move routes; re-evaluate the pacing
             // decision for every unicast destination.  This covers both
@@ -978,6 +1043,62 @@ int UDPOutput::Close() {
     }
     return ChannelOutput::Close();
 }
+
+// The shared Art-Net socket carries broadcast Art-Net and, where a socket per
+// controller can't be had (macOS, a kernel without reuseport steering - see
+// CreateArtNetSendSocket), unicast from the ArtNet port for every such
+// controller, which the outputs queue one controller after another.  Sent in that order, the first controller had its frame a
+// whole send's time (tens of ms for a large show) before the last one, so a
+// display spread over several controllers tore; the last ones were also the
+// ones a frame that overran its send budget cut off; and each controller got
+// its universes as one line-rate burst.  Taking one packet from each
+// destination in turn spreads all of that evenly: every controller's frame
+// finishes at about the same time and arrives at a fraction of the line rate.
+// A destination's own packets keep their order.  Called under socketMutex.
+static void InterleaveByDestination(std::vector<struct mmsghdr>& msgs) {
+    if (msgs.size() < 2) {
+        return;
+    }
+    static std::vector<std::pair<in_addr_t, std::vector<uint32_t>>> groups;
+    static std::vector<struct mmsghdr> scratch;
+    size_t used = 0;
+    for (uint32_t i = 0; i < msgs.size(); i++) {
+        in_addr_t dest = msgs[i].msg_hdr.msg_name ? ((struct sockaddr_in*)msgs[i].msg_hdr.msg_name)->sin_addr.s_addr : 0;
+        size_t g = 0;
+        // a handful of controllers, and runs of one controller's universes:
+        // check the last group first, then scan
+        if (used && groups[used - 1].first == dest) {
+            g = used - 1;
+        } else {
+            while (g < used && groups[g].first != dest) {
+                g++;
+            }
+            if (g == used) {
+                if (used == groups.size()) {
+                    groups.emplace_back();
+                }
+                groups[used].first = dest;
+                groups[used].second.clear();
+                used++;
+            }
+        }
+        groups[g].second.push_back(i);
+    }
+    if (used < 2) {
+        return;
+    }
+    scratch.clear();
+    scratch.reserve(msgs.size());
+    for (size_t round = 0; scratch.size() < msgs.size(); round++) {
+        for (size_t g = 0; g < used; g++) {
+            if (round < groups[g].second.size()) {
+                scratch.push_back(msgs[groups[g].second[round]]);
+            }
+        }
+    }
+    msgs.swap(scratch);
+}
+
 void UDPOutput::PrepData(unsigned char* channelData) {
     if (enabled) {
         std::unique_lock<std::mutex> lk(socketMutex);
@@ -1024,6 +1145,10 @@ void UDPOutput::PrepData(unsigned char* channelData) {
                 a->PrepareData(channelData, messages);
                 messages.recordKeys = nullptr;
             }
+        }
+        auto shared = messages.messages.find(ARTNET_MESSAGES_KEY);
+        if (shared != messages.messages.end()) {
+            InterleaveByDestination(shared->second);
         }
         // add any sync packets or whatever that are needed
         for (auto a : outputs) {
@@ -1333,7 +1458,7 @@ int UDPOutput::SendMessages(unsigned int socketKey, SendSocketInfo* socketInfo, 
                     // the extra socket must keep the multicast setup or the
                     // packets will egress the default route instead of the
                     // show network
-                    int s = socketInfo->sockets.size() < 5 ? createSocket(0, false, isMulticastKey(socketKey)) : -1;
+                    int s = socketInfo->sockets.size() < 5 ? createSocketFor(socketKey) : -1;
                     if (s != -1) {
                         socketInfo->sockets.push_back(s);
                     } else {
@@ -1358,14 +1483,17 @@ int UDPOutput::SendMessages(unsigned int socketKey, SendSocketInfo* socketInfo, 
         errno = 0;
         int oc = sendmmsg(sendSocket, &msgs[outputCount], msgCount - outputCount, MSG_DONTWAIT);
         while (oc > 0) {
-            if (paced) {
-                // making progress; for a paced socket EAGAIN is the expected
-                // steady state when a frame exceeds the buffer, so only give
-                // up after consecutive no-progress attempts.  Unpaced sockets
-                // keep the historical ~10-attempt bound so a congested
-                // destination cannot pin a worker for a whole frame.
-                errCount = 0;
-            }
+            // making progress: only consecutive attempts that get nothing
+            // out count towards giving up.  A frame bigger than the socket
+            // buffer fills it many times over - the steady state for a paced
+            // socket, and for an unpaced one whenever the link is slower than
+            // the burst - and counting each refill as a failure dropped the
+            // tail of every frame: the same universes, frame after frame.
+            // The 100ms budget above still bounds how long a worker spends on
+            // one destination; a destination that can't keep up then loses
+            // whole frames (it is skipped while busy) rather than always the
+            // same end of each.
+            errCount = 0;
             outputCount += oc;
             std::this_thread::sleep_for(std::chrono::microseconds(100));
             oc = sendmmsg(sendSocket, &msgs[outputCount], msgCount - outputCount, MSG_DONTWAIT);
@@ -1938,11 +2066,26 @@ std::shared_ptr<SendSocketInfo> UDPOutput::findOrCreateSocket(unsigned int socke
     if (!lg.owns_lock()) {
         return info;
     }
+    if (info->artnetFallback && ArtNetSocketOpen()) {
+        // the ArtNet port is open now: move to a socket on it, once one can
+        // actually be had (createSocketFor without a fallback)
+        int s = createSocketFor(socketKey);
+        if (s >= 0) {
+            for (int x : info->sockets) {
+                close(x);
+            }
+            info->sockets.assign(1, s);
+            info->curSocket = 0;
+            info->artnetFallback = false;
+            // a fresh socket: pace it from scratch
+            info->pacedChecked = false;
+            info->paced = false;
+            info->pacedRate = 0;
+        }
+    }
     if (info->sockets.empty()) {
-        bool broadCast = socketKey == BROADCAST_MESSAGES_KEY;
-        bool multiCast = isMulticastKey(socketKey);
         for (int x = info->sockets.size(); x < sc; x++) {
-            int s = createSocket(0, broadCast, multiCast);
+            int s = createSocketFor(socketKey, &info->artnetFallback);
             if (s == -1) {
                 break;
             }
@@ -2032,7 +2175,32 @@ int UDPOutput::createSocket(int port, bool broadCast, bool multiCast) {
         }
         return -1;
     }
+    return setupSendSocket(sendSocket, port, broadCast, multiCast);
+}
 
+// The socket for a destination key: on the ArtNet port for a controller sent
+// Art-Net from it (type 3), so its source port is right and it can still be
+// paced on its own; an ordinary one otherwise.
+// While the ArtNet port can't be had, the Art-Net from it is off (ArtNet.cpp),
+// but anything else sent to the same controller - Art-Net from its own port,
+// E1.31 - shares the destination key and must keep going: with `fallback`,
+// such a key gets an ordinary socket then, and *fallback says so, so it can
+// be swapped for one on the port once the port is open.
+int UDPOutput::createSocketFor(unsigned int key, bool* fallback) {
+    if (artnetPortKeys.count(key)) {
+        int s = CreateArtNetSendSocket();
+        if (s >= 0) {
+            return setupSendSocket(s, 0, false, false);
+        }
+        if (!fallback) {
+            return -1;
+        }
+        *fallback = true;
+    }
+    return createSocket(0, key == BROADCAST_MESSAGES_KEY, isMulticastKey(key));
+}
+
+int UDPOutput::setupSendSocket(int sendSocket, int port, bool broadCast, bool multiCast) {
     errno = 0;
     // Disable loopback so I do not receive my own datagrams.
     char loopch = 0;

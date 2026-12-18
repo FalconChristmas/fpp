@@ -484,8 +484,45 @@ function common_ViewPortChange () {
 	/* 	console.log(
 		'View port changed to: ' + gblCurrentBootstrapViewPort + ' - fixing layout'
 	); */
+	stickyLayoutMenuHeight = menuContainerHeight();
 	SetTablePageHeader_ZebraPin();
 	float_fppStickyThead();
+}
+
+// The pinned page header (Zebra Pin) and floatThead's cloned table header
+// work out where the table is when they are set up. Everything above the
+// page's content -- the update-available, update-in-progress, rebuild,
+// restart and reboot banners, and the menu itself -- is in
+// .fppMenuContainer, so when its height changes the table moves and they are
+// stale: the clone sits on top of .tablePageHeader and covers its buttons
+// until the window is resized. Banners come and go long after load (the
+// update check answers on a timer, an update's progress banner replaces
+// another), so rather than each one remembering to re-measure, watch the
+// container and re-measure when its height differs from the last measure.
+var stickyLayoutMenuHeight = null;
+var stickyLayoutRefreshTimer = null;
+
+function menuContainerHeight () {
+	var el = document.querySelector('.fppMenuContainer');
+	return el ? el.offsetHeight : 0;
+}
+
+function watchMenuContainerHeight () {
+	var el = document.querySelector('.fppMenuContainer');
+	if (!el || typeof ResizeObserver === 'undefined') {
+		return;
+	}
+	new ResizeObserver(function () {
+		// Trailing, so the menu's collapse animation on a phone is one
+		// re-measure and not one a frame.
+		clearTimeout(stickyLayoutRefreshTimer);
+		stickyLayoutRefreshTimer = setTimeout(function () {
+			stickyLayoutRefreshTimer = null;
+			if (menuContainerHeight() !== stickyLayoutMenuHeight) {
+				common_ViewPortChange();
+			}
+		}, 100);
+	}).observe(el);
 }
 
 function SetTablePageHeader_ZebraPin () {
@@ -579,6 +616,7 @@ function setViewPortControl () {
 	});
 	// run when page loads
 	$(window).trigger('newViewport', viewport);
+	watchMenuContainerHeight();
 }
 
 function float_fppModalStickyThead () {
@@ -1744,9 +1782,10 @@ function ConfirmOSPasswordEnable () {
 
 	if ((value == '1' && password == '') || value == '0') {
 		$('#osPassword').val('falcon');
+		//One save carries the seeded credential - the verification holds the same
+		//value and must not go through a second save (and backup) of its own.
 		window['osPasswordChanged']();
 		$('#osPasswordVerify').val('falcon');
-		window['osPasswordVerifyChanged']();
 		password = 'falcon';
 	}
 
@@ -1765,7 +1804,9 @@ function CheckOSPassword () {
 
 	if (password == passwordVerify) {
 		if (ValidatePassword(password)) {
-			window['osPasswordVerifyChanged']();
+			//The password and its verification are one credential, and a single
+			//save is what applies it - writing the verification as well would put
+			//the same change through the backup path twice.
 			window['osPasswordChanged']();
 		}
 	} else {
@@ -1780,7 +1821,9 @@ function CheckOSPasswordVerify () {
 
 	if (password == passwordVerify) {
 		if (ValidatePassword(password)) {
-			window['osPasswordVerifyChanged']();
+			//The verification can only be valid alongside the password, which holds
+			//the credential - and a valid agreeing pair is the state worth saving,
+			//once, through the credential's own save.
 			window['osPasswordChanged']();
 		}
 	} else {
@@ -2007,7 +2050,8 @@ function HandleTableRowMouseClick (event, row) {
 				row.nextUntil('.selectedEntry').addClass('selectedEntry');
 			}
 		} else {
-			if (!event.ctrlKey) {
+			// Ctrl-click adds a row; on a Mac that is Cmd-click
+			if (!event.ctrlKey && !event.metaKey) {
 				row.parent().find('tr').removeClass('selectedEntry');
 			}
 		}
@@ -2497,6 +2541,15 @@ function InitToolTip (tooltipTriggerEl) {
 				}
 			}, 3000);
 		});
+
+		// A slider's tooltip sits over the value it is setting (the
+		// status page's volume number): put it away once the value
+		// starts to move, by mouse, touch or keys.
+		if (tooltipTriggerEl.matches('input[type="range"]')) {
+			tooltipTriggerEl.addEventListener('input', () => {
+				bootstrap.Tooltip.getInstance(tooltipTriggerEl)?.hide();
+			});
+		}
 	}
 
 	return tooltipInstance;
@@ -3726,6 +3779,8 @@ function PopulatePlaylistItemDuration (row, editMode) {
 }
 
 function AddPlaylistEntry (mode) {
+	// The form is being saved: a lookup still out must not change it afterwards.
+	playlistEntryMediaLookup++;
 	if (mode && !$('#tblPlaylistDetails').find('.playlistSelectedEntry').length) {
 		DialogError(
 			'No playlist item selected',
@@ -4729,6 +4784,12 @@ function AssignPlaylistEditorFPPCommandArgsFromList (row, c) {
 	}
 }
 
+// Set while EditPlaylistEntry() fills the form, so Auto-Select Matching
+// (SequenceChanged/MediaChanged) doesn't replace the entry's saved values.
+var playlistEntryAutoMatchPaused = false;
+// Bumped per sequence-media lookup and on each Edit, so a late reply is ignored.
+var playlistEntryMediaLookup = 0;
+
 function EditPlaylistEntry () {
 	if (!$('#tblPlaylistDetails').find('.playlistSelectedEntry').length) {
 		DialogError(
@@ -4738,8 +4799,16 @@ function EditPlaylistEntry () {
 		return;
 	}
 
-	//$("#playlistEntryProperties").get(0).scrollIntoView();
+	playlistEntryAutoMatchPaused = true;
+	playlistEntryMediaLookup++;
+	try {
+		LoadPlaylistEntryIntoForm();
+	} finally {
+		playlistEntryAutoMatchPaused = false;
+	}
+}
 
+function LoadPlaylistEntryIntoForm () {
 	var row = $('#tblPlaylistDetails').find('.playlistSelectedEntry');
 	var type = $(row).find('.entryType').html();
 	var pet = playlistEntryTypes[type];
@@ -4907,6 +4976,58 @@ function PingE131IP (id) {
 	var ip = $("[name='txtIP[" + id + "]']").val();
 
 	PingIP(ip, 3);
+}
+
+// Opens the controller's web page in a new tab: through this FPP's /proxy/
+// when the controller is on the proxy list, otherwise directly (the same
+// choice MultiSync makes). Reads the address from the button's own row, so
+// it stays right when rows are added, cloned or deleted.
+function OpenE131IP (btn) {
+	var addr = String($(btn).closest('tr').find('input.txtIP').val() || '')
+		.trim()
+		.replace(/^https?:\/\//i, '')
+		.replace(/\/.*$/, '');
+	if (addr === '') {
+		$.jGrowl('No unicast address set for this output', {
+			themeState: 'danger'
+		});
+		return;
+	}
+	var host = addr.replace(/:\d+$/, '');
+	if (!/^[a-zA-Z0-9.-]+(:\d+)?$/.test(addr)) {
+		$.jGrowl('Not a valid IP address or hostname: ' + addr, {
+			themeState: 'danger'
+		});
+		return;
+	}
+	var direct = 'http://' + addr + '/';
+
+	// Open the tab now, while still handling the click, so popup blockers
+	// allow it; point it at the right URL once the proxy list is back.
+	var win = window.open('', '_blank');
+	function go (url) {
+		if (win) {
+			win.opener = null;
+			win.location.href = url;
+		} else {
+			window.open(url, '_blank', 'noopener');
+		}
+	}
+
+	$.get('api/proxies')
+		.done(function (list) {
+			var proxied = (list || []).some(function (p) {
+				return p.host === host;
+			});
+			go(
+				proxied ?
+					new URL('proxy/' + addr + '/', document.baseURI).href
+				:	direct
+			);
+		})
+		.fail(function () {
+			go(direct);
+		});
 }
 
 function ViewReleaseNotes (version) {
@@ -5270,7 +5391,7 @@ function IPOutputTypeChanged (item, input) {
 		$(item).parent().parent().find('input.txtIP').prop('hidden', false);
 
 		if (!input) {
-			$(item).parent().parent().find('input.pingButton').prop('hidden', false);
+			$(item).parent().parent().find('input.pingButton, input.openButton').prop('hidden', false);
 		}
 	} else {
 		// 0,1 = E1.31, 2,3,9 = Artnet, 6,7 = KiNet
@@ -5295,24 +5416,23 @@ function IPOutputTypeChanged (item, input) {
 			if (type == 0 || type == 2) {
 				$(item).parent().parent().find('input.txtIP').val('');
 				$(item).parent().parent().find('input.txtIP').prop('hidden', true);
-				$(item).parent().parent().find('input.pingButton').prop('hidden', true);
+				$(item).parent().parent().find('input.pingButton, input.openButton').prop('hidden', true);
 			} else {
 				$(item).parent().parent().find('input.txtIP').prop('hidden', false);
 				$(item)
 					.parent()
 					.parent()
-					.find('input.pingButton')
+					.find('input.pingButton, input.openButton')
 					.prop('hidden', false);
 			}
 
 			var monitor = $(item).parent().parent().find('input.txtMonitor');
 			if (type == 0 || type == 2) {
 				monitor.prop('hidden', true);
-				$('#sourceInterfaceDiv').show();
 			} else {
 				monitor.prop('hidden', false);
-				//$('#sourceInterfaceDiv').hide();
 			}
+			UpdateSourceInterfaceVisibility();
 
 			var universe = $(item).parent().parent().find('input.txtUniverse');
 			if (type == 2 || type == 3 || type == 9) {
@@ -5383,10 +5503,10 @@ function populateUniverseData (data, reload, input) {
 		if (channelData.hasOwnProperty('pacingRate')) {
 			$('#E131PacingRate').val(channelData.pacingRate).prop('selected', true);
 		}
+		$('#E131ArtNetSync').prop('checked', channelData.artNetSync == 1);
 		UpdateSendingModeOptions();
 	}
 	UniverseCount = channelData.universes.length;
-	var hasMCBC = false;
 	for (var i = 0; i < channelData.universes.length; i++) {
 		var universe = channelData.universes[i];
 		var active = universe.active;
@@ -5439,7 +5559,6 @@ function populateUniverseData (data, reload, input) {
 		}
 		if (type == 0 || type == 2) {
 			monitorDisabled = ' disabled';
-			hasMCBC = true;
 		}
 		var minNum = 1;
 		if (type == 2 || (type == 3) | (type == 9)) {
@@ -5573,7 +5692,7 @@ function populateUniverseData (data, reload, input) {
 			syncStyle +
 			"><input class='txtSyncUniverse singleDigitInput' type='number' min='0' max='63999' value='" +
 			syncUniverse.toString() +
-			"'";
+			"' onchange='UpdateSourceInterfaceVisibility();'";
 		if (type > 1) {
 			// only E1.31 supports the sync universe field
 			bodyHTML += ' disabled';
@@ -5611,6 +5730,10 @@ function populateUniverseData (data, reload, input) {
 			i.toString() +
 			");' value='Ping' " +
 			ipDisabled +
+			"> <input type=button class='openButton buttons' " +
+			"onClick='OpenE131IP(this);' value='Open' " +
+			"title='Open the controller web page (through the FPP proxy if it is proxied)' " +
+			ipDisabled +
 			'></td>' +
 			'</tr>';
 	}
@@ -5636,16 +5759,38 @@ function populateUniverseData (data, reload, input) {
 	$('#tblUniversesBody').html(bodyHTML);
 
 	$('#txtUniverseCount').val(UniverseCount);
-	if (hasMCBC) {
-		$('#sourceInterfaceDiv').show();
-	} else {
-		$('#sourceInterfaceDiv').hide();
+	if (!input) {
+		UpdateSourceInterfaceVisibility();
 	}
 
 	SetUniverseInputNames(); // in co-universes.php
 	if (!input) {
 		CalculatePacingMaxFPS();
 	}
+}
+
+// The Source Interface is the address fppd binds its broadcast, multicast
+// and Art-Net port 6454 sockets to, and the interface multicast leaves by.
+// Show it whenever an output uses one of those: E1.31 multicast or sync,
+// Art-Net broadcast, Art-Net unicast from the ArtNet port, or ArtSync.
+// Plain unicast follows the routing table and doesn't need it.
+function UpdateSourceInterfaceVisibility () {
+	var needed = false;
+	var anyArtNet = false;
+	$('#tblUniversesBody tr').each(function () {
+		var type = parseInt($(this).find('select.universeType').val());
+		var sync = parseInt($(this).find('input.txtSyncUniverse').val()) || 0;
+		if (type == 0 || type == 2 || type == 3 || (type == 1 && sync > 0)) {
+			needed = true;
+		}
+		if (type == 2 || type == 3 || type == 9) {
+			anyArtNet = true;
+		}
+	});
+	if (anyArtNet && $('#E131ArtNetSync').is(':checked')) {
+		needed = true;
+	}
+	$('#sourceInterfaceDiv').toggle(needed);
 }
 
 function SetUniverseInputShownFields () {
@@ -5965,6 +6110,9 @@ function postUniverseJSON (input) {
 		output.pacingRate = parseInt(
 			document.getElementById('E131PacingRate').value
 		);
+		output.artNetSync = document.getElementById('E131ArtNetSync').checked
+			? 1
+			: 0;
 	} else {
 		// input only properties
 		output.timeout = parseInt(document.getElementById('bridgeTimeoutMS').value);
@@ -6128,6 +6276,16 @@ function validateUniverseData () {
 			if (universeType >= 2 && universeType <= 3) minNum = 0;
 
 			if (!validateNumber(txtUniverse, minNum, 63999)) {
+				returnValue = false;
+			}
+		}
+		// KiNet sends the port as one byte: the last port (id + count - 1)
+		// must fit in 255, or fppd cuts the universe count down at load
+		if (universeType == 6 || universeType == 7) {
+			txtUniverse = document.getElementById('txtUniverse[' + i + ']');
+			var ucountEl = document.getElementById('numUniverseCount[' + i + ']');
+			var ucount = (ucountEl ? parseInt(ucountEl.value) : 1) || 1;
+			if (txtUniverse && !validateNumber(txtUniverse, 0, 256 - ucount)) {
 				returnValue = false;
 			}
 		}
@@ -9495,6 +9653,9 @@ function DisplayErrorReportDialog () {
 		ErShowBuilding();
 	} else if (erBuiltWhileClosed) {
 		ErShowBuilt(erBuiltWhileClosed.File, erBuiltWhileClosed.Size);
+		if (erBuiltWhileClosed.Minimal) {
+			$('#errorReportStatus').html('<div class="alert alert-warning py-2 mb-0">fppd and the full report builder were unavailable, so this is a minimal report with basic system information only.</div>');
+		}
 		erBuiltWhileClosed = null;
 	}
 
@@ -9572,7 +9733,7 @@ function ErBuildCrashReport () {
 				if (code === 'busy') msg = 'A report build is already running. Please wait a moment and try again.';
 				else if (code === 'rate-limited') msg = 'A report was just built. Please wait a few seconds and try again.';
 				else if (code === 'build-failed') msg = 'The report build failed on the player. Please try again, or check Troubleshooting.';
-				else if (code === 'unavailable') msg = 'fppd is running but did not respond. Try restarting FPPD, then try again.';
+				else if (code === 'unavailable') msg = 'fppd did not respond, and the report could not be built on the player. Please try again.';
 				else if (code === 'bad-request') msg = 'Bad request — please reload the page and try again.';
 				showError(msg);
 				return;
@@ -9580,12 +9741,16 @@ function ErBuildCrashReport () {
 			erBuilding = false;
 			if (errorReportOpen) {
 				ErShowBuilt(data.File, data.Size);
-				if (data.Fppd === 'not-running') {
+				if (data.Minimal) {
+					$('#errorReportStatus').html('<div class="alert alert-warning py-2 mb-0">fppd and the full report builder were unavailable, so this is a minimal report with basic system information only.</div>');
+				} else if (data.Fppd === 'not-running') {
 					$('#errorReportStatus').html('<div class="alert alert-info py-2 mb-0">fppd is not running, so this report was built without it. It includes fppd&rsquo;s status and recent logs.</div>');
+				} else if (data.Fppd === 'unavailable') {
+					$('#errorReportStatus').html('<div class="alert alert-info py-2 mb-0">fppd could not build the report, so this one was built without it. It includes fppd&rsquo;s status and recent logs.</div>');
 				}
 				ErScrollTo(document.getElementById('errorReportDownloadArea'));
 			} else {
-				erBuiltWhileClosed = { File: data.File, Size: data.Size };
+				erBuiltWhileClosed = { File: data.File, Size: data.Size, Minimal: data.Minimal };
 			}
 		})
 		.fail(function (xhr, textStatus) {
@@ -9825,6 +9990,83 @@ function PlayFileInBrowser (dir, file) {
 			}
 		}
 	});
+}
+
+// A file name without its last extension.
+function PlaylistFileBaseName (name) {
+	return name.replace(/\.[^./\\]+$/, '');
+}
+
+function PlaylistFileExt (name) {
+	var i = name.lastIndexOf('.');
+	return i < 0 ? '' : name.substring(i + 1).toLowerCase();
+}
+
+// The extensions fppd plays (AUDIO_EXTS and VIDEO_EXTS in mediaoutput.cpp).
+var PLAYLIST_MEDIA_EXTS = [
+	'mp3', 'ogg', 'm4a', 'm4p', 'wav', 'au', 'wma', 'flac', 'aac',
+	'mp4', 'avi', 'mov', 'mkv', 'mpg', 'mpeg'
+];
+
+// A media file name as an upload stores it, and as fppd looks for it: keeps
+// ASCII letters, digits, whitespace and _-~,;[](). (JS \w and \s would also
+// keep Unicode, which fppd's regex doesn't).
+function SanitizedMediaName (name) {
+	return name.replace(/[^A-Za-z0-9_ \t\n\v\f\r\-~,;\[\]().]/g, '');
+}
+
+// Auto-matching of sequences and media, for the playlist editor and File
+// Manager's Add To Playlist. The media a sequence names in its 'mf' header (a
+// path, as xLights writes it) first, as named and then as an upload stores
+// it; then a media file with that name or the sequence's and any extension
+// fppd plays. Names are compared case-sensitively: a case-only match, which
+// Sequence Info accepts on an exFAT media partition, isn't paired.
+function MediaForSequence (sequence, mf, mediaNames) {
+	var bases = [];
+	mf = typeof mf === 'string' ? mf.split(/[\\/]/).pop() : '';
+	if (mf != '') {
+		var clean = SanitizedMediaName(mf);
+		if (mediaNames.indexOf(mf) >= 0) return mf;
+		if (clean != '' && mediaNames.indexOf(clean) >= 0) return clean;
+		bases.push(PlaylistFileBaseName(mf), PlaylistFileBaseName(clean));
+	}
+	bases.push(PlaylistFileBaseName(sequence));
+	for (var b = 0; b < bases.length; b++) {
+		if (bases[b] == '') continue;
+		var found = mediaNames.filter(function (name) {
+			return (
+				PlaylistFileBaseName(name) == bases[b] &&
+				PLAYLIST_MEDIA_EXTS.indexOf(PlaylistFileExt(name)) >= 0
+			);
+		});
+		if (found.length) return found.sort(PlaylistMediaPreference)[0];
+	}
+	return '';
+}
+
+// Several files with the same name: .mp3, then .mp4, then the others by name,
+// so the pick doesn't depend on the order a list is in.
+function PlaylistMediaPreference (a, b) {
+	var rank = function (name) {
+		var i = ['mp3', 'mp4'].indexOf(PlaylistFileExt(name));
+		return i < 0 ? 2 : i;
+	};
+	return rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function SequenceForMedia (media, sequenceNames) {
+	var base = PlaylistFileBaseName(media);
+	if (base == '') return '';
+	for (var i = 0; i < sequenceNames.length; i++) {
+		var name = sequenceNames[i];
+		if (
+			PlaylistFileExt(name) == 'fseq' &&
+			PlaylistFileBaseName(name) == base
+		) {
+			return name;
+		}
+	}
+	return '';
 }
 
 function FileCopyRenameError (data, newFile) {
@@ -11163,12 +11405,21 @@ function RenderCommandListRows (id) {
 var commandListPendingOuterReopen = null;
 
 function CaptureOuterEditorAndOpenNested (nestedTarget, nestedData, title, saveButton) {
-	commandListPendingOuterReopen = {
-		target: commandEditorTarget,
-		data: CommandToJSON('editorCommand', 'tblCommandEditor', {}),
-		callback: commandEditorCallback,
-		cancelCallback: commandEditorCancelCallback
-	};
+	// Inline lists (#3209) have no outer editor, and commandEditor.php's
+	// globals may not even exist yet.
+	var listId = nestedTarget.split('||')[0];
+	if ($('#commandEditorPopup.show').find('#' + listId).length) {
+		commandListPendingOuterReopen = {
+			target: commandEditorTarget,
+			data: CommandToJSON('editorCommand', 'tblCommandEditor', {}),
+			callback: commandEditorCallback,
+			cancelCallback: commandEditorCancelCallback,
+			args: commandEditorArgs,
+			onReady: commandEditorOnReady
+		};
+	} else {
+		commandListPendingOuterReopen = null;
+	}
 	ShowCommandEditor(nestedTarget, nestedData, 'CommandListRowSavedThenReopen', 'CommandListRowCancelledThenReopen', {
 		title: title,
 		saveButton: saveButton,
@@ -11189,12 +11440,8 @@ function ReopenOuterCommandEditorAfterCommandListPick () {
 		// commandlist state was already accumulated in commandListState -
 		// InitCommandLists reads the (unchanged) hidden field value again,
 		// so rows added/edited before this nested pick are still there.
-		ShowCommandEditor(outer.target, outer.data, outer.callback, outer.cancelCallback, {
-			title: 'FPP Command Editor',
-			saveButton: 'Accept Changes',
-			cancelButton: 'Cancel Edit',
-			showPresetSelect: false
-		});
+		// Restore the outer editor's own args and onReady.
+		ShowCommandEditor(outer.target, outer.data, outer.callback, outer.cancelCallback, outer.args, outer.onReady);
 	}
 	// fppDialog (fpp.js ~line 705) is a Bootstrap-modal wrapper, not jQuery
 	// UI - "close" maps to .modal('hide'), an async CSS-transition teardown.
@@ -11248,6 +11495,8 @@ function CommandListRowSavedThenReopen (target, data) {
 				commandListPendingOuterReopen.data.args = commandListPendingOuterReopen.data.args || [];
 				commandListPendingOuterReopen.data.args[argIndex] = JSON.stringify(commandListState[id]);
 			}
+		} else {
+			RenderCommandListRows(id); // inline list: no outer editor to rebuild
 		}
 	}
 	ReopenOuterCommandEditorAfterCommandListPick();
@@ -13259,6 +13508,7 @@ function OnMultisyncChanged (mscheck, tblCommand) {
 		$('#' + tblCommand + '_multisyncHosts_row').hide();
 		// Clear the host list so a hidden, stale value isn't saved with the command.
 		SetMultisyncHosts(tblCommand, '');
+		OnMultisyncHostsChanged($('#' + tblCommand + '_multisyncHosts'), tblCommand);
 	}
 }
 // Repopulate one command argument's content list from the remote host(s).
@@ -13284,6 +13534,19 @@ function OnMultisyncHostsChanged (hosts, tblCommand) {
 	if (baseURL != '') {
 		for (var x = 1; x < 20; x++) {
 			ReloadArgContentList(tblCommand, x, baseURL);
+		}
+	} else {
+		// The command runs here: go back to this player's lists, and drop a reload
+		// still under way for hosts no longer picked.
+		for (var x = 1; x < 20; x++) {
+			var id = '#' + tblCommand + '_arg_' + x;
+			$(id + ', ' + id + '_list').each(function () {
+				if ($(this).data('filledbyhosts')) {
+					ReloadContentList('', this);
+				} else {
+					CancelContentListReload($(this));
+				}
+			});
 		}
 	}
 }
@@ -14059,16 +14322,14 @@ function PrintArgInputs (tblCommand, configAdjustable, args, startCount = 1) {
 				}
 
 				if (typeof val['children'] === 'object') {
-					if (
-						tblCommand == 'playlistEntryCommandOptions' ||
-						tblCommand == 'playlistEntryOptions'
-					) {
+					if (tblCommand == 'playlistEntryOptions') {
 						line += " onChange='UpdateChildVisibility();";
 					} else {
-						// Generic Command-args tables (commandEditor.php, GPIO's
-						// command picker, etc.) - not driven by the global
-						// playlistEntryTypes structure UpdateChildVisibility()
-						// reads, so ship the children map on the element itself.
+						// Command-args tables (commandEditor.php, GPIO's command
+						// picker, the Playlist Editor's FPP Command args) - not
+						// driven by the global playlistEntryTypes structure
+						// UpdateChildVisibility() reads, so ship the children
+						// map on the element itself.
 						line +=
 							" data-children='" +
 							JSON.stringify(val['children']).replace(/'/g, '&apos;') +
@@ -14501,7 +14762,7 @@ function PrintArgInputs (tblCommand, configAdjustable, args, startCount = 1) {
 
 			$.ajax({
 				dataType: 'json',
-				url: val['contentListUrl'],
+				url: OverlayModelContentListUrl(val['contentListUrl']),
 				async: false,
 				success: function (data) {
 					if (Array.isArray(data)) {
@@ -14638,19 +14899,36 @@ function SyncMultistringChecks (sel) {
 	});
 }
 
+// A list whose value the user picked, or a saved command set, keeps it whatever
+// the hosts offer.  One still on its default moves to what they have.
+$(document).on('change', 'select[data-contentlisturl]', function () {
+	$(this).data('chosen', true);
+});
+
+function CancelContentListReload (arg) {
+	var reload = arg.data('reload');
+	if (reload) {
+		// First, so that the aborted requests find themselves superseded.
+		arg.removeData('reload');
+		reload.forEach(function (xhr) {
+			xhr.abort();
+		});
+	}
+}
+
+// Asynchronous: a synchronous request can't be timed out, so one unreachable
+// host froze the page until the proxy gave up on it, once per list.
 function ReloadContentList (baseUrl, inp) {
 	var arg = $(inp);
 	if (typeof inp === 'string') {
 		arg = $('#' + inp);
 	}
 	var url = arg.data('contentlisturl');
-	var allowblank = arg.data('allowblanks');
 
-	// Remember the current selection so we can restore it after repopulating.
-	var selectedValue = arg.val();
-
-	// Get current browser IP (assumes http://IP/...)
-	var currentHost = window.location.hostname;
+	// Get current browser IP (assumes http://IP/...).  In a UI opened through
+	// another player's /proxy/<ip>/ that is the other player, not this one.
+	var viaProxy = /^\/proxy\//.test(window.location.pathname);
+	var currentHost = viaProxy ? null : window.location.hostname;
 
 	var hosts = baseUrl
 		.split(',')
@@ -14660,51 +14938,85 @@ function ReloadContentList (baseUrl, inp) {
 		.filter(function (h) {
 			return h != '';
 		});
+	// No hosts: this player's own list.
+	var local = hosts.length == 0;
+	if (local) {
+		hosts = [''];
+	}
 	var numHosts = hosts.length;
 
-	// Tally how many of the selected hosts have each value. Use a Map to keep
-	// first-seen order. An unreachable host simply contributes nothing, so its
-	// items end up with a lower count.
-	var items = new Map();
-	hosts.forEach(function (burl) {
-		let requestUrl;
-		// The page's own origin keeps its port (and scheme): buildHttpURL() builds
-		// http://host with no port, which is another origin when the UI is not on 80.
-		if (burl !== currentHost) {
-			// Rewrite to proxy path
-			requestUrl = window.location.origin + '/proxy/' + burl + '/' + url;
-		} else {
-			requestUrl = window.location.origin + '/' + url;
-		}
-		$.ajax({
-			dataType: 'json',
-			async: false,
-			timeout: 2000,
-			// An unreachable host, or an endpoint the host doesn't support
-			// (e.g. a 404 on older firmware), just contributes nothing.
-			error: function () {},
-			url: requestUrl,
-			success: function (data) {
-				var addItem = function (value, label) {
-					var existing = items.get(value);
-					if (existing) {
-						existing.count++;
-					} else {
-						items.set(value, { label: label, count: 1 });
+	CancelContentListReload(arg);
+	var reload = [];
+	arg.data('reload', reload);
+
+	// One entry per host, in order; a host that fails leaves its own out.
+	var answers = [];
+	var pending = numHosts;
+	hosts.forEach(function (burl, i) {
+		// Relative to the page: it keeps the origin (with its port and scheme), and
+		// a UI opened through another player's proxy asks through its own player,
+		// the one that sends the command.
+		var path = !local && burl !== currentHost ? 'proxy/' + encodeURIComponent(burl) + '/' : '';
+		var requestUrl = new URL(path + url, document.baseURI).href;
+		reload.push(
+			$.ajax({
+				dataType: 'json',
+				timeout: 5000,
+				url: requestUrl,
+				success: function (data) {
+					answers[i] = data;
+				},
+				complete: function () {
+					pending--;
+					// Not if superseded, or the form was re-rendered meanwhile, or
+					// nobody answered: then the list stays as it is.
+					if (
+						pending == 0 &&
+						answers.length > 0 &&
+						arg.data('reload') === reload &&
+						document.contains(arg[0])
+					) {
+						FillContentList(arg, answers, numHosts, local);
 					}
-				};
-				if (Array.isArray(data)) {
-					$.each(data, function (key, v) {
-						addItem(v, v);
-					});
-				} else {
-					$.each(data, function (key, v) {
-						addItem(key, v);
-					});
 				}
+			})
+		);
+	});
+}
+
+function FillContentList (arg, answers, numHosts, local) {
+	var allowblank = arg.data('allowblanks');
+
+	// Tally how many of the selected hosts have each value. Use a Map to keep
+	// first-seen order. An unreachable host, or one without this endpoint (e.g. a
+	// 404 on older firmware), simply contributes nothing, so its items end up with
+	// a lower count.
+	var items = new Map();
+	var answered = 0;
+	answers.forEach(function (data) {
+		answered++;
+		$.each(data, function (key, v) {
+			var value = String(Array.isArray(data) ? v : key);
+			var existing = items.get(value);
+			if (existing) {
+				existing.count++;
+			} else {
+				items.set(value, { label: v, count: 1 });
 			}
 		});
 	});
+
+	// The selection as it is now: it may have changed while waiting.
+	var val = arg.val();
+	var multiple = arg.prop('multiple');
+	var selected = val == null ? [] : [].concat(val);
+	var keep = multiple || arg.data('chosen');
+	// Nothing chosen must not become the first option, unless it was only
+	// because there was none.
+	var unset =
+		!multiple &&
+		arg.prop('selectedIndex') === -1 &&
+		(arg.data('chosen') || arg.find('option').length > 0);
 
 	arg.empty();
 	if (allowblank) {
@@ -14748,24 +15060,41 @@ function ReloadContentList (baseUrl, inp) {
 		);
 	});
 
-	// Restore the previous selection if it is still available. Compare option
-	// values directly rather than via a selector to stay safe with quotes.
-	if (selectedValue != null) {
-		var stillAvailable = false;
-		arg.find('option').each(function () {
-			if (this.value === selectedValue) {
-				stillAvailable = true;
+	// Restore the selection. Compare option values directly rather than via a
+	// selector to stay safe with quotes.
+	selected = selected.filter(function (value) {
+		var available = arg.find('option').filter(function () {
+			return this.value === value;
+		}).length > 0;
+		if (!available && value !== '' && keep) {
+			var note = '';
+			if (answered == numHosts) {
+				note = local ? ' (not on this player)' : ' (not on selected hosts)';
 			}
-		});
-		if (stillAvailable) {
-			arg.val(selectedValue);
+			arg.append($('<option>').val(value).text(value + note));
+			available = true;
 		}
+		return available;
+	});
+	if (selected.length) {
+		arg.val(multiple ? selected : selected[0]);
+	} else if (unset) {
+		arg.prop('selectedIndex', -1);
 	}
 
 	// Rebuild the checkbox overlay after the option list has been repopulated.
 	if (arg.attr('data-multistring')) {
 		SyncMultistringChecks(arg[0]);
 	}
+	arg.data('filledbyhosts', !local);
+	// For the pickers that filter the list.
+	arg.data(
+		'contentlist',
+		arg.find('option').map(function () {
+			return { value: this.value, label: this.text, title: this.title };
+		}).get()
+	);
+	arg.trigger('contentlistfilled');
 }
 
 function PopulateExistingCommand (
@@ -14808,10 +15137,6 @@ function PopulateExistingCommand (
 			var count = 1;
 			$.each(json['args'], function (key, v) {
 				var inp = $('#' + tblCommand + '_arg_' + count);
-				if (baseUrl != '') {
-					ReloadArgContentList(tblCommand, count, baseUrl);
-				}
-
 				var multattr = inp.attr('multiple');
 				if (inp.attr('type') == 'checkbox') {
 					var checked = false;
@@ -14827,9 +15152,20 @@ function PopulateExistingCommand (
 					$('#' + tblCommand + '_arg_' + count + ' option').prop(
 						'selected',
 						function () {
-							return ~$.inArray(this.text, split);
+							return split.includes(this.text) || split.includes(this.value);
 						}
 					);
+					// The local list lacks names only the remote hosts have.
+					if (baseUrl != '' && inp.data('contentlisturl') != null) {
+						split.forEach(function (value) {
+							var offered = inp.find('option').filter(function () {
+								return this.value === value || this.text === value;
+							}).length;
+							if (value !== '' && !offered) {
+								inp.append($('<option>').val(value).text(value).prop('selected', true));
+							}
+						});
+					}
 					// Reflect the loaded selection into the checkbox overlay.
 					SyncMultistringChecks(inp[0]);
 				} else {
@@ -14853,6 +15189,12 @@ function PopulateExistingCommand (
 							inp.val(v).change();
 						}
 					}
+				}
+
+				// Even if it is empty: a saved value is a choice.
+				inp.data('chosen', true);
+				if (baseUrl != '') {
+					ReloadArgContentList(tblCommand, count, baseUrl);
 				}
 
 				if (inp.data('url') != null) {
@@ -15368,6 +15710,8 @@ function ShowRunCommandPopup () {
 	ShowCommandEditor(item, cmd, 'RunCommandSaved', '', args);
 }
 
+var commandEditorOnReady = null;
+
 function ShowCommandEditor (
 	target,
 	data,
@@ -15408,6 +15752,7 @@ function ShowCommandEditor (
 
 	$('#commandEditorDiv').load('commandEditor.php', function () {
 		CommandEditorSetup(target, data, callback, cancelCallback, args);
+		commandEditorOnReady = onReady;
 
 		//
 		// Add the colour picker to any color elements

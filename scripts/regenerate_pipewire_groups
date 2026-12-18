@@ -135,7 +135,20 @@ foreach ($data['groups'] as &$grp) {
 }
 unset($grp);
 if ($jsonDirty && !$isSimplePipeWire) {
-    file_put_contents($groupsJsonPath, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    // Under the web UI's lock, so a volume save at boot isn't undone (#3268).
+    // This runs as root: the atomic save replaces the file, so hand it and
+    // the lock back to the file's owner (fpp), as the in-place write kept it.
+    $owner = @fileowner($groupsJsonPath);
+    $group = @filegroup($groupsJsonPath);
+    pw_store_node_targets($groupsJsonPath, $resolvedCardMap);
+    if (posix_getuid() === 0 && $owner !== false) {
+        foreach (array($groupsJsonPath, pw_json_lock_file($groupsJsonPath)) as $f) {
+            if (file_exists($f)) {
+                @chown($f, $owner);
+                @chgrp($f, $group);
+            }
+        }
+    }
 }
 
 // Check if anything changed

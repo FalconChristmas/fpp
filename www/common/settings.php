@@ -19,7 +19,12 @@ function SetTimeZone($timezone)
         // timedatectl set-timezone already updates /etc/localtime and the system
         // timezone, so the (slow, ~5s on a BBB) dpkg-reconfigure tzdata step that
         // used to run here is redundant and just made saving the setting hang.
-        exec("sudo timedatectl set-timezone $timezone");
+        exec("sudo timedatectl set-timezone $timezone", $out, $rc);
+        // timedatectl leaves /etc/timezone alone; Pi OS images ship one, so
+        // keep it in step if present (fppinit does the same at boot).
+        if ($rc == 0 && is_file('/etc/timezone') && !is_link('/etc/timezone')) {
+            exec("sudo bash -c \"echo $timezone > /etc/timezone\"");
+        }
     } else {
         exec("sudo bash -c \"echo $timezone > /etc/timezone\"");
         // No timedatectl available; dpkg-reconfigure applies /etc/timezone.

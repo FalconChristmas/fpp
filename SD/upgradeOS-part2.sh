@@ -44,6 +44,24 @@ fi
 # Each rsync is grouped in { } so the "wait $!" after it waits for its tee.
 COPY_FAILED=""
 
+# Marker for the web UI's banner (www/menu.inc) until a copy succeeds:
+# "<image rfs_version>\t<what failed, or interrupted>\t<boot_id>\t<pid>". The boot_id
+# (part1 binds /proc) tells the banner whether the box has rebooted since; the pid
+# whether this copy is still running.
+COPY_FAILED_MARKER=/mnt/etc/fpp/fppos_copy_failed
+COPY_FAILED_BEFORE=$(cat "${COPY_FAILED_MARKER}" 2>/dev/null)
+IMAGE_VERSION=$(head -n 1 /etc/fpp/rfs_version 2>/dev/null)
+BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+# Written beside it and renamed, so the web UI never reads a half-written line.
+writeMarkerLine() {
+    mkdir -p /mnt/etc/fpp
+    printf '%s\n' "$1" > "${COPY_FAILED_MARKER}.tmp" && mv -f "${COPY_FAILED_MARKER}.tmp" "${COPY_FAILED_MARKER}"
+}
+writeCopyMarker() {
+    writeMarkerLine "$(printf '%s\t%s\t%s\t%s' "${IMAGE_VERSION:-unknown}" "$1" "${BOOT_ID}" "$$")"
+}
+writeCopyMarker interrupted
+
 # What rsync prints when something was not copied; what a FAT boot copy prints anyway.
 COPY_ERR_LINES='^rsync: |could not make way|cannot delete|failed verification'
 COPY_FAT_NOISE='^rsync: (\[[A-Za-z]+\] )?((chown|lchown|chgrp|symlink) ".*failed|failed to set (permissions|times) on ".*): Operation not permitted \(1\)$|^rsync: (\[[A-Za-z]+\] )?((rsync_xal_set: )?lsetxattr|set_acl: sys_acl_set_file)\(.*Operation not supported \(95\)$'
@@ -104,6 +122,12 @@ case "${FPPPLATFORM}" in
             OLD_BOOT_AT_ROOT=true
         else
             echo "ERROR: could not locate the old boot partition at /mnt/boot or /mnt/boot/firmware"
+            # nothing was copied: put back what an earlier run left
+            if [ -n "${COPY_FAILED_BEFORE}" ]; then
+                writeMarkerLine "${COPY_FAILED_BEFORE}"
+            else
+                rm -f "${COPY_FAILED_MARKER}"
+            fi
             exit 1
         fi
 
@@ -236,6 +260,16 @@ if [ -f mnt/etc/fpp/fpp_uuid ]; then
     mkdir -p tmp/etc/fpp
     cp -a mnt/etc/fpp/fpp_uuid tmp/etc/fpp
 fi
+
+# The replaced system's config version, for fppinit's checkConfigMigrations():
+# the rsync below overwrites /etc/fpp/config_version.  None at all is older
+# than any of them: 0.
+PREV_CFGVERSION=0
+if [ -f mnt/etc/fpp/config_version ]; then
+    PREV_CFGVERSION=$(grep -o '[0-9]\+' mnt/etc/fpp/config_version | head -n1)
+    PREV_CFGVERSION=${PREV_CFGVERSION:-0}
+fi
+echo "Previous config version: ${PREV_CFGVERSION}"
 
 # --- Reconcile fpp uid/gid with the incoming image --------------------------
 # The fpp user's uid/gid has not been consistent across FPP's history (500 on
@@ -381,9 +415,11 @@ if [ "${KIOSKMODE}" = "1" ]; then
 fi
 
 #copy everything other than fstab and the persistent net names
+# Keep the box's zone, not the image's (Europe/London): fppd's scheduler follows
+# /etc/localtime live, and a failed copy is not rebooted.
 logStage "Updating root filesystem (longest step, please wait)"
 echo "Running rsync to update / (root) file system:"
-{ stdbuf --output=L --error=L rsync --outbuf=N -aAXxv bin etc lib opt root sbin usr var /mnt --delete-during --exclude=var/lib/php/sessions --exclude=etc/fstab --exclude=etc/systemd/network/10-*.network --exclude=etc/systemd/network/*-fpp-* --exclude=root/.ssh --exclude=etc/systemd/system/sysinit.target.wants/fpp-expand-rootfs.service ${SKIPFPP}; } 2> >(tee /tmp/rsync-root.err >&2)
+{ stdbuf --output=L --error=L rsync --outbuf=N -aAXxv bin etc lib opt root sbin usr var /mnt --delete-during --exclude=var/lib/php/sessions --exclude=etc/fstab --exclude=/etc/localtime --exclude=/etc/timezone --exclude=/etc/fpp/fppos_copy_failed --exclude=etc/systemd/network/10-*.network --exclude=etc/systemd/network/*-fpp-* --exclude=root/.ssh --exclude=etc/systemd/system/sysinit.target.wants/fpp-expand-rootfs.service ${SKIPFPP}; } 2> >(tee /tmp/rsync-root.err >&2)
 ROOTRC=$?
 wait $!
 checkCopy "root filesystem" ${ROOTRC} /tmp/rsync-root.err strict
@@ -488,8 +524,9 @@ fi
 echo "Resetting ownership of files in /home/fpp"
 chown -R fpp:fpp mnt/home/fpp
 
-# create a file in root to detect that we just did an FPPOS Upgrade
-touch mnt/fppos_upgraded
+# create a file in root to detect that we just did an FPPOS Upgrade, holding
+# the config version saved above
+echo "${PREV_CFGVERSION}" > mnt/fppos_upgraded
 
 # Old images shipped a first-boot unit that regenerated the host keys; with the
 # keys restored above it must not run. Gate on the key types OpenSSH actually
@@ -536,6 +573,10 @@ if [ "${FPPPLATFORM}" = "BeagleBone 64" ]; then
     sed -i "s|resume=/dev/[a-zA-Z0-9]*\([0-9]\)\$|resume=${DEVICE}p2|" /mnt/boot/firmware/extlinux/extlinux.conf
 fi
 
+if [ -n "${COPY_FAILED}" ]; then
+    writeCopyMarker "${COPY_FAILED}"
+fi
+
 echo "Running sync command to flush data"
 sync
 
@@ -562,4 +603,6 @@ if [ -n "${COPY_FAILED}" ]; then
     exit 2
 fi
 
+rm -f "${COPY_FAILED_MARKER}"
+sync
 exit 0

@@ -368,9 +368,12 @@ static void safeWriteReg(int fd, const char* name, uintptr_t val) {
 // (Raspberry Pi preloads libarmmem's memcpy over glibc's) report a single
 // frame and nothing else, because that code carries no unwind tables -- so the
 // caller is unrecoverable by backtrace() no matter how fppd itself is
-// compiled.  The link register still holds the return address into the caller,
-// and the argument registers still hold what was passed, which for a faulting
-// memcpy is the destination, source and length that caused it.
+// compiled.  The argument registers still hold what was passed, which for a
+// faulting memcpy is enough to work out the destination, source and length
+// that caused it.  The link register is NOT reliably the return address:
+// libarmmem's memcpy saves lr on its stack at entry and then uses it as a
+// scratch register.  The caller is recovered from the stack instead, by
+// safeWriteStackCodeAddresses below.
 static void safeWriteFaultRegisters(int fd, void* ctx) {
     if (!ctx) {
         return;
@@ -464,6 +467,188 @@ static void safeWriteCodeAtFault(int fd, void* ctx) {
             safeWrite(fd, hex);
         }
         safeWrite(fd, "\n");
+    }
+#else
+    (void)fd;
+    (void)ctx;
+#endif
+}
+
+#if defined(__linux__) && (defined(__aarch64__) || defined(__arm__) || defined(__x86_64__))
+// One executable mapping of this process, from /proc/self/maps.
+struct CrashExecRange {
+    uintptr_t start;
+    uintptr_t end;
+    uintptr_t fileOff;
+    char name[48]; // basename of the mapped file, "[vdso]", or "[anon]"
+};
+// Static: the handler runs on the faulting thread's own stack, which may be
+// nearly exhausted, and it is entered once (inCrashHandler).
+static CrashExecRange crashExecRanges[512];
+static constexpr size_t kStackScanChunk = 64;
+static constexpr size_t kStackScanChunks = 128; // 8 KiB above sp
+static unsigned char crashStackBuf[kStackScanChunk * kStackScanChunks];
+static struct iovec crashStackIov[kStackScanChunks];
+
+static const char* parseMapsHex(const char* p, uintptr_t& v) {
+    v = 0;
+    for (;; p++) {
+        char c = *p;
+        if (c >= '0' && c <= '9') {
+            v = (v << 4) | (uintptr_t)(c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            v = (v << 4) | (uintptr_t)(c - 'a' + 10);
+        } else {
+            return p;
+        }
+    }
+}
+
+static const char* skipMapsField(const char* p) {
+    while (*p && *p != ' ') {
+        p++;
+    }
+    while (*p == ' ') {
+        p++;
+    }
+    return p;
+}
+
+// "start-end perms offset dev inode   path".  Keeps it only if executable.
+static void addExecRange(const char* line, int& count) {
+    if (count >= (int)(sizeof(crashExecRanges) / sizeof(crashExecRanges[0]))) {
+        return;
+    }
+    CrashExecRange& r = crashExecRanges[count];
+    const char* p = parseMapsHex(line, r.start);
+    if (*p != '-') {
+        return;
+    }
+    p = parseMapsHex(p + 1, r.end);
+    if (*p != ' ' || strlen(p) < 6 || p[3] != 'x') {
+        return;
+    }
+    p = skipMapsField(p + 1); // perms
+    p = parseMapsHex(p, r.fileOff);
+    p = skipMapsField(p); // offset
+    p = skipMapsField(p); // dev
+    p = skipMapsField(p); // inode
+    const char* name = *p ? p : "[anon]";
+    if (*p == '/') {
+        for (const char* q = p; *q; q++) {
+            if (*q == '/') {
+                name = q + 1;
+            }
+        }
+    }
+    size_t i = 0;
+    for (; name[i] && i < sizeof(r.name) - 1; i++) {
+        r.name[i] = name[i];
+    }
+    r.name[i] = '\0';
+    count++;
+}
+
+static int loadCrashExecRanges() {
+    int mfd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (mfd < 0) {
+        return 0;
+    }
+    int count = 0;
+    char buf[2048];
+    char line[512];
+    size_t len = 0;
+    ssize_t n;
+    while ((n = read(mfd, buf, sizeof(buf))) > 0) {
+        for (ssize_t i = 0; i < n; i++) {
+            if (buf[i] != '\n') {
+                if (len < sizeof(line) - 1) {
+                    line[len++] = buf[i];
+                }
+                continue;
+            }
+            line[len] = '\0';
+            len = 0;
+            addExecRange(line, count);
+        }
+    }
+    close(mfd);
+    return count;
+}
+#endif
+
+// Every word in the 8 KiB above the faulting sp that points into executable
+// code, as "sp+<offset>: <value> <module>+<file offset>".
+//
+// The stack holds the return address of every frame on it, whether or not the
+// unwinder can find them.  A crash in hand-written assembly with no unwind
+// tables (libarmmem's memcpy, which Raspberry Pi preloads over glibc's) leaves
+// gdb and backtrace() with a single frame, and the link register was reused
+// as scratch, so without this the function that made the bad call is lost.
+// Here it is a few words up (libarmmem saves lr at sp+20).  Not every hit is
+// a live frame -- stale return addresses from earlier, deeper calls stay on
+// the stack -- so read the hits as candidates, nearest first.
+//
+// PRIVACY: only words that fall inside an executable mapping are written.
+// Those are code addresses, which the module map already discloses; the data
+// words between them (strings, addresses, buffer contents) never leave.
+// No "name=0x" pairs: the report side reads those as registers.
+static void safeWriteStackCodeAddresses(int fd, void* ctx) {
+#if defined(__linux__) && (defined(__aarch64__) || defined(__arm__) || defined(__x86_64__))
+    if (!ctx) {
+        return;
+    }
+    const ucontext_t* uc = (const ucontext_t*)ctx;
+#if defined(__aarch64__)
+    uintptr_t sp = (uintptr_t)uc->uc_mcontext.sp;
+#elif defined(__arm__)
+    uintptr_t sp = (uintptr_t)uc->uc_mcontext.arm_sp;
+#else
+    uintptr_t sp = (uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
+#endif
+    safeWrite(fd, "\n=== code addresses on stack (sp+offset: value module+offset) ===\n");
+    int nr = loadCrashExecRanges();
+    if (nr == 0) {
+        safeWrite(fd, "(no executable mappings read)\n");
+        return;
+    }
+    // One iovec per 64 bytes: process_vm_readv stops at the first element it
+    // cannot read in full, so a stack that ends inside the window still gives
+    // everything below its end.
+    for (size_t i = 0; i < kStackScanChunks; i++) {
+        crashStackIov[i].iov_base = (void*)(sp + i * kStackScanChunk);
+        crashStackIov[i].iov_len = kStackScanChunk;
+    }
+    struct iovec local = { crashStackBuf, sizeof(crashStackBuf) };
+    ssize_t got = process_vm_readv(getpid(), &local, 1, crashStackIov, kStackScanChunks, 0);
+    if (got <= 0) {
+        safeWrite(fd, "(stack unreadable)\n");
+        return;
+    }
+    int hits = 0;
+    for (size_t off = 0; off + sizeof(uintptr_t) <= (size_t)got && hits < 128; off += sizeof(uintptr_t)) {
+        uintptr_t v;
+        __builtin_memcpy(&v, crashStackBuf + off, sizeof(v));
+        for (int i = 0; i < nr; i++) {
+            const CrashExecRange& r = crashExecRanges[i];
+            if (v < r.start || v >= r.end) {
+                continue;
+            }
+            safeWrite(fd, "sp+");
+            safeWriteHex(fd, off);
+            safeWrite(fd, ": ");
+            safeWriteHex(fd, v);
+            safeWrite(fd, " ");
+            safeWrite(fd, r.name);
+            safeWrite(fd, "+");
+            safeWriteHex(fd, v - r.start + r.fileOff);
+            safeWrite(fd, "\n");
+            hits++;
+            break;
+        }
+    }
+    if (hits == 0) {
+        safeWrite(fd, "(none)\n");
     }
 #else
     (void)fd;
@@ -839,6 +1024,7 @@ static void handleCrash(int s, siginfo_t* si, void* ctx) {
             safeWriteFaultRegisters(cfd, ctx);
             // Before the module map, which parsers read to the end of file.
             safeWriteCodeAtFault(cfd, ctx);
+            safeWriteStackCodeAddresses(cfd, ctx);
             safeWriteThermal(cfd);
             // Also written even when gdb succeeded, and this is the half that
             // was missing: gdb resolves what it can and leaves everything else
@@ -2318,6 +2504,31 @@ static void RegisterStatsOptInListener() {
     });
 }
 
+// Warning 55 only while there is something to delay: scheduler enabled and
+// an enabled entry.  Re-checked each pass so schedule saves are followed.
+static const char* const CLOCK_WARNING_TEXT = "System clock not set - scheduler start delayed until time sync";
+
+static void UpdateClockWarning(bool& clockWarningAdded) {
+    if (!scheduler->IsEnabled())
+        return;
+    scheduler->LoadScheduleIfRequested();
+    bool wanted = scheduler->HasEnabledEntries();
+    if (wanted == clockWarningAdded)
+        return;
+    if (wanted) {
+        std::time_t now = time(nullptr);
+        struct tm timeinfo;
+        localtime_r(&now, &timeinfo);
+        LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), delaying scheduler start until time sync\n",
+                timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
+        WarningHolder::AddWarning(55, CLOCK_WARNING_TEXT);
+    } else {
+        LogInfo(VB_SCHEDULE, "No enabled schedule entries, clearing scheduler start delayed warning\n");
+        WarningHolder::RemoveWarning(55, CLOCK_WARNING_TEXT);
+    }
+    clockWarningAdded = wanted;
+}
+
 void MainLoop(void) {
     RegisterShutdownHandler(ShutdownFPPDCallback);
     RegisterManualCrashReportHandler(ManualCrashReportCallback);
@@ -2437,12 +2648,15 @@ void MainLoop(void) {
         if (now >= minValidTime) {
             scheduler->CheckIfShouldBePlayingNow();
         } else {
-            struct tm timeinfo;
-            localtime_r(&now, &timeinfo);
-            LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), delaying scheduler start until time sync\n",
-                    timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
-            WarningHolder::AddWarning(55, "System clock not set - scheduler start delayed until time sync");
-            clockWarningAdded = true;
+            UpdateClockWarning(clockWarningAdded);
+            if (!clockWarningAdded) {
+                // No warning 55: still log the wrong clock for support logs.
+                struct tm timeinfo;
+                localtime_r(&now, &timeinfo);
+                LogWarn(VB_SCHEDULE, "Clock appears incorrect (date %04d-%02d-%02d before release), %s\n",
+                        timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday,
+                        scheduler->IsEnabled() ? "no enabled schedule entries" : "scheduler is disabled");
+            }
         }
 
         // If a scheduled item covered the resume, CheckIfShouldBePlayingNow()
@@ -2608,12 +2822,15 @@ void MainLoop(void) {
         std::time_t now = time(nullptr);
         if (now >= minValidTime) {
             if (clockWarningAdded) {
-                // clock was corrected (time sync) since startup — clear the warning
-                WarningHolder::RemoveWarning(55, "System clock not set - scheduler start delayed until time sync");
+                // clock is valid again (time sync) — clear the warning
+                WarningHolder::RemoveWarning(55, CLOCK_WARNING_TEXT);
                 clockWarningAdded = false;
             }
             MAIN_LOOP_PHASE("scheduler");
             scheduler->ScheduleProc();
+        } else if (getFPPmode() & PLAYER_MODE) {
+            MAIN_LOOP_PHASE("clock warning");
+            UpdateClockWarning(clockWarningAdded);
         }
 
         if (pushBridgeData) {

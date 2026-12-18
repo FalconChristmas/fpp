@@ -223,6 +223,39 @@ constexpr int SM16380SH_SEQ_LEN = 32;
 // PWMChipSeq / PWMChipSeqVariant are declared in BBShiftPanel.h so the
 // manager can hold an imported profile by value.
 
+// FM6353 / ICND2153 built-in register words per color, in the latch order
+// the PRU sends them (4, 6, 8, 10, 2).  The scan count bits of the first word
+// are patched in at upload.  nullptr for every other chip.
+//   FM6353: DMD_STM32 (board707/DMD_STM32, DMD_SPWM_Driver.h conf_6353 =
+//     {0x0008, 0x1f70, 0x6707, 0x40f7, 0x0040} in latch order 2,4,6,8,10).
+//     No per-color current data is known for this chip; brightness only
+//     comes from the GCLK blanking time.
+//   ICND2153: kingdo9/rpi-rgb-led-matrix_pwm_experiment (branch
+//     icnd2153_bsparacino, SPWM_ICND2153_REGISTER_ENTRIES), captured from a
+//     64x32 1/8 scan panel.  Unlike the FM6353 this chip carries per-color
+//     current words in the second register.
+using FixedRegRow = uint16_t[5];
+static const FixedRegRow* fixedRegDefaults(int addressingMode) {
+    static const uint16_t FM6353_REGS[3][5] = {
+        { 0x0070, 0x6707, 0x40f7, 0x0040, 0x0008 },
+        { 0x0070, 0x6707, 0x40f7, 0x0040, 0x0008 },
+        { 0x0070, 0x6707, 0x40f7, 0x0040, 0x0008 },
+    };
+    static const uint16_t ICND2153_REGS[3][5] = {
+        { 0x0070, 0x7dfe, 0x4207, 0x0040, 0x0008 },
+        { 0x0070, 0x71fe, 0x4207, 0x0040, 0x0008 },
+        { 0x0070, 0x5dfe, 0x4207, 0x0040, 0x0008 },
+    };
+    switch (addressingMode) {
+    case ADDRESSING_MODE_FM6353C:
+        return FM6353_REGS;
+    case ADDRESSING_MODE_ICND2153:
+        return ICND2153_REGS;
+    default:
+        return nullptr;
+    }
+}
+
 static const PWMChipSeq* pwmChipSeqFor(int addressingMode) {
     // Scan count: every profile in the kingdo9 catalog puts (rows - 1) in the
     // low 6 bits of this register and leaves the upper 2 bits as a chip
@@ -834,6 +867,21 @@ BBShiftPanelManager::PanelParams BBShiftPanelManager::parsePanelParams(const Jso
         p.oeRowPeriodUs = 20;
     }
 
+    // FM6353 / ICND2153 GCLK pulses per row packet.  0/absent keeps the
+    // built-in 138; the firmware's pulse loop never sees a 0 because of that.
+    if (config.isMember("panelGCLKFirstPulses")) {
+        p.gclkFirstPulses = config["panelGCLKFirstPulses"].asInt();
+    }
+    if (config.isMember("panelGCLKPulses")) {
+        p.gclkPulses = config["panelGCLKPulses"].asInt();
+    }
+    if (p.gclkFirstPulses < 0 || p.gclkFirstPulses > 255) {
+        p.gclkFirstPulses = 0;
+    }
+    if (p.gclkPulses < 0 || p.gclkPulses > 255) {
+        p.gclkPulses = 0;
+    }
+
     // An imported PWM register profile (see www/co-ledPanels.php).  The UI
     // resolves a catalog entry down to its three word lists and stores them
     // here, so the config is self contained and survives a backup/restore
@@ -1046,6 +1094,8 @@ bool BBShiftPanelManager::adoptPanelParams(const PanelParams& p) {
     m_regMidClocks = p.regMidClocks;
     m_regPreClocks = p.regPreClocks;
     m_regSpacerClocks = p.regSpacerClocks;
+    m_gclkFirstPulses = p.gclkFirstPulses;
+    m_gclkPulses = p.gclkPulses;
     buildRegisterProfile(p);
     m_colorDepth = p.colorDepth;
     m_outputByRow = p.outputByRow;
@@ -2163,33 +2213,25 @@ bool BBShiftPanelManager::setupPWMRegisters() {
     // register 1 contains the number of scan lines (rows)
     uint16_t rn = ((numRows - 1) << 8) & 0x3F00;
     int curidx;
-    if (m_addressingMode == ADDRESSING_MODE_ICND2153) {
-        // ICND2153.  Same {4,6,8,10,2} latch grammar as the FM6353 below, and
-        // the same 0x0070 base for the scan register, but its own payload -
-        // from kingdo9/rpi-rgb-led-matrix_pwm_experiment (branch
-        // icnd2153_bsparacino, SPWM_ICND2153_REGISTER_ENTRIES), captured from
-        // a 64x32 1/8 scan panel.  Unlike the FM6353 this chip does carry
-        // per-color current words in register 2.
-        uint16_t r1 = 0x0070 | rn;
-        curidx = outputRegData(0, odata, r1, r1, r1, m_numOutputSlots);
-        curidx = outputRegData(curidx, odata, 0x7dfe, 0x71fe, 0x5dfe, m_numOutputSlots);
-        curidx = outputRegData(curidx, odata, 0x4207, 0x4207, 0x4207, m_numOutputSlots);
-        curidx = outputRegData(curidx, odata, 0x0040, 0x0040, 0x0040, m_numOutputSlots);
-        curidx = outputRegData(curidx, odata, 0x0008, 0x0008, 0x0008, m_numOutputSlots);
-    } else if (m_addressingMode == ADDRESSING_MODE_FM6353C) {
-        // FM6353, values from DMD_STM32 (board707/DMD_STM32,
-        // DMD_SPWM_Driver.h conf_6353 = {0x0008, 0x1f70, 0x6707, 0x40f7,
-        // 0x0040} written in latch order 2,4,6,8,10).  The latch length
-        // selects the register, so the 4,6,8,10,2 order the PRU sends
-        // (REG1..REG5) writes the same registers.  No per-color current
-        // data is known for this chip; brightness only comes from the
-        // GCLK blanking time set below.
-        uint16_t r1 = 0x0070 | rn;
-        curidx = outputRegData(0, odata, r1, r1, r1, m_numOutputSlots);
-        curidx = outputRegData(curidx, odata, 0x6707, 0x6707, 0x6707, m_numOutputSlots);
-        curidx = outputRegData(curidx, odata, 0x40f7, 0x40f7, 0x40f7, m_numOutputSlots);
-        curidx = outputRegData(curidx, odata, 0x0040, 0x0040, 0x0040, m_numOutputSlots);
-        curidx = outputRegData(curidx, odata, 0x0008, 0x0008, 0x0008, m_numOutputSlots);
+    if (const FixedRegRow* regs = fixedRegDefaults(m_addressingMode)) {
+        // FM6353 / ICND2153: five words in latch order 4, 6, 8, 10, 2 (the
+        // latch length selects the register).  An imported set replaces the
+        // built-in one whole; either way the scan count is patched into the
+        // first word, the same as the FM6373 family does for its profiles.
+        uint16_t w[3][5];
+        for (int c = 0; c < 3; c++) {
+            for (int i = 0; i < 5; i++) {
+                w[c][i] = m_haveFixedRegs ? m_fixedRegs[c][i] : regs[c][i];
+            }
+            w[c][0] = (w[c][0] & ~0x3F00) | rn;
+        }
+        curidx = 0;
+        for (int i = 0; i < 5; i++) {
+            curidx = outputRegData(curidx, odata, w[0][i], w[1][i], w[2][i], m_numOutputSlots);
+        }
+        LogDebug(VB_CHANNELOUT, "BBShiftPanel: %s registers R %04x %04x %04x %04x %04x\n",
+                 m_haveFixedRegs ? m_profName.c_str() : "built-in",
+                 w[0][0], w[0][1], w[0][2], w[0][3], w[0][4]);
     } else {
         curidx = outputRegData(0, odata, conf_6363[0] | rn, conf_6363[1] | rn, conf_6363[2] | rn, m_numOutputSlots);
 
@@ -2248,6 +2290,7 @@ bool BBShiftPanelManager::setupPWMRegisters() {
 // the built-in entry and only the word lists are replaced.
 void BBShiftPanelManager::buildRegisterProfile(const PanelParams& p) {
     m_haveProfile = false;
+    m_haveFixedRegs = false;
     m_profName.clear();
     for (int c = 0; c < 3; c++) {
         m_profWords[c].clear();
@@ -2255,11 +2298,32 @@ void BBShiftPanelManager::buildRegisterProfile(const PanelParams& p) {
     if (p.regProfile[0].empty()) {
         return;
     }
+    if (const FixedRegRow* regs = fixedRegDefaults(m_addressingMode)) {
+        // FM6353 / ICND2153: the profile is the fixed register words in
+        // upload order.  Four is what a receiving card's software shows
+        // (registers 1-4); the fifth, latch-2 word keeps its built-in value
+        // unless given.
+        size_t n = p.regProfile[0].size();
+        if (n != 4 && n != 5) {
+            LogWarn(VB_CHANNELOUT, "BBShiftPanel: a register profile for this panel type needs 4 or 5 words per color, got %d; using the built-in registers\n",
+                    (int)n);
+            return;
+        }
+        for (int c = 0; c < 3; c++) {
+            for (int i = 0; i < 5; i++) {
+                m_fixedRegs[c][i] = i < (int)n ? p.regProfile[c][i] : regs[c][i];
+            }
+        }
+        m_haveFixedRegs = true;
+        m_profName = p.regProfileName;
+        LogInfo(VB_CHANNELOUT, "BBShiftPanel: using imported register profile '%s' (%d words per color)\n",
+                m_profName.c_str(), (int)n);
+        return;
+    }
     const PWMChipSeq* base = pwmChipSeqFor(m_addressingMode);
     if (!base) {
-        // FM6353C/FM6363C drive their registers from a different code path
-        // that has no PWMChipSeq to override, and the catalog stores those
-        // two as the "fixed" payload type rather than "rgb".
+        // FM6363C drives its registers from a different code path that has
+        // no word list to override.
         LogWarn(VB_CHANNELOUT, "BBShiftPanel: a register profile was configured but this panel type does not use one; ignoring it\n");
         return;
     }
@@ -2443,8 +2507,12 @@ void BBShiftPanelManager::setupGCLKConfig() {
         // kingdo9's ICND2153 capture independently lands on 138 pulses per
         // scan, though it drives them as a half-rate waveform (one pulse per
         // two clock slots) that this GCLK program does not reproduce.
-        pwmPru->data_ram[2] = 138;
-        pwmPru->data_ram[3] = 138;
+        // Both are settable from the LED Panels page for panels that do not
+        // advance rows on 138; 0 means unset.
+        pwmPru->data_ram[2] = m_gclkFirstPulses ? m_gclkFirstPulses : 138;
+        pwmPru->data_ram[3] = m_gclkPulses ? m_gclkPulses : 138;
+        LogDebug(VB_CHANNELOUT, "BBShiftPanel: GCLK pulses first %d, each row %d\n",
+                 pwmPru->data_ram[2], pwmPru->data_ram[3]);
     } else {
         // FM6363: 74 pulses per row, first packet after a restart is 78
         // (logic analyzer capture; independently confirmed by the

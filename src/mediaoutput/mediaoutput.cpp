@@ -274,7 +274,7 @@ static std::atomic<int> volume{ 70 };
 static std::atomic<uint64_t> s_volumeRequested{ 0 };
 static std::atomic<uint64_t> s_volumeApplied{ 0 };
 #ifndef PLATFORM_OSX
-static int lastPipeWireVolume = -1;  // Track last volume to avoid redundant mute toggles (volume worker only)
+static int lastPipeWireVolume = -1;  // Last volume applied (volume worker only); -1 until the first, which always unmutes
 int getVolume() {
     return volume;
 }
@@ -383,7 +383,7 @@ static std::set<std::string> nonFppOutputSinkNames() {
     // writes); jsoncpp throws on those, and this runs at startup from
     // setVolume(), so a throw terminated fppd.  Take what can be read.
     try {
-    if (LoadJsonFromFile(path, root, JsonRoot::Object) && root.isMember("groups")) {
+    if (FileExists(path) && LoadJsonFromFile(path, root, JsonRoot::Object) && root.isMember("groups")) {
         for (const auto& grp : root["groups"]) {
             if (!grp.get("enabled", false).asBool() || !grp.isMember("members")) {
                 continue;
@@ -415,12 +415,14 @@ static std::set<std::string> nonFppOutputSinkNames() {
 
 // Whether any AES67 or Opus RTP sender is configured.  Read from the config
 // files, not the managers: the volume restore at startup can run before they
-// have loaded theirs.
+// have loaded theirs.  Usually neither file exists (feature not set up), so
+// check first: LoadJsonFromFile() LogErr's a missing file.
 static bool networkSendersConfigured() {
     for (const char* file : { "/pipewire-aes67-instances.json", "/pipewire-opus-rtp-instances.json" }) {
+        const std::string path = FPP_DIR_CONFIG(file);
         Json::Value root;
         try {
-            if (!LoadJsonFromFile(FPP_DIR_CONFIG(file), root, JsonRoot::Object) || !root.isMember("instances")) {
+            if (!FileExists(path) || !LoadJsonFromFile(path, root, JsonRoot::Object) || !root.isMember("instances")) {
                 continue;
             }
             for (const auto& inst : root["instances"]) {
@@ -618,8 +620,11 @@ static void applyVolume(int vol) {
             cmd = pwPrefix + " sh -c '" + sinkList +
                   "for s in $S; do pactl set-sink-volume $s 0%; pactl set-sink-mute $s 1; done' >/dev/null 2>&1";
             LogDebug(VB_MEDIAOUT, "Muting PipeWire output sinks: %s \n", cmd.c_str());
-        } else if (lastPipeWireVolume == 0) {
-            // Unmute and set volume together, undoing a prior 0%.
+        } else if (lastPipeWireVolume <= 0) {
+            // Unmute and set volume together, undoing a prior 0%.  Also the
+            // first volume this process applies (-1): the mute is left on the
+            // sink when an fppd that set 0 exits, and without this every later
+            // fppd played into a muted card while reporting its volume.
             cmd = pwPrefix + " sh -c '" + sinkList +
                   "for s in $S; do pactl set-sink-mute $s 0; pactl set-sink-volume $s " +
                   std::to_string(vol) + "%; done' >/dev/null 2>&1";
@@ -1340,7 +1345,7 @@ int StartMediaOutput(const std::string& filename, int msTime) {
         mediaOutputStatus.subSecondsRemaining = 0;
     }
 
-    LogWarn(VB_MEDIAOUT, "StartMediaOutput: Calling Start(%d) on mediaOutput=%p\n", msTime, out);
+    LogDebug(VB_MEDIAOUT, "StartMediaOutput: Calling Start(%d) on mediaOutput=%p\n", msTime, out);
     if (!out->Start(msTime)) {
         LogErr(VB_MEDIAOUT, "Could not start media %s\n", out->m_mediaFilename.c_str());
         WarningHolder::AddWarningTimeout(60, 30, "Could not start media " + out->m_mediaFilename);

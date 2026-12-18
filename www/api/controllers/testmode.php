@@ -24,7 +24,14 @@ require_once '../commandsocket.php';
  */
 function testMode_Get()
 {
-	return json(json_decode(SendCommand("GetTestMode")));
+	// Over HTTP, not the command socket: the socket's reply is capped at
+	// 1500 bytes, and an Output Specific test carries its output's whole
+	// config, so a long one came back cut off and read as null (off).
+	$ctx = stream_context_create(array('http' => array('method' => 'GET',
+		'timeout' => 5, 'ignore_errors' => true)));
+	$reply = @file_get_contents('http://127.0.0.1:32322/fppd/testing', false, $ctx);
+	$data = ($reply === false) ? null : json_decode($reply);
+	return json(is_object($data) && property_exists($data, 'config') ? $data->config : null);
 }
 
 /**

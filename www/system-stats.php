@@ -4,7 +4,8 @@ if (isset($_GET['cpu'])) {
     require_once 'config.php';
     require_once 'common.php';
     header('Content-Type: application/json');
-    echo json_encode(['cpu' => get_cpu_stats_raw()]);
+    // The load average rides along so the Busyness bars follow it live.
+    echo json_encode(['cpu' => get_cpu_stats_raw(), 'load' => sys_getloadavg()]);
     exit;
 }
 ?>
@@ -393,8 +394,38 @@ if (isset($_GET['cpu'])) {
         // 2 polls (~10 sec) to reach ~64% of a sustained change
         // 4 polls (~20 sec) to reach ~87%
         // 5 polls (~25 sec) to reach ~92%
+        // The cores the load average is measured against (its 100%).
+        <?php
+        $loadCores = 4; // default
+        if (file_exists('/proc/cpuinfo')) {
+            preg_match_all('/^processor/m', file_get_contents('/proc/cpuinfo'), $matches);
+            $loadCores = count($matches[0]) ?: 4;
+        }
+        ?>
+        var loadCores = <?= $loadCores ?>;
+
+        // The kernel's load average: runnable threads plus threads stuck in
+        // uninterruptible sleep, so a process wedged in a driver keeps it up
+        // with the CPU idle.  Refreshed with the CPU gauge, every 5 s.
+        function updateLoadBars(loads) {
+            if (!loads || loads.length < 3) {
+                return;
+            }
+            ['1min', '5min', '15min'].forEach(function (name, i) {
+                var load = parseFloat(loads[i]);
+                var pct = Math.min((load / loadCores) * 100, 100);
+                $('#load-' + name + '-value').text(load.toFixed(2));
+                $('#load-' + name + '-bar').css('width', pct + '%').attr('aria-valuenow', pct);
+                updateLoadColor($('#load-' + name + '-bar'), pct);
+                if (i == 0) {
+                    updateBusynessStatus(pct);
+                }
+            });
+        }
+
         function updateCpuGauge() {
             $.getJSON('system-stats.php?cpu=1', function (data) {
+                updateLoadBars(data.load);
                 var raw;
                 if (data.cpu.mac !== undefined) {
                     raw = data.cpu.mac;
@@ -447,41 +478,7 @@ if (isset($_GET['cpu'])) {
                     }
                 }
 
-                // Load Average - get from PHP
-                <?php
-                $loadavg = sys_getloadavg();
-                $cores = 4; // default
-                if (file_exists('/proc/cpuinfo')) {
-                    $cpuinfo = file_get_contents('/proc/cpuinfo');
-                    preg_match_all('/^processor/m', $cpuinfo, $matches);
-                    $cores = count($matches[0]);
-                }
-                ?>
-                var loads = [<?= implode(',', $loadavg) ?>];
-                var cores = <?= $cores ?>;
-
-                if (loads.length >= 3) {
-                    var load1 = parseFloat(loads[0]);
-                    var pct1 = Math.min((load1 / cores) * 100, 100);
-                    $('#load-1min-value').text(load1.toFixed(2));
-                    $('#load-1min-bar').css('width', pct1 + '%').attr('aria-valuenow', pct1);
-                    updateLoadColor($('#load-1min-bar'), pct1);
-                    updateBusynessStatus(pct1);
-
-                    var load5 = parseFloat(loads[1]);
-                    var pct5 = Math.min((load5 / cores) * 100, 100);
-                    $('#load-5min-value').text(load5.toFixed(2));
-                    $('#load-5min-bar').css('width', pct5 + '%').attr('aria-valuenow', pct5);
-                    updateLoadColor($('#load-5min-bar'), pct5);
-
-                    var load15 = parseFloat(loads[2]);
-                    var pct15 = Math.min((load15 / cores) * 100, 100);
-                    $('#load-15min-value').text(load15.toFixed(2));
-                    $('#load-15min-bar').css('width', pct15 + '%').attr('aria-valuenow', pct15);
-                    updateLoadColor($('#load-15min-bar'), pct15);
-                }
-
-                $('#cpu-cores').text(cores);
+                $('#cpu-cores').text(loadCores);
             });
 
 

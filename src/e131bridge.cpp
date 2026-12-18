@@ -61,6 +61,10 @@
 #include "e131bridge.h"
 #include "SysSocket.h"
 
+#ifndef PLATFORM_OSX
+#include <linux/filter.h>
+#endif
+
 #define BRIDGE_INVALID_UNIVERSE_INDEX 0xFFFFFF
 // Cached "looked it up, not configured" marker, distinct from the
 // "never looked up" state above. Internal to the universe caches.
@@ -82,11 +86,27 @@ static long long expireOffSet = 1000; // expire after 1 second
 // sending for longer than expireOffSet.
 static std::atomic<bool> sourcePriorityEnabled{false};
 
-// Source address and received length of the ArtNet packet currently being
-// handled. Set by Bridge_ReceiveArtNetData before each handler callback so
-// handlers can use them without changing the public AddArtNetOpcodeHandler
-// signature.
-static in_addr_t currentArtNetSourceIP = 0;
+// Where the packet being handled came from.  Each receive path sets it
+// before handing a packet on: ArtNet handlers read it (they get no source
+// without changing the public AddArtNetOpcodeHandler signature), and so does
+// the bridging-while-playing warning.  The protocol is set once per wakeup
+// (StartBridgeWakeup) and ip per packet, so a packet costs one store.
+// Main loop only.
+struct BridgeSource {
+    const char* protocol = ""; // a string literal
+    in_addr_t ip = 0;          // network inputs; 0 for DMX
+    // GetMonotonicTimeMS(), read by the warning the first time it needs it in
+    // a wakeup and 0 until then: on a BBB or Pi Zero, with no ARM arch timer,
+    // every clock read is a syscall, and most wakeups never warn.
+    long long nowMS = 0;
+};
+static BridgeSource currentBridgeSource;
+static inline void StartBridgeWakeup(const char* protocol) {
+    currentBridgeSource.protocol = protocol;
+    currentBridgeSource.ip = 0;
+    currentBridgeSource.nowMS = 0;
+}
+// Received length of the ArtNet packet being handled, set alongside it.
 static int currentArtNetPacketLen = 0;
 
 // The per-universe counters are bumped by the packet path, and read and reset
@@ -367,6 +387,8 @@ static std::string artnetPortWarning;
 static long long artnetFailedAt = 0;
 static constexpr long long ARTNET_RETRY_MS = 10000;
 static std::mutex artnetSocketMutex;
+// the socket's reuseport group hands all its input to it (CreateArtNetSocket)
+static bool artnetSteered = false;
 
 // Caller holds artnetSocketMutex.
 static void SetArtNetPortWarning(const std::string& msg) {
@@ -429,6 +451,12 @@ int CreateArtNetSocket(uint32_t sourceAddr, bool allowPortChange) {
     addr.sin_addr.s_addr = sourceAddr == 0 ? htonl(INADDR_ANY) : (in_addr_t)sourceAddr;
     addr.sin_port = htons(0x1936); // artnet port
     std::string warning;
+#ifndef PLATFORM_OSX
+    // Lets the per-controller Art-Net send sockets (CreateArtNetSendSocket)
+    // share this address and port.  Only sockets of this process's user can
+    // join, and each of them has to ask for it too.
+    setsockopt(artnetSockT, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable));
+#endif
     // Bind the socket to address/port
     if (bind(artnetSockT, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         std::string why = FPPstrerror(errno);
@@ -450,6 +478,21 @@ int CreateArtNetSocket(uint32_t sourceAddr, bool allowPortChange) {
         warning = "ArtNet input is off and ArtNet output is sent from another port: could not open UDP port 6454 (" + why +
                   "). Restart FPPD once the port is free.";
     }
+#ifndef PLATFORM_OSX
+    // Every unicast packet for the port comes here, never to a send socket
+    // sharing it: a reuseport group hands each packet to the member its
+    // program picks, and this one picks member 0, which is this socket - the
+    // group is created by this bind, and the socket is only closed at
+    // shutdown.  (Broadcasts go to every member; the send sockets drop theirs.)
+    struct sock_filter steer[] = { BPF_STMT(BPF_RET | BPF_K, 0) };
+    struct sock_fprog steerProg = { 1, steer };
+    if (setsockopt(artnetSockT, SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &steerProg, sizeof(steerProg)) == 0) {
+        artnetSteered = true;
+    } else {
+        LogWarn(VB_E131BRIDGE, "Could not steer ArtNet input to its socket (%s): Art-Net from the ArtNet port goes out on one shared socket\n",
+                FPPstrerror(errno));
+    }
+#endif
     artnetFailedAt = 0;
     SetArtNetPortWarning(warning);
     if (warning.empty()) {
@@ -457,6 +500,80 @@ int CreateArtNetSocket(uint32_t sourceAddr, bool allowPortChange) {
     }
     artnetSock = artnetSockT;
     return artnetSock;
+}
+
+bool ArtNetSocketOpen() {
+    return artnetSock >= 0;
+}
+
+// Whether the kernel takes the reuseport steering program the per-controller
+// send sockets depend on (Linux 4.5 and later), tried once on a throwaway
+// socket so the answer doesn't depend on whether the ArtNet socket is open yet.
+bool ArtNetSendSocketsSupported() {
+#ifdef PLATFORM_OSX
+    return false;
+#else
+    static const bool supported = []() {
+        int s = OpenSocket(AF_INET, SOCK_DGRAM, 0);
+        if (s < 0) {
+            return false;
+        }
+        int enable = 1;
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        struct sock_filter steer[] = { BPF_STMT(BPF_RET | BPF_K, 0) };
+        struct sock_fprog steerProg = { 1, steer };
+        bool ok = setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable)) == 0 &&
+                  bind(s, (struct sockaddr*)&addr, sizeof(addr)) == 0 &&
+                  setsockopt(s, SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &steerProg, sizeof(steerProg)) == 0;
+        close(s);
+        return ok;
+    }();
+    return supported;
+#endif
+}
+
+int CreateArtNetSendSocket() {
+#ifdef PLATFORM_OSX
+    return -1;
+#else
+    if (CreateArtNetSocket() < 0) {
+        return -1;
+    }
+    std::lock_guard<std::mutex> lock(artnetSocketMutex);
+    if (artnetSock < 0 || !artnetSteered) {
+        // without the steering, a send socket could be handed input meant
+        // for the bridge
+        return -1;
+    }
+    struct sockaddr_in addr;
+    socklen_t len = sizeof(addr);
+    if (getsockname(artnetSock, (struct sockaddr*)&addr, &len) != 0) {
+        return -1;
+    }
+    int s = OpenSocket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) {
+        return -1;
+    }
+    int enable = 1;
+    setsockopt(s, SOL_SOCKET, SO_NO_CHECK, (void*)&enable, sizeof enable);
+    // Drop whatever is delivered here: broadcasts reach every socket on the
+    // port, and nothing reads this one.
+    struct sock_filter dropAll[] = { BPF_STMT(BPF_RET | BPF_K, 0) };
+    struct sock_fprog dropProg = { 1, dropAll };
+    // Bound, not connect()ed: a connected socket outranks the group for
+    // packets from its peer and would take that controller's replies.
+    if (setsockopt(s, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable)) != 0 ||
+        setsockopt(s, SOL_SOCKET, SO_ATTACH_FILTER, &dropProg, sizeof(dropProg)) != 0 ||
+        bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+        LogDebug(VB_E131BRIDGE, "Could not open an ArtNet send socket: %s\n", FPPstrerror(errno));
+        close(s);
+        return -1;
+    }
+    return s;
+#endif
 }
 
 void ResetArtNetSocketFailure() {
@@ -625,13 +742,71 @@ bool LoadInputUniversesFromFile(void) {
 // returning to the epoll loop.
 static std::vector<std::pair<uint32_t, uint32_t>> pendingBridgeRanges;
 
+// "Received <protocol> data from <sender> while a sequence is running;
+// ignored", while Bridge Data Priority is "Warn If Sequence Running" (which
+// also drops the data; the warning-11 help page explains the setting).  One
+// warning, naming the first sender: another sender while it stands changes
+// it, once, to "... from <sender> and others ...", so a flood of senders
+// can't add warnings.  Refreshed at most once a second, and gone 60s after
+// the data stops.  Main loop only.
+static struct {
+    BridgeSource first;
+    bool others = false;
+    std::string message;    // as raised, to take it down when it changes; empty until then
+    long long raisedAt = 0; // GetMonotonicTimeMS()
+} bridgeDuringSequence;
+
+static void WarnBridgeDataDuringSequence() {
+    BridgeSource& src = currentBridgeSource;
+    if (src.nowMS == 0) {
+        src.nowMS = GetMonotonicTimeMS();
+    }
+    auto& w = bridgeDuringSequence;
+    long long now = src.nowMS;
+    // The monotonic clock starts at boot, so raisedAt = 0 alone would make a
+    // warning look raised in the first minute of uptime: check the message.
+    bool standing = !w.message.empty() && now - w.raisedAt <= 60 * 1000LL;
+    bool sameSender = !strcmp(src.protocol, w.first.protocol) && src.ip == w.first.ip;
+    if (standing && (sameSender || w.others)) {
+        if (now - w.raisedAt >= 1000) {
+            w.raisedAt = now;
+            WarningHolder::AddWarningTimeout(60, 11, w.message);
+        }
+        return;
+    }
+    if (standing) {
+        w.others = true;
+        WarningHolder::RemoveWarning(11, w.message);
+    } else {
+        w.first = src;
+        w.others = false;
+    }
+    std::string from;
+    if (strcmp(w.first.protocol, "DMX")) {
+        char abuf[INET_ADDRSTRLEN] = { 0 };
+        struct in_addr a;
+        a.s_addr = w.first.ip;
+        inet_ntop(AF_INET, &a, abuf, sizeof(abuf));
+        from = std::string(" from ") + abuf;
+    }
+    w.message = std::string("Received ") + w.first.protocol + " data" + from +
+                (w.others ? " and others" : "") + " while a sequence is running; ignored";
+    w.raisedAt = now;
+    LogDebug(VB_E131BRIDGE, "%s\n", w.message.c_str());
+    // id 11: www/warnings-definitions.json, www/help/warning-helpers/warning-11.md
+    WarningHolder::AddWarningTimeout(60, 11, w.message);
+}
+
 inline void SetBridgeData(uint8_t* data, int startChannel, int len, long long packetTime) {
     last_packet_time = packetTime;
     // Every received packet.  Only status reads it ("bridging"), and nothing
     // is published through it, so it needs no barriers.
     bridgeDataReceived.store(true, std::memory_order_relaxed);
-    if (sequence->WriteBridgeData(data, startChannel, len)) {
+    bool warnDue = false;
+    if (sequence->WriteBridgeData(data, startChannel, len, warnDue)) {
         pendingBridgeRanges.emplace_back(startChannel, len);
+    } else if (warnDue) {
+        WarnBridgeDataDuringSequence();
     }
 }
 inline void CommitBridgeData() {
@@ -699,10 +874,12 @@ bool Bridge_ReceiveE131Data(void) {
     //	LogExcess(VB_E131BRIDGE, "Bridge_ReceiveData()\n");
     bool sync = false;
     long long packetTime = GetTimeMS();
+    StartBridgeWakeup("E1.31");
     int msgcnt = recvmmsg(bridgeSock, msgs, MAX_MSG, MSG_DONTWAIT, nullptr);
     int batches = 1;
     while (msgcnt > 0) {
         for (int x = 0; x < msgcnt; x++) {
+            currentBridgeSource.ip = inAddress[x].sin_addr.s_addr;
             sync |= Bridge_StoreData((uint8_t*)buffers[x], packetTime, msgs[x].msg_len);
         }
         msgcnt = ++batches > MAX_BATCHES_PER_WAKEUP ? 0 : recvmmsg(bridgeSock, msgs, MAX_MSG, MSG_DONTWAIT, nullptr);
@@ -716,8 +893,10 @@ bool Bridge_ReceiveDDPData(void) {
     int batches = 1;
     bool sync = false;
     long long packetTime = GetTimeMS();
+    StartBridgeWakeup("DDP");
     while (msgcnt > 0) {
         for (int x = 0; x < msgcnt; x++) {
+            currentBridgeSource.ip = inAddress[x].sin_addr.s_addr;
             sync |= Bridge_StoreDDPData((uint8_t*)buffers[x], packetTime, msgs[x].msg_len);
         }
         msgcnt = ++batches > MAX_BATCHES_PER_WAKEUP ? 0 : recvmmsg(ddpSock, msgs, MAX_MSG, MSG_DONTWAIT, nullptr);
@@ -730,6 +909,7 @@ bool Bridge_ReceiveArtNetData(void) {
     int batches = 1;
     bool sync = false;
     long long packetTime = GetTimeMS();
+    StartBridgeWakeup("ArtNet");
     while (msgcnt > 0) {
         for (int x = 0; x < msgcnt; x++) {
             uint8_t* bridgeBuffer = (uint8_t*)buffers[x];
@@ -745,7 +925,7 @@ bool Bridge_ReceiveArtNetData(void) {
             int opCode = (bridgeBuffer[9] << 8) | bridgeBuffer[8];
             auto cb = ArtNetOpcodeHandlers.find(opCode);
             if (cb != ArtNetOpcodeHandlers.end()) {
-                currentArtNetSourceIP = inAddress[x].sin_addr.s_addr;
+                currentBridgeSource.ip = inAddress[x].sin_addr.s_addr;
                 currentArtNetPacketLen = msgs[x].msg_len;
                 sync |= cb->second(bridgeBuffer, packetTime);
             }
@@ -1049,7 +1229,7 @@ bool Bridge_StoreArtNetData(uint8_t* bridgeBuffer, long long packetTime) {
                 // and use a constant priority so all sources tie. The helper
                 // then reduces to first-source-wins with timeout failover.
                 uint8_t sourceId[16] = {};
-                memcpy(sourceId, &currentArtNetSourceIP, sizeof(currentArtNetSourceIP));
+                memcpy(sourceId, &currentBridgeSource.ip, sizeof(currentBridgeSource.ip));
                 if (!EvaluateSource(InputUniverses[universeIndex], sourceId,
                                     100, sourceJustSwitched)) {
                     return false;
@@ -1631,6 +1811,7 @@ static void BridgeReloadDMXInputs() {
                                 uint8_t buffer[513] = { 0, 0, 0, 0 };
                                 int sz = read(i, buffer, sizeof(buffer));
                                 long long commitTime = 0;
+                                StartBridgeWakeup("DMX");
                                 while (sz > 0) {
                                     uint64_t ts = GetMonotonicTimeMicros(); // DMX break detection: an interval
                                     uint64_t diff = ts - entry->lastTimestamp;

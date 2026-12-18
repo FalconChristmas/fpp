@@ -44,8 +44,12 @@ private:
         unsigned char m_lastState = 0;
     };
 
+    // the byte the 8 pins latch for this frame's channels
+    unsigned char PinByte(unsigned char* channelData);
+
     int m_deviceID;
     PCF8574Port m_ports[8];
-    unsigned char m_pinOrderingInvert;
+    unsigned char m_pinOrderingInvert = 0;
+    // what the chip holds; Init() writes the all-off byte, so it is never a guess
     unsigned char m_lastVal = 0xFF;
 };

@@ -43,6 +43,13 @@ public:
     // what sequenceNumber becomes once the prepared frame is sent (FrameSent())
     char pendingSequenceNumber = 1;
     bool sequencePending = false;
+    // send an ArtSync broadcast after each frame; set from the universes
+    // output's "artNetSync" (off unless the user turns it on)
+    bool sendSync = false;
+    // unicast from the ArtNet port (type 3) goes out on a socket of its own
+    // per controller, bound to the ArtNet port (CreateArtNetSendSocket), and
+    // is paced like any unicast; set by UDPOutput where that is supported
+    bool perDestSocket = false;
 
     sockaddr_in anAddress;
 

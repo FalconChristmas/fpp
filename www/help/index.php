@@ -39,11 +39,12 @@
             <li><b>Next</b> (<code>NextPlaylistEntry()</code> via <code>Next Playlist Item</code>) — Jumps to next entry.</li>
             <li><b>Stop Gracefully</b> (<code>StopGracefully()</code>) — Lets the current sequence finish, then stops.</li>
             <li><b>Stop After Loop</b> (<code>StopGracefullyAfterLoop()</code>) — Finishes the current Main Playlist loop, then stops (honors Lead Out).</li>
+            <li>While a playlist is stopping (either of the two buttons above), <b>Next</b> still works: with <b>Stop Gracefully</b> it ends the current entry and goes on to the Lead Out; with <b>Stop After Loop</b> it steps through the loop as usual, then to the Lead Out. In the Lead Out, <b>Previous</b> and <b>Next</b> step through it and stay within it.</li>
             <li><b>Stop Now</b> (red, <code>StopNow()</code>) — Stops immediately.</li>
         </ul>
     </li>
     <li><b>Time and Progress</b> — <b>Elapsed</b> (<code>#txtTimePlayed</code>) and <b>Remaining</b> (<code>#txtTimeRemaining</code>) with a linear progress bar (<code>#progressBar</code>) and percentage. Updates each status poll.</li>
-    <li><b>Volume (Player)</b> — <b>Volume</b> number (<code>#volume</code>) with the same slider / mixer controls as Remote. The slider’s title reminds you the scale is perceptual (cubic): 70 ≈ −9 dB and 50 ≈ −18 dB; per-output trim lives in PipeWire Audio Groups.</li>
+    <li><b>Volume (Player)</b> — <b>Volume</b> number (<code>#volume</code>) with the same slider / mixer controls as Remote. The scale is perceptual (cubic), so the number is not a percentage of amplitude: 70 ≈ −9 dB and 50 ≈ −18 dB (the slider’s tooltip repeats this, and hides while you move the slider so the number stays in view). Per-output trim lives in the PipeWire Audio Groups settings and multiplies with this.</li>
     <li><b>Playlist Details</b> (<code>playlistDetails.php</code> included) — Expandable table of the selected playlist’s entries: sequence/media names, durations, and status (playing, next, etc.). Clicking a row selects it (<code>playlistSelectedEntry</code>). Rows marked with <b>*</b> are deprecated and will be auto-upgraded next time you edit (note in <code>#deprecationWarning</code>).</li>
     <li><b>Verbose Playlist Item Details</b> / <b>Playlist Auto Scroll</b> (checkboxes via <code>PrintSetting</code>) — Verbose shows more per-entry detail; Auto Scroll keeps the playing entry visible.</li>
 </ul>

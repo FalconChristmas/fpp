@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fnmatch.h>
@@ -26,6 +27,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
@@ -48,9 +50,10 @@
 class FPPeffect {
 public:
     FPPeffect() :
-        fp(nullptr),
-        currentFrame(0) {}
+        fp(nullptr) {}
     ~FPPeffect() {
+        if (lastFrame)
+            delete lastFrame;
         if (fp)
             delete fp;
     }
@@ -59,7 +62,22 @@ public:
     FSEQFile* fp;
     int loop;
     int background;
-    uint32_t currentFrame;
+
+    // An effect keeps its own clock, so it plays at its file's frame rate
+    // rather than one file frame per output frame: the output thread runs at
+    // the playing sequence's rate, and an effect at a different rate used to
+    // play at that one instead (a 50 ms effect over a 25 ms sequence ran
+    // twice as fast). elapsedUs is how far into the file the effect is; it
+    // advances only while the effect is drawn, so a background effect
+    // paused by pauseBackgroundEffects resumes where it was.
+    long long stepUs = 50000;
+    long long elapsedUs = 0;
+    long long lastDrawnUs = 0; // 0: not drawn since it (re)started or was paused
+
+    // The frame last read, kept for the output frames that show it again
+    // when the effect is slower than the output.
+    FSEQFile::FrameData* lastFrame = nullptr;
+    uint32_t lastFrameNum = 0;
 };
 
 static int effectCount = 0;
@@ -202,9 +220,11 @@ int StartEffect(FSEQFile* fseq, const std::string& effectName, int loop, bool bg
         return -1;
     }
     int effectID = -1;
-    int frameTime = 50;
+    int frameTime = fseq->getStepTime();
+    if (frameTime <= 0) {
+        frameTime = 50;
+    }
 
-    frameTime = fseq->getStepTime();
     effectID = GetNextEffectID();
 
     if (effectID < 0) {
@@ -218,6 +238,7 @@ int StartEffect(FSEQFile* fseq, const std::string& effectName, int loop, bool bg
     effects[effectID]->fp = fseq;
     effects[effectID]->loop = loop;
     effects[effectID]->background = bg;
+    effects[effectID]->stepUs = frameTime * 1000LL;
     BringEffectToFront(effectID);
 
     effectCount++;
@@ -226,9 +247,11 @@ int StartEffect(FSEQFile* fseq, const std::string& effectName, int loop, bool bg
 
     StartChannelOutputThread();
 
-    if (!sequence->IsSequenceRunning() && tmpec == 1) {
-        // first effect running, no sequence running, set the refresh rate
-        // to the rate of the effect
+    if (!sequence->IsSequenceRunning() &&
+        (tmpec == 1 || frameTime < 1000.0f / GetChannelOutputRefreshRate())) {
+        // No sequence running: output at the rate of the fastest effect, so
+        // none of them has frames dropped. Each plays at its own rate either
+        // way (see OverlayEffect()); this only sets how often they're sampled.
         SetChannelOutputRefreshRate(1000.0f / frameTime);
     }
 
@@ -392,7 +415,7 @@ int StopEffect(int effectID) {
  * Restart a single effect in place, i.e. jump it back to frame 0 without
  * closing and reopening the underlying FSEQFile. This reuses the exact same
  * mechanism OverlayEffect() already uses to wrap a looping effect back to
- * the start (effects.cpp: e->currentFrame = 0), so it needs no new file
+ * the start (its clock goes back to zero), so it needs no new file
  * open, no new read-ahead thread, and no teardown of the one already
  * running - unlike a stop+start, it can't add to the concurrent-thread
  * pressure that caused the crashes in issue #2815.
@@ -410,7 +433,8 @@ int RestartEffect(int effectID, const std::string& effectName) {
         return 0;
     }
 
-    effects[effectID]->currentFrame = 0;
+    effects[effectID]->elapsedUs = 0;
+    effects[effectID]->lastDrawnUs = 0;
     BringEffectToFront(effectID);
     return 1;
 }
@@ -446,15 +470,46 @@ int OverlayEffect(int effectID, char* channelData) {
     }
 
     e = effects[effectID];
-    FSEQFile::FrameData* d = e->fp->getFrame(e->currentFrame);
-    if (d == nullptr && e->loop) {
-        e->currentFrame = 0;
-        d = e->fp->getFrame(e->currentFrame);
+
+    long long now = GetMonotonicTimeMicros();
+    if (e->lastDrawnUs) {
+        e->elapsedUs += now - e->lastDrawnUs;
     }
-    e->currentFrame++;
+    e->lastDrawnUs = now;
+
+    // Which file frame is showing now. The output samples the effect every
+    // output period, and wakes a little early or late each time; a frame
+    // boundary that fell right where a sample does would show a frame twice
+    // or skip one at random (at equal rates, nearly every frame). The
+    // samples land on multiples of gcd(output period, step) into a frame, so
+    // shifting the boundaries half that puts them as far from any sample as
+    // can be: at equal rates, half a frame either way.
+    long long periodUs = std::lround(1000000.0 / GetChannelOutputRefreshRate());
+    long long offsetUs = periodUs > 0 ? std::gcd(periodUs, e->stepUs) / 2 : 0;
+    long long frame = (e->elapsedUs + offsetUs) / e->stepUs;
+
+    uint32_t numFrames = e->fp->getNumFrames();
+    if (frame >= numFrames && e->loop && numFrames) {
+        long long loops = frame / numFrames;
+        frame -= loops * numFrames;
+        e->elapsedUs -= loops * numFrames * e->stepUs;
+    }
+
+    FSEQFile::FrameData* d = nullptr;
+    if (frame < numFrames) {
+        if (e->lastFrame && e->lastFrameNum == frame) {
+            d = e->lastFrame;
+        } else {
+            d = e->fp->getFrame(frame);
+            if (d) {
+                delete e->lastFrame;
+                e->lastFrame = d;
+                e->lastFrameNum = frame;
+            }
+        }
+    }
     if (d) {
         d->readFrame((uint8_t*)channelData, FPPD_MAX_CHANNELS);
-        delete d;
         return 1;
     } else {
         StopEffectHelper(effectID);
@@ -508,6 +563,9 @@ int OverlayEffects(char* channelData) {
             if ((!skipBackground) ||
                 (skipBackground && (!effects[id]->background))) {
                 dataRead |= OverlayEffect(id, channelData);
+            } else {
+                // paused: its clock stops until it's drawn again
+                effects[id]->lastDrawnUs = 0;
             }
         }
     }

@@ -751,6 +751,7 @@ void DPIPixelsOutput::OverlayTestData(unsigned char* channelData, int cycleNum, 
     m_testCycle = cycleNum;
     m_testType = testType;
     m_testPercent = percentOfCycle;
+    m_testPorts.set(config);
 
     // We won't overlay the data here because we could have multiple strings
     // pointing at the same channel range so a per-port test cannot
@@ -853,7 +854,8 @@ void DPIPixelsOutput::PrepData(unsigned char* channelData) {
         if (x < pixelStrings.size()) {
             ps = pixelStrings[x];
             uint32_t newLen = 0;
-            outputBuffers[x] = tester
+            // a port the test is not limited to sends its normal data
+            outputBuffers[x] = (tester && m_testPorts.includes(ps->m_portNumber))
                                    ? tester->createTestData(ps, m_testCycle, m_testPercent, channelData, newLen)
                                    : ps->prepareOutput(channelData);
         } else {

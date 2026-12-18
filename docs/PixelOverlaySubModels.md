@@ -29,12 +29,17 @@ carries submodels: `model-overlays.json` has zero `Sub` entries, while a real
 
 1. **FPP owns a new digested file**, `config/xlights-submodels.json`, in the
    same spirit as `model-overlays.json`. It is the contract.
-2. **A bridge converter** (`scripts/genXlightsSubmodels.php`) parses an
-   uploaded `xlights_rgbeffects.xml` plus `model-overlays.json` and writes
-   `xlights-submodels.json`. This runs *off the daemon* (PHP / CLI), so the
-   multi-MB XML is never parsed by `fppd`. Long term this conversion moves
-   into xLights FPP Connect (see `xLights-SubModel-Export-Spec.md`); the
-   converter is the bridge until then.
+2. **xLights FPP Connect writes it.** From xLights 2026.18, an FPP Connect
+   upload with Models set to *All* or *Local* also sends
+   `xlights-submodels.json` and `xlights-modelgroups.json` (FPP 10+), so
+   nothing has to run on the player. The format is in
+   `xLights-SubModel-Export-Spec.md`.
+   **Fallback converter** (`scripts/genXlightsSubmodels.php`), for older
+   xLights or Models set to *None*: parses an uploaded `xlights_rgbeffects.xml`
+   plus `model-overlays.json` and writes `xlights-submodels.json`. It runs *off
+   the daemon* (PHP / CLI), so the multi-MB XML is never parsed by `fppd`. It
+   defaults to `config/xlights_rgbeffects.xml`; an uploaded file is in
+   `upload/`, so pass its path as the first argument.
 3. **Submodels are first-class `PixelOverlayModel`s** of `Type:"Sub"`, resolved
    by name through the single existing chokepoint
    `PixelOverlayManager::getModelLocked()`. Because every overlay command
@@ -139,11 +144,11 @@ reload (loadModelMap):clears models, modelNames, subModelConfigs, and the
 - **Phase 1 (this work, FPP side):** schema, bridge converter, grid-mode Sub,
   lazy load, `api/models?submodels=true` discovery, UI grouping. Works today
   with a raw `rgbeffects.xml` a user uploads.
-- **Phase 2 (xLights side):** xLights FPP Connect emits
-  `xlights-submodels.json` directly during upload, so the conversion happens on
-  the desktop and `fppd` only ever consumes the digested file. See
-  `xLights-SubModel-Export-Spec.md` for the spec handed to the xLights
-  developers.
+- **Phase 2 (xLights side, done in xLights 2026.18):** xLights FPP Connect
+  emits `xlights-submodels.json` and `xlights-modelgroups.json` directly during
+  upload, so the conversion happens on the desktop and `fppd` only ever
+  consumes the digested files. See `xLights-SubModel-Export-Spec.md` for the
+  format.
 
 ## Model groups (Tier B, Default world-position layout)
 
@@ -154,7 +159,9 @@ the same grid-scatter machinery.
 
 A group is rendered as a **combined "channel grid" buffer**:
 
-- The bridge converter `scripts/genXlightsModelGroups.php` resolves each group's
+- xLights FPP Connect (2026.18+) builds each group's grid from the buffer it
+  renders into and uploads `xlights-modelgroups.json`. For older xLights, the
+  fallback converter `scripts/genXlightsModelGroups.php` resolves each group's
   members (submodels, plain models, and nested groups) to their absolute
   channels, looks up each member pixel's **real-world coordinate** from
   `virtualdisplaymap`, and bins those pixels by world position into a 2D buffer.
@@ -201,6 +208,19 @@ every overlay command exactly like submodels and top-level models.
   ]
 }
 ```
+
+### Group list and channel ranges
+
+`GET /api/models?groups=true` lists the groups in the index (`Name`,
+`DisplayName`, `MemberCount`; polar entries left out), loading the index if
+need be without materializing any group.
+
+`GET /api/models/{name}/channels` returns the channels a group (or a channel
+model) lights, as merged 1-based ranges in channel order. It reads the group
+from the lazy index without materializing it. Each member pixel takes its own
+model's node width, at most 3: an RGBW member's white channel is left out, as
+group effects do, and a single colour member gets its one channel, where group
+effects write 3. The Display Testing page uses both for Group Name.
 
 ### Group limitations (Phase 1)
 

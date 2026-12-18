@@ -50,6 +50,7 @@
 
 <h4>Extra topics shown on this page</h4>
 <ul>
+    <li><b>Tethering / Access Point</b> (when supported) — Turns this FPP into its own WiFi network for field configuration. It creates an SSID/passphrase and assigns addresses to clients; the tethered interface should not also have a separate Gateway beyond the tether subnet. <b>Tethering Mode</b> chooses when: <b>Enabled</b> always runs the access point, <b>Disabled</b> never does, and <b>If no connection</b> (the default) starts it only when FPP has no network at all — no address on any interface and no cable plugged in — and its WiFi network, if one is set up, didn't connect. In that last mode FPP keeps looking for the WiFi network while the access point is up, about once a minute, without dropping the access point to look. When the network is back in range (a router that took longer to start than the player, or that restarted) FPP leaves the access point and joins it. It doesn't switch while a phone or other device is connected to the access point, and if joining fails (a changed password, say) it goes back to the access point and waits longer before each new try, up to 30 minutes.</li>
     <li><b>Advanced Interface knobs</b> — Routing metrics, IP forwarding/NAT, and DHCP server settings appear under Advanced when the UI level permits. Leave them at defaults unless your network design requires them; they control packet forwarding between interfaces and whether this FPP hands out addresses to other devices.</li>
 </ul>
 

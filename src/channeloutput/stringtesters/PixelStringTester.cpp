@@ -49,3 +49,37 @@ PixelStringTester* PixelStringTester::getPixelStringTester(int i) {
     }
     return nullptr;
 }
+
+void PixelStringTestPorts::set(const Json::Value& config) {
+    if (!config.isObject() || !config.isMember("ports") || !config["ports"].isArray()) {
+        m_all = true;
+        return;
+    }
+    // An array, even an empty one, is the exact set: an empty array lights no
+    // port rather than falling back to all of them.
+    m_all = false;
+    const Json::Value& ports = config["ports"];
+    std::fill(m_ports.begin(), m_ports.end(), false);
+    for (Json::ArrayIndex i = 0; i < ports.size(); ++i) {
+        int p = -1;
+        if (ports[i].isIntegral()) {
+            p = ports[i].asInt();
+        } else if (ports[i].isString()) {
+            // API callers may send ["0","4"]; a bad string is just skipped
+            const std::string str = ports[i].asString();
+            char* end = nullptr;
+            long v = strtol(str.c_str(), &end, 10);
+            if (!str.empty() && end && *end == 0) {
+                p = (int)v;
+            }
+        }
+        // ports beyond any real driver's count are ignored, so a bad value
+        // cannot make this allocate without bound
+        if (p >= 0 && p < 4096) {
+            if (p >= (int)m_ports.size()) {
+                m_ports.resize(p + 1, false);
+            }
+            m_ports[p] = true;
+        }
+    }
+}

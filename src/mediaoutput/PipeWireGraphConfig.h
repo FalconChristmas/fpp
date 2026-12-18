@@ -39,3 +39,43 @@
 // so it says fed and lets the pipeline try, which is what every release before
 // this one did unconditionally.
 bool PipeWireGraphFeedsNode(const std::string& nodeName);
+
+// Buffers a pipewiresrc that captures a node of FPP's graph asks for.
+//
+// A live pipewiresrc holds every buffer until the pipeline clock reaches its
+// graph timestamp plus an offset that GstBaseSrc takes once, from the age of
+// the first buffer it dequeues.  If that first buffer is already stale -- the
+// streaming thread was still negotiating caps or allocation while PipeWire
+// filled the pool -- the source then runs that far behind the graph for the
+// life of the pipeline, and every graph cycle that arrives while all the
+// buffers are taken is dropped.  It never catches up; only a restart clears it.
+//
+// The pool is what absorbs that offset, so it decides whether a slow start is
+// harmless or a permanent dropout.  Measured against a 1024-sample graph with
+// the first dequeue held back:
+//
+//   min-buffers   first buffer   cycles lost over 15 s
+//        2            30 ms          1
+//        2            80 ms        159   (6.8 s of audio)
+//        2           200 ms         72   (12.3 s)
+//       16            80 ms          0
+//       16           200 ms          0
+//
+// It does not add latency: a buffer waits in the pool only while the source is
+// behind.  The AES67 sender reached the same number for its own reasons (see
+// AES67Config::sourceMinBuffers).
+constexpr int PIPEWIRESRC_MIN_BUFFERS = 16;
+
+// Shortest buffer to hand a pipewiresink that plays network audio into FPP's
+// graph.
+//
+// pipewiresink copies every incoming buffer into one of only 8 pool buffers
+// and blocks when they are all queued.  The graph takes one quantum per cycle
+// from whatever is queued, so 8 buffers have to hold more than a quantum or the
+// node underruns every cycle.  Straight out of an RTP depayloader they are one
+// packet each, and at AES67's default 1 ms that is 8 ms against a 23 ms quantum
+// (1024 at 44.1 kHz): measured 469 underruns in 15 s, against 1 once the audio
+// is re-blocked to this size.  4 ms packets got away with it at that quantum
+// but not at the 2048 maximum the graph allows, where 4 and 5 ms blocks
+// underran ~12 times a second and 10 ms still ran clean.
+constexpr int PIPEWIRESINK_MIN_BLOCK_MS = 10;

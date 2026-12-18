@@ -372,8 +372,11 @@ PixelOverlayModel::PixelOverlayModel(const Json::Value& c) :
         }
         int64_t h = (int64_t)strings * sps;
         height = (h < 1 || h > INT_MAX) ? 1 : (int)h;
+        // Round up: strings needn't be the same length (350 + 375 nodes on
+        // two strings), and truncating dropped the last nodes of the model.
+        // The spare cells of the last row/column are switched off below.
         width = channelCount / channelsPerNode;
-        width /= height;
+        width = (width + height - 1) / height;
         if (width == 0) {
             width = 1;
         }
@@ -587,11 +590,20 @@ PixelOverlayModel::PixelOverlayModel(const Json::Value& c) :
     // numbers come straight from the config and can address well past it.
     // Every setData()/doOverlay() indexes channelData through channelMap, so
     // enforce the bound once here rather than at each use.
+    // A grid model whose node count doesn't divide evenly by its strings is
+    // rounded up, so its spare cells land here too; those are expected and
+    // not worth a warning.
     int outOfRange = 0;
     for (auto& ch : channelMap) {
         if (ch != FPPD_OFF_CHANNEL && ch >= (uint32_t)channelCount) {
             ch = FPPD_OFF_CHANNEL;
             outOfRange++;
+        }
+    }
+    if (outOfRange && type == "Channel" && orientation != "C" && orientation != "custom") {
+        int64_t padding = ((int64_t)width * height - channelCount / channelsPerNode) * std::min(channelsPerNode, bytesPerPixel);
+        if (outOfRange <= padding) {
+            outOfRange = 0;
         }
     }
     if (outOfRange) {

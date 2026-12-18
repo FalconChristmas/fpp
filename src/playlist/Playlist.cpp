@@ -100,6 +100,21 @@ PlaylistRef::operator bool() const {
 // walk containers.  Torn reads are accepted.
 // ──────────────────────────────────────────────────────────────────────────
 namespace {
+// A playlist file's "random" field, as the UI and older files write it: a
+// number, a bool, or a number in a string. Anything else is 0 (in order).
+int PlaylistRandomSetting(const Json::Value& v) {
+    if (v.isNumeric()) {
+        return v.asInt();
+    }
+    if (v.isBool()) {
+        return v.asBool() ? 1 : 0;
+    }
+    if (v.isString()) {
+        return std::atoi(v.asString().c_str());
+    }
+    return 0;
+}
+
 struct CrashSnapshot {
     char playlistName[128];
     char section[24];
@@ -569,13 +584,7 @@ int Playlist::Load(Json::Value& config) {
             leadOutRows.assign(config["leadOut"].size(), -1);
 
         if (config.isMember("random")) {
-            if (config["random"].isNumeric()) {
-                random = config["random"].asInt();
-            } else if (config["random"].isBool() && config["random"].asBool()) {
-                random = 1;
-            } else if (config["random"].isString()) {
-                random = std::atoi(config["random"].asString().c_str());
-            }
+            random = PlaylistRandomSetting(config["random"]);
         }
     } catch (const std::exception& ex) {
         std::string warn = "Playlist " + (name.empty() ? m_filename : name) + " is invalid: " + ex.what();
@@ -720,6 +729,108 @@ std::string sanitizeMediaName(std::string mediaName) {
 }
 
 /*
+ * The one-entry playlist a bare sequence or media name plays (Start/Insert
+ * Playlist accept those as well as saved playlists), into root, and the
+ * file it plays into *path.  False for any other name: a saved playlist.
+ * warn reports an fseq whose media can't be found; the prepare-ahead for an
+ * insert passes false and leaves that to the load when the insert starts.
+ */
+static bool GeneratedPlaylistJSON(const std::string& tmpFilename, Json::Value& root, std::string* path, bool warn) {
+    if (endsWith(tmpFilename, ".fseq")) {
+        std::string seqFile = FPP_DIR_SEQUENCE("/" + tmpFilename);
+        if (path)
+            *path = seqFile;
+
+        root["name"] = tmpFilename;
+        root["repeat"] = 0;
+        root["loopCount"] = 0;
+
+        std::string mediaName;
+        FSEQFile* src = FSEQFile::openFSEQFile(seqFile);
+        if (src && !src->getVariableHeaders().empty()) {
+            for (auto& head : src->getVariableHeaders()) {
+                if ((head.code[0] == 'm') && (head.code[1] == 'f')) {
+                    const auto& data = head.getData();
+                    if (data.empty()) {
+                        continue;
+                    }
+                    const char* d = (const char*)data.data();
+                    size_t len = strnlen(d, data.size());
+                    if (len == 0) {
+                        continue;
+                    }
+                    std::string raw(d, len);
+                    size_t pos = raw.find_last_of("/\\");
+                    if (pos == std::string::npos) {
+                        mediaName = raw;
+                    } else {
+                        mediaName = raw.substr(pos + 1);
+                    }
+                    std::string tmpMedia = sanitizeMediaName(mediaName);
+                    if (tmpMedia == "" && warn) {
+                        std::string w = "fseq \"" + tmpFilename + "\" lists a media file of \"" + mediaName + "\" but it can not be found";
+
+                        WarningHolder::AddWarningTimeout(60, 24, w);
+                        LogDebug(VB_PLAYLIST, "%s\n", w.c_str());
+                    }
+                    // Set the Media to the correct name
+                    mediaName = tmpMedia;
+                }
+            }
+        }
+
+        if (src)
+            delete src;
+
+        Json::Value mp(Json::arrayValue);
+        Json::Value pe;
+        if (mediaName.empty()) {
+            pe["type"] = "sequence";
+            LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s\n", tmpFilename.c_str());
+        } else {
+            pe["type"] = "both";
+            pe["mediaName"] = mediaName;
+            LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s/%s\n", tmpFilename.c_str(), mediaName.c_str());
+        }
+
+        pe["enabled"] = 1;
+        pe["playOnce"] = 0;
+        pe["sequenceName"] = tmpFilename;
+        pe["videoOut"] = "--Default--";
+
+        mp.append(pe);
+        root["mainPlaylist"] = mp;
+        return true;
+    }
+
+    std::string ext = GetFileExtension(tmpFilename);
+    if (IsExtensionAudio(ext) || IsExtensionVideo(ext)) {
+        if (path)
+            *path = IsExtensionAudio(ext) ? FPP_DIR_MUSIC("/" + tmpFilename) : FPP_DIR_VIDEO("/" + tmpFilename);
+
+        root["name"] = tmpFilename;
+        root["repeat"] = 0;
+        root["loopCount"] = 0;
+
+        Json::Value mp(Json::arrayValue);
+        Json::Value pe;
+
+        pe["type"] = "media";
+        pe["mediaName"] = tmpFilename;
+
+        LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s\n", tmpFilename.c_str());
+
+        pe["enabled"] = 1;
+        pe["playOnce"] = 0;
+        pe["videoOut"] = "--Default--";
+        mp.append(pe);
+        root["mainPlaylist"] = mp;
+        return true;
+    }
+    return false;
+}
+
+/*
  *
  */
 int Playlist::Load(const std::string& filename) {
@@ -740,104 +851,12 @@ int Playlist::Load(const std::string& filename) {
 
         // Whether this load synthesizes a one-entry playlist from a bare
         // media file rather than loading a saved .json playlist.  Captured
-        // here from the branch taken (a saved playlist could itself be named
-        // "something.fseq", so the filename alone cannot decide below).
-        bool generated = false;
-        if (endsWith(tmpFilename, ".fseq")) {
-            generated = true;
-            m_filename = FPP_DIR_SEQUENCE("/" + tmpFilename);
-
-            root["name"] = tmpFilename;
-            root["repeat"] = 0;
-            root["loopCount"] = 0;
-
-            std::string mediaName;
-            FSEQFile* src = FSEQFile::openFSEQFile(m_filename);
-            if (src && !src->getVariableHeaders().empty()) {
-                for (auto& head : src->getVariableHeaders()) {
-                    if ((head.code[0] == 'm') && (head.code[1] == 'f')) {
-                        const auto& data = head.getData();
-                        if (data.empty()) {
-                            continue;
-                        }
-                        const char* d = (const char*)data.data();
-                        size_t len = strnlen(d, data.size());
-                        if (len == 0) {
-                            continue;
-                        }
-                        std::string raw(d, len);
-                        size_t pos = raw.find_last_of("/\\");
-                        if (pos == std::string::npos) {
-                            mediaName = raw;
-                        } else {
-                            mediaName = raw.substr(pos + 1);
-                        }
-                        std::string tmpMedia = sanitizeMediaName(mediaName);
-                        if (tmpMedia == "") {
-                            std::string warn = "fseq \"" + tmpFilename + "\" lists a media file of \"" + mediaName + "\" but it can not be found";
-
-                            WarningHolder::AddWarningTimeout(60, 24, warn);
-                            LogDebug(VB_PLAYLIST, "%s\n", warn.c_str());
-                            mediaName = "";
-                        }
-                        // Set the Media to the correct name
-                        mediaName = tmpMedia;
-                    }
-                }
-            }
-
-            if (src)
-                delete src;
-
-            Json::Value mp(Json::arrayValue);
-            Json::Value pe;
-            if (mediaName.empty()) {
-                pe["type"] = "sequence";
-                LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s\n", tmpFilename.c_str());
-            } else {
-                pe["type"] = "both";
-                pe["mediaName"] = mediaName;
-                LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s/%s\n", tmpFilename.c_str(), mediaName.c_str());
-            }
-
-            pe["enabled"] = 1;
-            pe["playOnce"] = 0;
-            pe["sequenceName"] = tmpFilename;
-            pe["videoOut"] = "--Default--";
-
-            mp.append(pe);
-            root["mainPlaylist"] = mp;
-
-        } else {
-            if (IsExtensionAudio(GetFileExtension(tmpFilename)) || IsExtensionVideo(GetFileExtension(tmpFilename))) {
-                generated = true;
-                if (IsExtensionAudio(GetFileExtension(tmpFilename)))
-                    m_filename = FPP_DIR_MUSIC("/" + filename);
-                else
-                    m_filename = FPP_DIR_VIDEO("/" + filename);
-
-                root["name"] = tmpFilename;
-                root["repeat"] = 0;
-                root["loopCount"] = 0;
-
-                Json::Value mp(Json::arrayValue);
-                Json::Value pe;
-
-                pe["type"] = "media";
-                pe["mediaName"] = tmpFilename;
-
-                LogDebug(VB_PLAYLIST, "Generated an on-the-fly playlist for %s\n", tmpFilename.c_str());
-
-                pe["enabled"] = 1;
-                pe["playOnce"] = 0;
-                pe["videoOut"] = "--Default--";
-                mp.append(pe);
-                root["mainPlaylist"] = mp;
-
-            } else {
-                m_filename = FPP_DIR_PLAYLIST("/" + filename + ".json");
-                root = LoadJSON(m_filename);
-            }
+        // here from how the name was loaded (a saved playlist could itself be
+        // named "something.fseq", so the filename alone cannot decide below).
+        bool generated = GeneratedPlaylistJSON(tmpFilename, root, &m_filename, true);
+        if (!generated) {
+            m_filename = FPP_DIR_PLAYLIST("/" + filename + ".json");
+            root = LoadJSON(m_filename);
         }
         int rc = Load(root);
         // NB: Load(Json) runs Cleanup() first, which resets
@@ -1036,6 +1055,14 @@ void Playlist::SwitchToLeadOut(void) {
  *
  */
 int Playlist::Start(void) {
+    return StartInternal(false);
+}
+
+// keepStatus: Next/Prev while stopping (lead-in or lead-out). The playlist is still
+// stopping, so it stays in that status, keeps m_forceStop, and plugins are
+// told an item is "playing", not that the playlist started. m_startTime and
+// m_loop are still reset, as for any Next/Prev.
+int Playlist::StartInternal(bool keepStatus) {
     // Name it here rather than leaving that to the per-entry Init() lines
     // below: this is the line the crash-time log ring is read from first, and
     // "which playlist" is the question it is read to answer.
@@ -1054,15 +1081,19 @@ int Playlist::Start(void) {
         return 0;
     }
 
-    // Capture the pre-start status before we flip to PLAYING: the callback
-    // below distinguishes a fresh start from a restart of an already-playing
-    // playlist.
+    // Capture the pre-start status before we flip to PLAYING (keepStatus
+    // doesn't): the callback below distinguishes a fresh start from a restart
+    // of an already-playing playlist.
     PlaylistStatus origStatus = m_status;
-    m_status = FPP_STATUS_PLAYLIST_PLAYING;
+    if (!keepStatus) {
+        m_status = FPP_STATUS_PLAYLIST_PLAYING;
+    }
 
     m_startTime = GetTime();
     m_loop = 0;
-    m_forceStop = 0;
+    if (!keepStatus) {
+        m_forceStop = 0;
+    }
     // Also cleared by Cleanup(); repeated for the restart-in-place path,
     // which starts again without cleaning up.
     m_isInGlobalPause = false;
@@ -1108,7 +1139,7 @@ int Playlist::Start(void) {
         // state now, deliver after the transition completes (see
         // PlaylistTransitionGuard).
         Json::Value info = GetInfo();
-        std::string action = (origStatus == FPP_STATUS_PLAYLIST_PLAYING) ? "playing" : "start";
+        std::string action = (keepStatus || origStatus == FPP_STATUS_PLAYLIST_PLAYING) ? "playing" : "start";
         std::string sec = m_currentSectionStr;
         int pos = m_sectionPosition;
         QueuePlaylistNotification([info, action, sec, pos]() {
@@ -1881,24 +1912,42 @@ void Playlist::PrepareInsertedPlaylist() {
         m_status == FPP_STATUS_STOPPING_NOW) {
         return;
     }
-    Json::Value root = LoadJSON(FPP_DIR_PLAYLIST("/" + m_insertedPlaylist + ".json"));
-    if (!root.isObject() || root.get("random", 0).asInt() > 0) {
+    // A bare sequence or media name plays a playlist made on the fly (see
+    // Load()); there is no playlist file to read for it.
+    Json::Value root;
+    if (!GeneratedPlaylistJSON(m_insertedPlaylist, root, nullptr, false)) {
+        root = LoadJSON(FPP_DIR_PLAYLIST("/" + m_insertedPlaylist + ".json"));
+    }
+    if (!root.isObject() || PlaylistRandomSetting(root.get("random", 0)) > 0) {
         return;
     }
-    const Json::Value& leadIn = root["leadIn"];
-    const Json::Value& entries = leadIn.isArray() && leadIn.size() ? leadIn : root["mainPlaylist"];
-    if (!entries.isArray() || !entries.size() || !entries[0].isObject()) {
+    std::string media;
+    std::string videoOut;
+    int slot = 1;
+    // The file is read unchecked, and jsoncpp's as*() throw on a field of the
+    // wrong type ("random": "0" did, aborting fppd). Preparing is only a head
+    // start, so an entry that doesn't read cleanly is left for the insert to
+    // load (and report) when it starts.
+    try {
+        const Json::Value& leadIn = root["leadIn"];
+        const Json::Value& entries = leadIn.isArray() && leadIn.size() ? leadIn : root["mainPlaylist"];
+        if (!entries.isArray() || !entries.size() || !entries[0].isObject()) {
+            return;
+        }
+        const Json::Value& e = entries[0];
+        std::string type = e.get("type", "").asString();
+        if ((type != "media" && type != "both") || !e.get("enabled", 1).asBool() ||
+            e.get("fileMode", "single").asString() != "single" || !e.get("mediaPrefix", "").asString().empty()) {
+            return;
+        }
+        slot = std::clamp(e.get("streamSlot", 1).asInt(), 1, StreamSlotManager::MAX_SLOTS);
+        media = e.get("mediaName", "").asString();
+        videoOut = e.get("videoOut", "").asString();
+    } catch (const std::exception& ex) {
+        LogWarn(VB_PLAYLIST, "Not preparing inserted playlist %s: %s\n", m_insertedPlaylist.c_str(), ex.what());
         return;
     }
-    const Json::Value& e = entries[0];
-    std::string type = e.get("type", "").asString();
-    if ((type != "media" && type != "both") || !e.get("enabled", 1).asBool() ||
-        e.get("fileMode", "single").asString() != "single" || !e.get("mediaPrefix", "").asString().empty()) {
-        return;
-    }
-    int slot = std::clamp(e.get("streamSlot", 1).asInt(), 1, StreamSlotManager::MAX_SLOTS);
-    std::string media = e.get("mediaName", "").asString();
-    PrepareMediaOutput(media, ResolveVideoOutput(e.get("videoOut", "").asString()), slot);
+    PrepareMediaOutput(media, ResolveVideoOutput(videoOut), slot);
     if (multiSync->isMultiSyncEnabled()) {
         multiSync->SendMediaPreparePacket(media);
     }
@@ -2081,6 +2130,15 @@ void Playlist::ProcessMedia(void) {
  */
 void Playlist::SetIdle(bool exit) {
     PlaylistTransitionGuard guard;
+    // What the "stop" callback tells plugins stopped: taken before the status
+    // goes idle (GetInfo() blanks the name, description and size of an idle
+    // playlist) and before Cleanup() resets the section and position, or
+    // every plugin was told that an unnamed playlist stopped at item 0 of
+    // section "New".
+    Json::Value stoppedInfo = GetInfo();
+    stoppedInfo["currentState"] = PlaylistStatusToString(FPP_STATUS_IDLE);
+    std::string stoppedSection = m_currentSectionStr;
+    int stoppedPosition = m_sectionPosition;
     m_status = FPP_STATUS_IDLE;
 
     std::map<std::string, std::string> keywords;
@@ -2125,8 +2183,8 @@ void Playlist::SetIdle(bool exit) {
     // that starts another playlist used to run here, mid-SetIdle — the rest
     // of this function then continued tearing down state the preset's Play()
     // had just replaced, and the trailing "idle" publishes lied about the
-    // actual (playing) state.  The "stop" callback snapshot keeps the OLD
-    // playlist's info, which is what the plugin is being told stopped.
+    // actual (playing) state.  The "stop" callback carries the snapshot taken
+    // at the top, of the playlist the plugin is being told stopped.
     if (!keywords.empty()) {
         if (CommandManager::INSTANCE.HasPreset("PLAYLIST_STOPPED")) {
             QueuePlaylistNotification([keywords, resumeParent]() mutable {
@@ -2136,14 +2194,9 @@ void Playlist::SetIdle(bool exit) {
         }
     }
 
-    {
-        Json::Value info = GetInfo();
-        std::string sec = m_currentSectionStr;
-        int pos = m_sectionPosition;
-        QueuePlaylistNotification([info, sec, pos]() {
-            PluginManager::INSTANCE.playlistCallback(info, "stop", sec, pos);
-        });
-    }
+    QueuePlaylistNotification([info = std::move(stoppedInfo), sec = std::move(stoppedSection), pos = stoppedPosition]() {
+        PluginManager::INSTANCE.playlistCallback(info, "stop", sec, pos);
+    });
 
     if (handingBack) {
         // par is still owned: it is on the parent chain and not condemned, so
@@ -2364,6 +2417,18 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
         (m_status == FPP_STATUS_PLAYLIST_PAUSED) ||
         (m_status == FPP_STATUS_STOPPING_GRACEFULLY) ||
         (m_status == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP)) {
+        // Running but not current: a playlist was inserted under us since
+        // Play() looked (or we were reached by the delegation below, after a
+        // stop).  Everything past here locks the current level while holding
+        // ours -- parent before child, the reverse of SetIdle() resuming its
+        // parent under the child's lock -- so hand the start to the current
+        // level, as Play() does.  Under our lock no child can be inserted, so
+        // once this check passes it holds.  A level SwitchToInsertedPlaylist()
+        // is starting is idle and never gets here.
+        if (std::shared_ptr<Playlist> cur = CurrentIfNotThis()) {
+            lck.unlock();
+            return cur->PlayImpl(filename, position, repeat, scheduleEntry, endPosition);
+        }
         std::string fullfilename = FPP_DIR_PLAYLIST("/" + filename + ".json");
 
         // Only a fully loaded copy can be jumped within: SetPosition() indexes
@@ -2415,7 +2480,10 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
                 // Process() tick releases (the historical "started a playlist
                 // from inside nested playlists and it blipped and vanished
                 // while the outer playlist resumed" bug).  Delegate to the
-                // now-active level instead, which performs the load.
+                // now-active level instead, which performs the load.  Not
+                // under our lock: `this` is done with, and holding it while
+                // the next level locks itself would order the two locks.
+                lck.unlock();
                 return cur->PlayImpl(filename, position, repeat, scheduleEntry, endPosition);
             }
         }
@@ -2765,7 +2833,14 @@ void Playlist::NextItem(void) {
     if (m_status == FPP_STATUS_IDLE) {
         return;
     }
-    if (m_status != FPP_STATUS_PLAYLIST_PLAYING) {
+    // Next works while stopping too.
+    bool stoppingInLeadIn = IsStoppingGracefullyIn("LeadIn");
+    bool stoppingInMain = IsStoppingGracefullyIn("MainPlaylist");
+    bool stoppingInLeadOut = IsStoppingGracefullyIn("LeadOut");
+    bool stoppingAfterLoopInMain = stoppingInMain &&
+                                   (m_status == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP);
+    if (m_status != FPP_STATUS_PLAYLIST_PLAYING && !stoppingInLeadIn && !stoppingInMain &&
+        !stoppingInLeadOut) {
         return;
     }
     
@@ -2773,6 +2848,17 @@ void Playlist::NextItem(void) {
     m_shouldStartGlobalPause = false;
     m_isInGlobalPause = false;
     m_loopHoldUntilMS = 0;
+
+    if ((stoppingInLeadIn || stoppingInMain) && (m_status == FPP_STATUS_STOPPING_GRACEFULLY)) {
+        // Stop Gracefully skips the rest of the lead-in and the main playlist
+        // once this entry ends: end it now, and Process() goes on to the
+        // lead-out (or idle).
+        PlaylistEntryBase* entry = CurrentEntry();
+        if (entry && entry->IsPlaying())
+            entry->Stop();
+        return;
+    }
+
     bool somewhereToGo = true;
     int pos = GetPosition();
     if (m_currentSectionStr == "LeadIn") {
@@ -2789,8 +2875,9 @@ void Playlist::NextItem(void) {
         if (pos < (m_leadIn.size() + m_mainPlaylist.size())) {
             // if not at end of main go to next item
             pos++;
-        } else if (m_repeat) {
+        } else if (m_repeat && !stoppingAfterLoopInMain) {
             // if at end of main and repeating, go to first item in main
+            // (stopping after the loop, this was the loop's last item)
             pos = m_leadIn.size() + 1;
         } else if (m_leadOut.size()) {
             // if at end of main and non-repeating, go to first in LeadOut
@@ -2819,7 +2906,7 @@ void Playlist::NextItem(void) {
         pos--;
         m_sectionPosition = 0;
         m_startPosition = pos;
-        Start();
+        StartInternal(stoppingInLeadIn || stoppingInLeadOut || stoppingAfterLoopInMain);
     }
 }
 
@@ -2840,7 +2927,9 @@ void Playlist::PrevItem(void) {
     if (m_status == FPP_STATUS_IDLE) {
         return;
     }
-    if (m_status != FPP_STATUS_PLAYLIST_PLAYING) {
+    // While stopping, Prev works only in the lead-out.
+    bool stoppingInLeadOut = IsStoppingGracefullyIn("LeadOut");
+    if (m_status != FPP_STATUS_PLAYLIST_PLAYING && !stoppingInLeadOut) {
         return;
     }
     
@@ -2852,8 +2941,10 @@ void Playlist::PrevItem(void) {
     int pos = GetPosition();
     if ((m_currentSectionStr == "LeadIn") ||
         (m_currentSectionStr == "LeadOut")) {
-        // No repeat on LeadIn/Out so just go to previous item
-        if (pos > 1)
+        // No repeat on LeadIn/Out so just go to previous item; while stopping,
+        // not back out of the lead-out into the main playlist
+        int first = stoppingInLeadOut ? (m_leadIn.size() + m_mainPlaylist.size() + 1) : 1;
+        if (pos > first)
             pos--;
     } else if (m_currentSectionStr == "MainPlaylist") {
         if (pos > (m_leadIn.size() + 1)) {
@@ -2874,7 +2965,13 @@ void Playlist::PrevItem(void) {
 
     m_sectionPosition = 0;
     m_startPosition = pos - 1;
-    Start();
+    StartInternal(stoppingInLeadOut);
+}
+
+bool Playlist::IsStoppingGracefullyIn(const char* section) {
+    return ((m_status == FPP_STATUS_STOPPING_GRACEFULLY) ||
+            (m_status == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP)) &&
+           (m_currentSectionStr == section);
 }
 
 PlaylistEntryBase* Playlist::CurrentEntry(void) {

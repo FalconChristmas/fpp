@@ -162,6 +162,7 @@ public:
     // If the model is a "custom" model or using singleChannel nodes or similar,
     // then the channelData will be significantly smaller than WxHxBPP
     int getBytesPerPixel() const { return bytesPerPixel; }
+    int getChannelsPerNode() const { return channelsPerNode; }
     void saveOverlayAsImage(std::string filename = "");
     // True for a name saveOverlayAsImage() accepts: no directory part,
     // nothing hidden or relative.

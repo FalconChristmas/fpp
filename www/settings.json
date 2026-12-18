@@ -706,19 +706,14 @@
 		"AudioFormat": {
 			"name": "AudioFormat",
 			"description": "Audio Sample Rate",
-			"tip": "The sample rate PipeWire's audio graph runs at.  Default lets FPP use 44100 unless the selected sound card clocks at something else.  The sample format (bit depth) is not set here; FPP probes the card and uses the widest format it can hold the rate in.  In Advanced (Full PipeWire) mode, per-card rates are configured in the PipeWire Audio Groups settings instead.",
+			"tip": "The sample rate PipeWire's audio graph runs at.  Default lets FPP use 44100 unless the selected sound card clocks at something else.  Only the rates the selected card actually runs at are listed.  The sample format (bit depth) is not set here; FPP probes the card and uses the widest format it can hold the rate in.  In Advanced (Full PipeWire) mode, per-card rates are configured in the PipeWire Audio Groups settings instead.",
 			"gatherStats": true,
 			"level": 1,
 			"restart": 0,
 			"reboot": 1,
 			"default": 0,
 			"type": "select",
-			"options": {
-				"Default": 0,
-				"44100": 1,
-				"48000": 4,
-				"96000": 7
-			}
+			"optionsURL": "api/settings/AudioFormat/options"
 		},
 		"AudioPeriodSize": {
 			"name": "AudioPeriodSize",
@@ -1244,7 +1239,7 @@
 		"bridgeDataPriority": {
 			"name": "bridgeDataPriority",
 			"description": "Bridge Data Priority",
-			"tip": "Describes how to handle if bridge data (E131 or DDP) is received while a sequence is playing.",
+			"tip": "Describes how to handle if bridge data (E1.31, DDP, ArtNet or DMX input) is received while a sequence is playing.",
 			"level": 0,
 			"gatherStats": true,
 			"reboot": 0,
@@ -2609,6 +2604,21 @@
 			"tip": "Unicast MultiSync messages individually to every known FPP remote that is running in Remote mode.  Remotes are added to the list automatically as they are discovered (via mDNS or the normal FPP discovery).  Non-FPP devices (WLED, ESPixelStick, Falcon controllers, etc.) and FPP instances not in Remote mode are skipped.  Useful when multicast/broadcast is unreliable across your network.",
 			"type": "checkbox",
 			"default": 1,
+			"fppModes": [
+				"player"
+			],
+			"settingValues": {
+				"MultiSyncEnabled": 1
+			}
+		},
+		"MultiSyncUnicastSubnets": {
+			"name": "MultiSyncUnicastSubnets",
+			"description": "Limit ALL KNOWN Unicast to these subnets (CSV list)",
+			"tip": "Only used with \"Send MultiSync to ALL KNOWN remotes via Unicast\".  A comma separated list of subnets (A.B.C.D/X) or single IPs (A.B.C.D).  When set, MultiSync packets are only unicast to known remotes inside one of these subnets, so remotes discovered on other networks (via mDNS, for example) are left alone.  Remotes listed individually or in the Unicast Discovery IPs are not affected.  Leave blank to send to every known remote.  Example: 192.168.2.0/24",
+			"level": 1,
+			"size": 64,
+			"maxlength": 256,
+			"type": "text",
 			"fppModes": [
 				"player"
 			],

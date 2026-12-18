@@ -18,6 +18,7 @@
 
 #include "channeloutput/ChannelOutput.h"
 #include "channeloutput/PixelString.h"
+#include "channeloutput/stringtesters/PixelStringTester.h"
 #include "framebuffer/FrameBuffer.h"
 
 constexpr int MAX_DPI_PIXEL_LATCHES = 4;
@@ -112,6 +113,7 @@ private:
     int m_testCycle = -1;
     int m_testType = 0;
     float m_testPercent = 0.0f;
+    PixelStringTestPorts m_testPorts; // the ports the test lights
 
     std::list<std::string> m_autoCreatedModelNames;
 };

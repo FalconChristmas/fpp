@@ -3,7 +3,7 @@
 /*
  * genXlightsModelGroups.php
  *
- * Bridge converter: parse xLights <modelGroup> definitions and emit
+ * Fallback converter: parse xLights <modelGroup> definitions and emit
  * config/xlights-modelgroups.json -- a combined "channel grid" buffer per group
  * that FPP renders effects across (Tier B / Default world-position layout).
  * See docs/PixelOverlaySubModels.md.
@@ -15,8 +15,12 @@
  * absolute channels of whichever member pixels fall in it; FPP scatters the
  * cell color to all of them.
  *
- * Runs OFF the daemon.  Long term xLights FPP Connect should emit this file (or
- * concrete per-buffer-style layouts) directly; this is the bridge.
+ * Runs OFF the daemon.  xLights 2026.18+ FPP Connect uploads this file itself
+ * (Models: All or Local), built from each group's own render buffer, so this
+ * script is only a fallback for older xLights.
+ *
+ * The default xml path is config/xlights_rgbeffects.xml; an uploaded file
+ * lands in upload/, so pass its path as the first argument.
  *
  * Usage:
  *   genXlightsModelGroups.php [rgbeffects.xml] [configDir] [out.json]

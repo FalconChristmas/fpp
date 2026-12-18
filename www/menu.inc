@@ -86,10 +86,10 @@ function list_plugin_entries($menu)
     <div class="headerLeft">
         <div class="headerLeftCol fppBrand">
             <a href="index.php">
-                <img src='<?= $themeInfo["HEADER_LOGO1"] ?>' class="logo"
+                <img src='<?= htmlspecialchars(VersionedAssetURL($themeInfo["HEADER_LOGO1"]), ENT_QUOTES, 'UTF-8') ?>' class="logo"
                     title="Host: <? echo htmlspecialchars($settings['HostName'], ENT_QUOTES, 'UTF-8'); ?>">
                 <? if (isset($themeInfo["HEADER_LOGO2"]) && $themeInfo["HEADER_LOGO2"] != "") {
-                    echo "<img src='" . $themeInfo["HEADER_LOGO2"] . "' class='fpp-logo'  title='Host: " . htmlspecialchars($settings["HostName"], ENT_QUOTES, 'UTF-8') . "' >";
+                    echo "<img src='" . htmlspecialchars(VersionedAssetURL($themeInfo["HEADER_LOGO2"]), ENT_QUOTES, 'UTF-8') . "' class='fpp-logo'  title='Host: " . htmlspecialchars($settings["HostName"], ENT_QUOTES, 'UTF-8') . "' >";
                 }
                 ?>
             </a>
@@ -149,7 +149,7 @@ function list_plugin_entries($menu)
                 echo "<a href='" . $settings['LogoLink'] . "' target='_blank' rel='noopener noreferrer' class='platformLogoLink'>";
             }
             if ($settings['Logo'] != "") {
-                echo "<img style='z-index: -100;' src='images/" . $settings['Logo'] . "' class='logo' id='platformLogo' alt='" . $settings['Variant'] . " Logo'>";
+                echo "<img style='z-index: -100;' src='" . htmlspecialchars(VersionedAssetURL('images/' . $settings['Logo']), ENT_QUOTES, 'UTF-8') . "' class='logo' id='platformLogo' alt='" . $settings['Variant'] . " Logo'>";
             }
             if ($settings['LogoLink'] != "") {
                 echo "</a>";
@@ -206,7 +206,7 @@ function list_plugin_entries($menu)
 
     </div>
     <div style='float: right'><a href='#' class='nonULLink' onClick='ClearRestartFlag(); ClearRebootFlag();'><img
-                src='images/1x1.png' width='5' height='5' style="vertical-align: top;" alt=''></a>
+                src='<?= VersionedAssetURL('images/1x1.png') ?>' width='5' height='5' style="vertical-align: top;" alt=''></a>
     </div>
     <div class='helpLinkDiv largeonly'><a href='javascript:void();' onClick='DisplayHelp();'
             class='nonULLink'>&nbsp;Press
@@ -218,6 +218,45 @@ function list_plugin_entries($menu)
         <div class="fppMenuContainer">
             <?
             require_once(dirname(__FILE__) . "/common/mediaDiagnose.inc.php");
+            // An OS upgrade that did not finish copying (written by
+            // SD/upgradeOS-part2.sh). A UI check: fppd may not start on a part-copied OS.
+            $fpposFailed = "/etc/fpp/fppos_copy_failed";
+            // "<version>\t<what>\t<boot_id>\t<pid>"; padded, as a corrupt card can truncate it.
+            $fpposLine = file_exists($fpposFailed)
+                ? array_pad(explode("\t", trim(strtok((string) @file_get_contents($fpposFailed), "\n"))), 4, "")
+                : null;
+            if ($fpposLine !== null) {
+                $fpposVersion = trim($fpposLine[0]);
+                $fpposWhat = str_replace(", ", " and the ", trim($fpposLine[1]));
+                $fpposBoot = trim($fpposLine[2]);
+                $fpposPid = intval($fpposLine[3]);
+                // boot_id, not a clock: many players have no RTC or network time.
+                $fpposRebooted = $fpposBoot != "" && $fpposBoot != trim((string) @file_get_contents("/proc/sys/kernel/random/boot_id"));
+                // "interrupted" is written for the whole copy: while the part2 that
+                // wrote it still runs, the navbar's update spinner says enough.
+                $fpposArgs = $fpposRebooted || $fpposPid <= 0 ? array()
+                    : explode("\0", (string) @file_get_contents("/proc/$fpposPid/cmdline"));
+                $fpposRunning = isset($fpposArgs[1]) && basename($fpposArgs[1]) == "upgradeOS-part2.sh";
+            }
+            if ($fpposLine !== null && !$fpposRunning) {
+                ?>
+                <div class="alert alert-danger"><b>WARNING:</b> The FPP OS upgrade<?= ($fpposVersion != "" && $fpposVersion != "unknown") ? " to " . htmlspecialchars($fpposVersion) : "" ?>
+                    <?= ($fpposWhat == "" || $fpposWhat == "interrupted")
+                        ? "stopped before it finished copying the new OS."
+                        : "failed while copying the " . htmlspecialchars($fpposWhat) . "." ?>
+                    <? if ($fpposRebooted) { ?>
+                        This player has since started on a partly copied OS. Run the OS upgrade again from the
+                        <a href="about.php">About page</a>, or reflash the card.
+                    <? } else { ?>
+                        This player's OS is incomplete. Do not reboot it: run the OS upgrade again from the
+                        <a href="about.php">About page</a>. If that fails again, reflash the card.
+                    <? } ?>
+                    If the image is not listed there, free up space first.
+                    Details are in the
+                    <a href="javascript:void(0)" onclick="TailFile('Logs', 'fpp_system_upgrades.log', 500)">upgrade log</a>.
+                </div>
+            <? }
+            unset($fpposFailed, $fpposLine, $fpposVersion, $fpposWhat, $fpposBoot, $fpposPid, $fpposRebooted, $fpposArgs, $fpposRunning);
             // A media drive /etc/fstab names that is not mounted (Settings > Storage).
             $mediaMountWhy = file_exists("/etc/fpp/rfs_version") ? MediaMountProblem($mediaDirectory) : null;
             if ($mediaMountWhy !== null) { ?>

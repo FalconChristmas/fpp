@@ -1508,6 +1508,11 @@
                 method: 'POST',
                 contentType: 'application/json',
                 data: JSON.stringify({ sink: sinkName, volume: parseInt(volume) }),
+                success: function (r) {
+                    // A level set live that could not be saved
+                    if (r && r.saved === false)
+                        $.jGrowl(r.message, { themeState: r.status === 'warning' ? 'warning' : 'danger' });
+                },
                 error: function (xhr) {
                     console.warn('Volume command failed for ' + sinkName);
                     if (typeof fallback === 'function') fallback();

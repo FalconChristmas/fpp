@@ -1211,6 +1211,20 @@ function GetUpdateActivity()
     return json($activity);
 }
 
+// The lock that runs targeted Volume Adjusts one at a time, for all targets,
+// or false when a waiter has queued 15 s (it then adjusts unlocked, as
+// before).  15 s covers a burst queued behind one another, each bounded.
+function SystemVolumeAdjustLock()
+{
+    global $settings;
+    $file = $settings['mediaDirectory'] . '/tmp/fpp-volume-adjust.lock';
+    $lock = OpenExclusiveLock($file, 15);
+    if ($lock === false) {
+        error_log("SystemVolumeAdjustLock: cannot lock $file; adjusting unlocked");
+    }
+    return $lock;
+}
+
 /**
  * Set volume
  *
@@ -1247,12 +1261,21 @@ function SystemSetAudio()
         // "adjust" is a delta against the target's own current level, for
         // Volume Adjust; "volume" is absolute.
         if (isset($input['adjust'])) {
-            $current = SystemGetTargetVolume($input['target']);
-            if ($current < 0) {
-                http_response_code(400);
-                return json(array("status" => "ERROR", "message" => "Could not read current volume for target"));
+            // Read, add and set under one lock, or two adjusts read the same
+            // level and a step is lost (#3268).  Not the config file's lock,
+            // which the setter takes itself.
+            $lock = SystemVolumeAdjustLock();
+            try {
+                $current = SystemGetTargetVolume($input['target']);
+                if ($current < 0) {
+                    http_response_code(400);
+                    return json(array("status" => "ERROR", "message" => "Could not read current volume for target"));
+                }
+                $vol = max(0, min(100, $current + intval($input['adjust'])));
+                return SystemSetTargetedAudio($input['target'], $vol);
+            } finally {
+                ReleaseExclusiveLock($lock);
             }
-            $vol = max(0, min(100, $current + intval($input['adjust'])));
         }
         return SystemSetTargetedAudio($input['target'], $vol);
     }
@@ -2023,7 +2046,7 @@ function GetOSPackageInfo()
     if (!$output || strpos($output, 'E:') === 0) {
         // Return error if apt-cache output is empty or contains an error
         error_log("Package '$packageName' not found or invalid: $output");
-        return json_encode(['error' => "Package '$packageName' not found or no information available."]);
+        return json(['error' => "Package '$packageName' not found or no information available."]);
     }
 
     // Check installation status using dpkg-query
@@ -2044,7 +2067,7 @@ function GetOSPackageInfo()
         }
     }
 
-    return json_encode([
+    return json([
         'Description' => $description,
         'Depends' => $depends,
         'Installed' => $isInstalled
@@ -2070,11 +2093,11 @@ function SkipBootDelay()
     $skipFile = $settings['mediaDirectory'] . '/tmp/boot_delay_skip';
 
     if (!file_exists($bootDelayFile)) {
-        return json_encode(['status' => 'error', 'message' => 'No boot delay in progress']);
+        return json(['status' => 'error', 'message' => 'No boot delay in progress']);
     }
 
     // Create skip flag file that FPPINIT will check for
     file_put_contents($skipFile, '1');
 
-    return json_encode(['status' => 'OK', 'message' => 'Boot delay skip requested']);
+    return json(['status' => 'OK', 'message' => 'Boot delay skip requested']);
 }

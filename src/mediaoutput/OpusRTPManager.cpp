@@ -536,7 +536,8 @@ bool OpusRTPManager::CreateSendPipeline(const OpusRTPInstance& inst) {
     // already runs at 48000, where the resampler passes through.
 
     std::ostringstream oss;
-    oss << "pipewiresrc name=pwsrc min-buffers=2 do-timestamp=true "
+    oss << "pipewiresrc name=pwsrc min-buffers=" << PIPEWIRESRC_MIN_BUFFERS
+        << " do-timestamp=true "
         << "! queue max-size-buffers=0 max-size-bytes=0 max-size-time=200000000 leaky=downstream "
         << "! audioconvert "
         << "! audioresample "

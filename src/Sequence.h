@@ -64,6 +64,14 @@ public:
     // next one to its end.
     void SkipFrames(std::atomic_int& skip);
     void ReadSequenceData(bool forceFirstFrame = false);
+    // The output thread's read.  It takes FramesLoaded() before it sends and
+    // passes it here after: the next frame is read only if m_seqData still
+    // holds the one it sent.  An open loads the first frame itself, and an
+    // output pass already under way (an effect, an overlay, always-transmit,
+    // the idle pass after startup) sent what was there before; reading on
+    // from there put the second frame over the first before it went out.
+    uint64_t FramesLoaded() const { return m_framesLoaded.load(std::memory_order_acquire); }
+    void ReadNextSequenceData(uint64_t framesLoadedAtSend);
     void SendSequenceData(void);
     void SendBlankingData(void);
     void CloseIfOpen(const std::string& filename);
@@ -117,6 +125,11 @@ public:
     // records all of a burst's ranges under a single lock acquisition.
     // SetBridgeData above is the two combined, for single-packet callers.
     bool WriteBridgeData(uint8_t* data, int startChannel, int len);
+    // As above, but instead of raising the generic "while a sequence is
+    // running" warning, sets warnDue to true when the data was dropped under
+    // Bridge Data Priority "Warn If Sequence Running", for a caller that
+    // raises its own naming the sender (the bridge does).
+    bool WriteBridgeData(uint8_t* data, int startChannel, int len, bool& warnDue);
     void CommitBridgeRanges(const std::vector<std::pair<uint32_t, uint32_t>>& ranges, uint64_t expireMS);
 
 private:
@@ -172,6 +185,9 @@ private:
     // Set by whichever thread processed the frame (normally the output
     // thread) and cleared by the bridge receive path and sequence loads.
     std::atomic<bool> m_dataProcessed;
+    // Frames ReadSequenceData() has put in m_seqData.  Advanced under
+    // m_sequenceLock; see ReadNextSequenceData().
+    std::atomic<uint64_t> m_framesLoaded{ 0 };
     int m_numSeek;
 
     int m_blankBetweenSequences;

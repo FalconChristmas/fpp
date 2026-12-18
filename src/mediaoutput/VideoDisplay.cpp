@@ -85,11 +85,13 @@ struct FeedRef {
     uint64_t token;
 };
 
-// The display a probe's FeedRef names.  Its own function, never inlined, so
+// The display a feed's FeedRef names.  Its own function, never inlined, so
 // that a sanitizer can be told about this one read alone: the FeedRef is
-// handed to gst_pad_add_probe() (AttachFeed()) and first read here on the
-// decoder's streaming thread, ordered by the pad's lock, inside GStreamer
-// where TSan can't see it.  Nothing past it is excused.
+// handed to gst_pad_add_probe() and gst_app_sink_set_callbacks()
+// (AttachFeed()) and first read here on the feed's streaming thread, ordered
+// by the pad's or the appsink's lock, inside GStreamer where TSan can't see
+// it.  Nothing past it is excused: the acquire below orders everything
+// AttachFeed() did before publishing it, the rest of the FeedRef included.
 __attribute__((noinline)) VideoDisplay* FeedRefDisplay(gpointer data) {
     VideoDisplay* display = static_cast<FeedRef*>(data)->display.get();
     display->SyncWithAttach();
@@ -529,7 +531,10 @@ GstFlowReturn VideoDisplay::OnFeedSample(GstElement* appsink, gpointer userData)
         // release orders the push before the display's end where the
         // sanitizer can see it -- otherwise only the pipeline's teardown,
         // joining this thread inside GStreamer, does.
-        std::shared_ptr<VideoDisplay> display = ref->display;
+        // Taken through FeedRefDisplay(), as the probe does: a pooled
+        // streaming thread can run this callback with nothing TSan sees
+        // ordering it after AttachFeed() published the FeedRef.
+        std::shared_ptr<VideoDisplay> display = FeedRefDisplay(userData)->shared_from_this();
         display->Push(ref->token, sample);
         gst_sample_unref(sample);
     }
@@ -582,12 +587,19 @@ void VideoDisplay::Push(uint64_t token, GstSample* sample) {
     gst_object_unref(src);
 }
 
+// A sync handler that drops a message owns it, and must unref it (as
+// GStreamerOutput::BusSyncHandler() does).  Each message holds a ref on the
+// element that posted it: the state changes alone kept the pipeline, its
+// kmssink and its bus alive after Teardown(), with the bus's and the kmssink's
+// socket pairs open -- four fds a track, until fppd ran out of them.
 GstBusSyncReply VideoDisplay::OnBusMessage(GstBus*, GstMessage* msg, gpointer userData) {
     if (GST_MESSAGE_TYPE(msg) != GST_MESSAGE_ERROR) {
+        gst_message_unref(msg);
         return GST_BUS_DROP;
     }
     std::shared_ptr<VideoDisplay> self = static_cast<std::weak_ptr<VideoDisplay>*>(userData)->lock();
     if (!self) {
+        gst_message_unref(msg);
         return GST_BUS_DROP;
     }
     GError* err = nullptr;
@@ -617,6 +629,7 @@ GstBusSyncReply VideoDisplay::OnBusMessage(GstBus*, GstMessage* msg, gpointer us
         std::lock_guard<std::mutex> lock(s_mapLock);
         s_wake.notify_all();
     }
+    gst_message_unref(msg);
     return GST_BUS_DROP;
 }
 
@@ -624,7 +637,10 @@ void VideoDisplay::WorkerLoop() {
     SetThreadName("FPP-VDisplay");
     std::unique_lock<std::mutex> lock(s_mapLock);
     while (!s_shutdown) {
-        std::vector<std::shared_ptr<VideoDisplay>> closing;
+        // With why, decided under the display's lock: once it is out of the
+        // map its bus thread can still mark it failed, so m_failed isn't read
+        // again after the lock is let go.
+        std::vector<std::pair<std::shared_ptr<VideoDisplay>, const char*>> closing;
         uint64_t now = GetMonotonicTimeMS();
         uint64_t nextCheckMs = 1000;
         for (auto it = s_displays.begin(); it != s_displays.end();) {
@@ -639,7 +655,7 @@ void VideoDisplay::WorkerLoop() {
             }
             if (idle || d->m_failed) {
                 DrmCards::RetireLease(d->m_lease);
-                closing.push_back(d);
+                closing.emplace_back(d, d->m_failed ? "failed" : "idle");
                 it = s_displays.erase(it);
                 s_closing++;
                 continue;
@@ -648,8 +664,8 @@ void VideoDisplay::WorkerLoop() {
         }
         if (!closing.empty()) {
             lock.unlock();
-            for (auto& d : closing) {
-                d->Teardown(d->m_failed ? "failed" : "idle");
+            for (auto& [d, why] : closing) {
+                d->Teardown(why);
                 DoneClosing();
             }
             closing.clear();

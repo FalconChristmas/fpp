@@ -5,6 +5,9 @@
 <ul>
     <li><b>Test Mode</b> (dropdown) — Which pattern to generate. The page remembers the per-mode settings as you switch, so you can hop between modes without losing your color or range choices.</li>
     <li><b>Start Channel</b> (number, 1-based) and <b>Channel Count</b> (number) — Which contiguous block of FPP channels to light. The preview span shows the calculated end channel. Use to isolate one prop or controller.</li>
+    <li><b>Model Name</b> (Model Testing box) — Fills in the channel range of one model, or all local channels. A model with several strings also lets you pick a range of strings.</li>
+    <li><b>Group Name</b> (Model Testing box) — Tests an xLights model group instead of a model. The groups are the ones listed under xLights Model Groups on Input/Output Setup &rarr; Pixel Overlay Models. Only the members' channels light, even when they are far apart; Start and End show the span the group covers, and channels between members stay off. RGBW members are tested as RGB, so their white channel stays off. Typing a channel range, using the +/- buttons or picking a model goes back to testing that range.</li>
+    <li>A large group may not fit in a MultiSync command. It is then tested on this player only, and a note under Group Name says remote players will not show it.</li>
     <li><b>Enable</b> (checkbox) — Master switch. When checked the chosen pattern is emitted continuously; when unchecked all test output stops. The page header also shows a live status (“Testing: On” vs “Testing: Off”).</li>
     <li><b>Repeat</b> (checkbox or per-pattern control where shown) — Whether the pattern loops or plays once and stops, depending on the mode.</li>
 </ul>

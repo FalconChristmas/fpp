@@ -87,6 +87,23 @@ $themeInfo["HEADER_LOGO2"] = "/images/redesign/fpp-logo.svg";
 // FIXME, need to convert other settings below to use this array
 $settings['fppMode'] = "player";
 
+/**
+ * The URL of a file under www/ with ?ref=<its mtime> added, as the pages give
+ * their scripts and stylesheets.  Apache lets a browser keep such a URL for a
+ * year without asking, since it changes whenever the file does; a file asked
+ * for without one is revalidated.  Anything that is not a file under www/ (an
+ * absolute URL, one with a query already, a missing file) comes back as is.
+ */
+function VersionedAssetURL($url)
+{
+    if (!is_string($url) || $url === '' || strpbrk($url, '?#') !== false ||
+        preg_match('#^([a-z][a-z0-9+.-]*:|//)#i', $url)) {
+        return $url;
+    }
+    $mtime = @filemtime(__DIR__ . '/' . ltrim($url, '/'));
+    return ($mtime === false) ? $url : $url . '?ref=' . $mtime;
+}
+
 // Helper function for accessing the global settings array
 function GetSettingValue($setting, $default = '', $prefix = '', $suffix = '')
 {
@@ -772,6 +789,9 @@ $uiLevel = $settings['uiLevel'];
 
 //Set the default timezone in PHP to match the currently set system timezone
 date_default_timezone_set($settings['TimeZone']);
+// After the zone and $logDirectory are set, so its fppd.log line lands in the
+// right file with the same local time as fppd's own lines.
+NoteDeprecatedStateChangingGet();
 
 //
 // Didn't want to wait and check if ntp is synced

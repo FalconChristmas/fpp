@@ -76,6 +76,7 @@ PlaylistEntryMedia::~PlaylistEntryMedia() {
         std::lock_guard<std::mutex> lock(m_mediaOutputLock);
         out = m_mediaOutput;
         m_mediaOutput = nullptr;
+        m_hasMediaOutput = false;
     }
     delete out;
 }
@@ -273,14 +274,24 @@ int PlaylistEntryMedia::StartPlaying(void) {
         return 0;
     }
 
-    float f = m_slotStatus->mediaSeconds * 1000;
-    if (m_duration == 0) {
-        float f = m_slotStatus->minutesTotal * 60 + m_slotStatus->secondsTotal;
-        f *= 1000;
-        m_duration = f;
+    // The status is written by the output's Process() under FieldsLock();
+    // copy it under the same lock before using it here on the playlist thread.
+    MediaOutputStatus status;
+    {
+        std::lock_guard<std::mutex> lock(MediaOutputStatus::FieldsLock());
+        status = *m_slotStatus;
     }
-    if (f > m_duration) {
-        m_duration = f;
+    float f = status.mediaSeconds * 1000;
+    uint64_t duration = m_duration.load();
+    if (duration == 0) {
+        float total = status.minutesTotal * 60 + status.secondsTotal;
+        total *= 1000;
+        duration = total;
+        m_duration.store(duration);
+    }
+    if (f > duration) {
+        duration = f;
+        m_duration.store(duration);
     }
     std::unique_lock<std::mutex> lock(m_mediaOutputLock);
 
@@ -299,6 +310,7 @@ int PlaylistEntryMedia::StartPlaying(void) {
         // are holding m_playlistMutex.  Same rationale as CloseMediaOutput.
         MediaOutputBase* failed = m_mediaOutput;
         m_mediaOutput = 0;
+        m_hasMediaOutput = false;
         lock.unlock();
         delete failed;
         FinishPlay();
@@ -372,10 +384,12 @@ int32_t PlaylistEntryMedia::GetMediaOffsetMS() {
 }
 
 uint64_t PlaylistEntryMedia::GetLengthInMS() {
-    if (m_duration == 0) {
+    uint64_t duration = m_duration.load();
+    if (duration == 0) {
         MediaDetails details;
         details.ParseMedia(m_mediaFilename.c_str());
-        m_duration = details.lengthMS;
+        duration = details.lengthMS;
+        m_duration.store(duration);
     }
     // Always try to refine from the running media output status.
     // Some backends (e.g. GStreamer) may not have the duration available
@@ -383,33 +397,55 @@ uint64_t PlaylistEntryMedia::GetLengthInMS() {
     // asynchronously.  Re-checking here prevents GetElapsedMS()'s
     // "if (f > m_duration)" guard from permanently caching a wrong value
     // (i.e., the elapsed time) before the real duration was known.
-    if (m_slotStatus->minutesTotal > 0 || m_slotStatus->secondsTotal > 0) {
-        uint64_t d = ((uint64_t)m_slotStatus->minutesTotal * 60 + m_slotStatus->secondsTotal) * 1000;
-        if (d > m_duration) {
-            m_duration = d;
+    // FieldsLock() is a leaf: copy the fields, then release it before any
+    // other lock or a call into MediaDetails.
+    MediaOutputStatus status;
+    {
+        std::lock_guard<std::mutex> lock(MediaOutputStatus::FieldsLock());
+        status = *m_slotStatus;
+    }
+    if (status.minutesTotal > 0 || status.secondsTotal > 0) {
+        uint64_t d = ((uint64_t)status.minutesTotal * 60 + status.secondsTotal) * 1000;
+        if (d > duration) {
+            duration = d;
+            m_duration.store(duration);
         }
     }
-    return m_duration;
+    return duration;
 }
 uint64_t PlaylistEntryMedia::GetElapsedMS() {
     // Before m_mediaOutput: Pause() closes the media output.
-    if (IsPaused()) {
-        return m_pausedTime;
+    int paused = m_pausedTime.load();
+    if (paused >= 0) {
+        return paused;
     }
-    if (m_mediaOutput) {
-        float f = m_slotStatus->secondsElapsed * 1000;
-        f += m_slotStatus->subSecondsElapsed * 10; // subSec is in 1/100th second
-        if (m_duration == 0) {
-            float f = m_slotStatus->minutesTotal * 60 + m_slotStatus->secondsTotal;
-            f *= 1000;
-            m_duration = f;
-        }
-        if (f > m_duration) {
-            m_duration = f;
-        }
-        return f;
+    // Not m_mediaOutputLock: this is called with it held, from inside
+    // Process(), by a timecode plugin asking for the playlist position, and
+    // the lock is not recursive (issue #3245).  The output itself isn't
+    // touched -- the fields come from the status snapshot below -- so
+    // whether there is one is all that is needed.
+    if (!m_hasMediaOutput.load()) {
+        return 0;
     }
-    return 0;
+    MediaOutputStatus status;
+    {
+        std::lock_guard<std::mutex> lock(MediaOutputStatus::FieldsLock());
+        status = *m_slotStatus;
+    }
+    float f = status.secondsElapsed * 1000;
+    f += status.subSecondsElapsed * 10; // subSec is in 1/100th second
+    uint64_t duration = m_duration.load();
+    if (duration == 0) {
+        float d = status.minutesTotal * 60 + status.secondsTotal;
+        d *= 1000;
+        duration = d;
+        m_duration.store(duration);
+    }
+    if (f > duration) {
+        duration = f;
+        m_duration.store(duration);
+    }
+    return f;
 }
 
 /*
@@ -542,6 +578,7 @@ int PlaylistEntryMedia::OpenMediaOutput(void) {
     {
         std::lock_guard<std::mutex> lock(m_mediaOutputLock);
         m_mediaOutput = out;
+        m_hasMediaOutput = true;
     }
 
     LogDebug(VB_PLAYLIST, "PlaylistEntryMedia::OpenMediaOutput() - Complete\n");
@@ -572,6 +609,7 @@ int PlaylistEntryMedia::CloseMediaOutput(void) {
     // same duration.
     MediaOutputBase* out = m_mediaOutput;
     m_mediaOutput = NULL;
+    m_hasMediaOutput = false;
     lock.unlock();
 
     if (multiSync->isMultiSyncEnabled())
@@ -667,17 +705,11 @@ Json::Value PlaylistEntryMedia::GetConfig(void) {
     result["mediaFilename"] = m_mediaFilename;
     result["streamSlot"] = m_streamSlot;
 
-    // Only need the pointer's non-null-ness here (the actual fields come
-    // from the already-copied "status" above), but the pointer itself can
-    // be deleted concurrently by CloseMediaOutput(), so check it under the
-    // lock rather than dereferencing/testing it unguarded.
-    bool hasMediaOutput;
-    {
-        std::lock_guard<std::mutex> lock(m_mediaOutputLock);
-        hasMediaOutput = (m_mediaOutput != nullptr);
-    }
-
-    if (hasMediaOutput) {
+    // Only whether there is an output: the fields come from the status
+    // copied above.  Not m_mediaOutputLock, for the reason GetElapsedMS()
+    // gives: a plugin's sync hook asking for the playlist's info runs inside
+    // Process(), which holds it (issue #3245).
+    if (m_hasMediaOutput.load()) {
         result["status"] = status.status.load();
         result["secondsElapsed"] = status.secondsElapsed;
         result["subSecondsElapsed"] = status.subSecondsElapsed;
@@ -771,6 +803,7 @@ void PlaylistEntryMedia::Resume() {
             WarningHolder::AddWarningTimeout(60, 30, "Could not start media " + m_mediaOutput->m_mediaFilename);
             failed = m_mediaOutput;
             m_mediaOutput = nullptr;
+            m_hasMediaOutput = false;
         }
 
         // Whether Start() above succeeded or failed, the pause is over:

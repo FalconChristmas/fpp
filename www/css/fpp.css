@@ -122,7 +122,8 @@ input#MultiSyncExtraRemotes {
 	width: 90%;
 }
 
-input#MultiSyncHTTPSubnets {
+input#MultiSyncHTTPSubnets,
+input#MultiSyncUnicastSubnets {
 	width: 90%;
 }
 
@@ -1902,6 +1903,7 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 }
 .playlistEntryWarningIcon,
 .schPlaylistWarning,
+.schDateTimeWarning,
 .cmdTmplWarning {
 	cursor: help;
 	color: var(--bs-warning);

@@ -279,6 +279,17 @@ GSTREAMER_CFLAGS += $(shell pkg-config --cflags-only-I gstreamer-rtsp-server-1.0
 GSTREAMER_LIBS += $(shell pkg-config --libs gstreamer-rtsp-server-1.0)
 endif
 
+# gstreamer-allocators (gst-plugins-base), for the DMABuf wrappers that keep
+# two kmssinks behind one tee from sharing framebuffers (GStreamerOut.cpp,
+# IsolateKmsBranches).  Linux only: there is no DMABuf on macOS.  Without it
+# only the DMABuf half of that isolation compiles out.
+ifneq ($(BUILD_OS),Darwin)
+ifeq ($(shell pkg-config --exists gstreamer-allocators-1.0 && echo 1),1)
+GSTREAMER_CFLAGS += $(shell pkg-config --cflags-only-I gstreamer-allocators-1.0) -DHAS_GST_ALLOCATORS
+GSTREAMER_LIBS += $(shell pkg-config --libs gstreamer-allocators-1.0)
+endif
+endif
+
 CFLAGS += $(GSTREAMER_CFLAGS)
 endif
 

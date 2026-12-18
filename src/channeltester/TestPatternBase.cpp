@@ -138,6 +138,11 @@ int TestPatternBase::SetChannelSet(std::string channelSetStr) {
         }
     }
 
+    // Ranges past this player's outputs are counted and logged once below: a
+    // model group sends hundreds of ranges, and a remote that outputs none of
+    // them got one warning per range on every change of the test.
+    int outside = 0;
+    std::string firstOutside;
     for (int r = 0; r < ranges.size(); r++) {
         auto model = PixelOverlayManager::INSTANCE.getModelShared(ranges[r]);
         if (model != nullptr) {
@@ -181,8 +186,9 @@ int TestPatternBase::SetChannelSet(std::string channelSetStr) {
         // capped at the test buffer too, which overlapping ranges could
         // otherwise outgrow.
         if (start < 0 || start > max) {
-            LogWarn(VB_CHANNELOUT, "Test channel range '%s' is outside the output channels (1-%d), ignoring it\n",
-                    ranges[r].c_str(), max + 1);
+            if (outside++ == 0) {
+                firstOutside = ranges[r];
+            }
             continue;
         }
         int room = (int)FPPD_MAX_CHANNELS - m_channelCount;
@@ -192,6 +198,13 @@ int TestPatternBase::SetChannelSet(std::string channelSetStr) {
         end = std::min(end, start + room - 1);
         m_channelSet.push_back(std::make_pair(start, end));
         m_channelCount += end - start + 1;
+    }
+    if (outside == 1) {
+        LogWarn(VB_CHANNELOUT, "Test channel range '%s' is outside the output channels (1-%d), ignoring it\n",
+                firstOutside.c_str(), max + 1);
+    } else if (outside > 1) {
+        LogWarn(VB_CHANNELOUT, "%d test channel ranges, the first '%s', are outside the output channels (1-%d), ignoring them\n",
+                outside, firstOutside.c_str(), max + 1);
     }
 
     return 1;

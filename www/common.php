@@ -688,14 +688,18 @@ function RemotePlayerActionError($ip, $what, $rc, $connected)
  * @param string $command
  * @param array  $args             strings; fppd takes a bool or number as its text
  * @param int    $connectTimeoutMs
- * @param int    $timeout          whole-request limit in seconds, 0 = none
+ * @param int    $timeout          whole-request limit in seconds.  fppd answers a
+ *                                 command within about a second; the limit is
+ *                                 for an fppd that accepts and never answers
+ *                                 (wedged), which with none held the request
+ *                                 until PHP's own limit, many minutes later
  * @param bool   $failOnError      false keeps the body of fppd's 500, which
  *                                 says why it refused the command
  * @param int    $httpCode         set to the answer's HTTP status, 0 for none
  * @return string|false            the body, or false on no answer (and on an
  *                                 HTTP error, with $failOnError)
  */
-function FppdCommand($command, array $args = array(), $connectTimeoutMs = 200, $timeout = 0, $failOnError = true, &$httpCode = null)
+function FppdCommand($command, array $args = array(), $connectTimeoutMs = 200, $timeout = 30, $failOnError = true, &$httpCode = null)
 {
     $curl = curl_init('http://localhost:32322/command/' . rawurlencode($command));
     curl_setopt($curl, CURLOPT_POST, true);
@@ -814,6 +818,30 @@ function IsValidEmailFromUser($value)
 function IsValidTimeZone($tz)
 {
     return in_array($tz, timezone_identifiers_list(DateTimeZone::ALL_WITH_BC), true);
+}
+
+/**
+ * The old zone names tzdata-legacy installs (US/Eastern, Asia/Calcutta), as a
+ * set keyed by name; empty where the package is absent.  Main tzdata ships
+ * links too (Europe/Bratislava -> Europe/Prague) that are current names, so
+ * "is a link" is not the same test.
+ */
+function LegacyTimeZones()
+{
+    static $legacy = null;
+    if ($legacy === null) {
+        $legacy = array();
+        $prefix = '/usr/share/zoneinfo/';
+        $list = '/var/lib/dpkg/info/tzdata-legacy.list';
+        if (is_readable($list)) {
+            foreach (file($list, FILE_IGNORE_NEW_LINES) as $path) {
+                if (strpos($path, $prefix) === 0) {
+                    $legacy[substr($path, strlen($prefix))] = true;
+                }
+            }
+        }
+    }
+    return $legacy;
 }
 
 /**
@@ -940,6 +968,60 @@ function WriteFileAtomic($path, $data)
     }
 
     return true;
+}
+
+// Take an exclusive flock on lock file $path, waiting at most $timeout seconds.
+// Returns the handle (release with ReleaseExclusiveLock()), or false: callers
+// then go on unlocked and say so.  A missing directory is made (handed to its
+// parent's owner when root makes it); a new lock file is group-writable, and
+// one it can't write is opened read-only, which flock() accepts.
+function OpenExclusiveLock($path, $timeout = 5)
+{
+    $dir = dirname($path);
+    if (!is_dir($dir)) {
+        $top = $dir; // the highest folder this makes
+        while (!is_dir(dirname($top)) && dirname($top) !== $top)
+            $top = dirname($top);
+        if (@mkdir($dir, 0775, true) && function_exists('posix_getuid') && posix_getuid() === 0) {
+            $uid = @fileowner(dirname($top));
+            $gid = @filegroup(dirname($top));
+            for ($d = $dir; strlen($d) >= strlen($top); $d = dirname($d)) {
+                @chown($d, $uid);
+                @chgrp($d, $gid);
+            }
+        }
+    }
+    $created = !file_exists($path);
+    $lock = @fopen($path, 'c');
+    if ($lock !== false) {
+        if ($created) {
+            @chmod($path, 0664);
+        }
+    } else {
+        $lock = @fopen($path, 'r');
+    }
+    if ($lock === false) {
+        return false;
+    }
+    $deadline = microtime(true) + $timeout;
+    while (!flock($lock, LOCK_EX | LOCK_NB, $held)) {
+        // Wait only while someone holds it; a filesystem that can't lock
+        // (NFS/CIFS without lockd) fails at once, as a blocking flock did.
+        if (!$held || microtime(true) >= $deadline) {
+            fclose($lock);
+            return false;
+        }
+        usleep(20000);
+    }
+    return $lock;
+}
+
+function ReleaseExclusiveLock($lock)
+{
+    if ($lock !== false) {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
 }
 
 /**
@@ -2067,6 +2149,24 @@ function PrintSettingChildrenFunction($setting, $conditions, $preamble = "")
     echo "}\n\n";
 }
 
+// The JavaScript statement that runs a setting's change callback.  A bare
+// function name is called with the setting's name; a call written out in full
+// ("ShowBanner()") is used as written.  Either way it ends in ";": the
+// emitters put the children and reloadOther updates straight after it, and
+// "ShowBanner() UpdateXChildren(0);" is a syntax error that kills the whole
+// inline script, so the control silently stops saving.
+function SettingCallbackStatement($callbackName, $setting)
+{
+    $callbackName = rtrim(trim($callbackName), ";");
+    if ($callbackName == "") {
+        return "";
+    }
+    if (substr($callbackName, -1) != ")") {
+        return $callbackName . "('$setting');";
+    }
+    return $callbackName . ";";
+}
+
 function PrintSettingCheckbox($title, $setting, $restart, $reboot, $checkedValue, $uncheckedValue, $pluginName = "", $callbackName = "", $defaultValue = 0, $desc = "", $sData = array())
 {
     global $settings;
@@ -2082,9 +2182,7 @@ function PrintSettingCheckbox($title, $setting, $restart, $reboot, $checkedValue
         $settingsName = "pluginSettings";
     }
 
-    if ($callbackName != "" && ($callbackName[strlen($callbackName) - 1] != ")")) {
-        $callbackName = $callbackName . "('$setting');";
-    }
+    $callbackName = SettingCallbackStatement($callbackName, $setting);
 
     $changedFunction = preg_replace('/\./', '', $setting . "Changed");
 
@@ -2185,9 +2283,7 @@ function PrintSettingSelectInternal($title, $setting, $restart, $reboot, $defaul
         $settingsName = "pluginSettings";
     }
 
-    if ($callbackName != "" && ($callbackName[strlen($callbackName) - 1] != ")")) {
-        $callbackName = $callbackName . "('$setting');";
-    }
+    $callbackName = SettingCallbackStatement($callbackName, $setting);
 
     if ($changedFunction == "") {
         $changedFunction = preg_replace('/\./', '', $setting . "Changed");
@@ -2400,9 +2496,7 @@ function PrintSettingTextSaved($setting, $restart = 1, $reboot = 0, $maxlength =
         $settingsName = "pluginSettings";
     }
 
-    if ($callbackName != "" && ($callbackName[strlen($callbackName) - 1] != ")")) {
-        $callbackName = $callbackName . "('$setting');";
-    }
+    $callbackName = SettingCallbackStatement($callbackName, $setting);
 
     if ($changedFunction == "") {
         $changedFunction = preg_replace('/\./', '', $setting . "Changed");
@@ -2578,9 +2672,7 @@ function PrintSettingSave($title, $setting, $restart = 1, $reboot = 0, $pluginNa
         $settingsName = "pluginSettings";
     }
 
-    if ($callbackName != "" && ($callbackName[strlen($callbackName) - 1] != ")")) {
-        $callbackName = $callbackName . "('$setting');";
-    }
+    $callbackName = SettingCallbackStatement($callbackName, $setting);
 
     $saveFunction = preg_replace('/\./', '', $setting . "Changed");
 
@@ -5672,12 +5764,40 @@ function DoJsonBackupToUSB()
  */
 function GenerateBackupComment($setting_name, $setting_value)
 {
-    $backup_comment = "FPP Settings - ";
+    //Credential settings are announced without their value: the comment is
+    //stored in the backup file and echoed back through the backup lists, and a
+    //password is exactly the sort of value that should not be displayed there.
+    //The verification half of a pair is the confirmation of the same credential,
+    //so the entry names the credential, not the field that happened to fire.
+    $credential_name = $setting_name;
+    if ($setting_name == 'passwordVerify') {
+        $credential_name = 'password';
+    } else if ($setting_name == 'osPasswordVerify') {
+        $credential_name = 'osPassword';
+    }
+
     //Read in the setting JSON file to assist with generating backup comment in relation to what setting was changed
-    $settings_json = json_decode(file_get_contents("./settings.json"), true);
+    $settings_json = json_decode(@file_get_contents(__DIR__ . "/settings.json"), true);
+
+    $is_credential = is_array($settings_json)
+        && isset($settings_json['settings'][$setting_name]['type'])
+        && $settings_json['settings'][$setting_name]['type'] === 'password';
+
+    // Fail safe: unreadable/missing metadata, or a credential-looking name that
+    // isn't declared as type=password, must never leak a value into a comment.
+    if (!$is_credential && preg_match('/pass|psk|pat|secret|token/i', $setting_name)) {
+        $is_credential = true;
+    }
+
+    if ($is_credential) {
+        //The credential's value is deliberately not part of the comment.
+        return "FPP Settings - Setting " . $credential_name . " was set.";
+    }
+
+    $backup_comment = "FPP Settings - ";
     //Try find  the setting name passed via Params in this array
-    if (is_array($settings_json) && array_key_exists($setting_name, $settings_json['settings'])) {
-        if (array_key_exists('description', $settings_json['settings'][$setting_name])) {
+    if (is_array($settings_json) && isset($settings_json['settings'][$setting_name])) {
+        if (isset($settings_json['settings'][$setting_name]['description'])) {
             $settings_description = $settings_json['settings'][$setting_name]['description'];
 
             $backup_comment .= $settings_description . " setting was set to ( " . $setting_value . " ).";
@@ -6380,7 +6500,5 @@ function NoteDeprecatedStateChangingGet()
         ($agent !== '' ? ' (' . $agent . ')' : '') .
         ' changes state; FPP 11 will require POST for it (docs/DEPRECATED.md)');
 }
-
-NoteDeprecatedStateChangingGet();
 
 ?>

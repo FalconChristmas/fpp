@@ -97,7 +97,8 @@ still call these routes by GET from a browser.
   User-Agent, at most once an hour per route and client.
 - **Where it's done:** `www/common.php`
   (`NoteDeprecatedStateChangingGet()`, which holds the list for the PHP routes
-  and pages) and fppd's `CommandManager::render_GET` (for `/api/command/...`).
+  and pages; `www/config.php` calls it once the timezone and log directory are
+  set) and fppd's `CommandManager::render_GET` (for `/api/command/...`).
   Keep the list in common.php in step with rule 2 of the gate.
 
 **Also done in 10.3:**

@@ -565,10 +565,12 @@ Json::Value CommandManager::getDescriptions() {
 // never captures; that is the one level FPP's other WillLog() call sites use.
 static std::string FormatArgsForLog(const std::vector<std::string>& args) {
     std::string argString;
+    bool first = true;
     for (auto& a : args) {
-        if (!argString.empty()) {
+        if (!first) {
             argString += ",";
         }
+        first = false;
         argString += TruncateForLog(a);
     }
     return argString;

@@ -10,15 +10,18 @@
  * included LICENSE.LGPL file.
  */
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <ifaddrs.h>
 #include <list>
 #include <map>
+#include <regex>
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -376,8 +379,27 @@ void setupNetwork(bool fullReload) {
                 int IPFORWARDING = getIntFromMap(interfaceSettings, "IPFORWARDING", 0);
 
                 if (DHCPSERVER == 1 && interfaceSettings["PROTO"] != "dhcp") {
-                    std::string address = interfaceSettings["ADDRESS"];
-                    address = address.substr(0, address.find_last_of("."));
+                    std::string ownAddress = interfaceSettings["ADDRESS"];
+                    std::string address = ownAddress.substr(0, ownAddress.find_last_of("."));
+                    // WebSockets too (a controller's live view), as for a
+                    // proxy saved on the Proxies page; never to this player
+                    // (its own address on the subnet) or to loopback.
+                    static const std::regex ipv4("^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$");
+                    if (std::regex_match(ownAddress, ipv4) && !startsWith(address, "127.") && !startsWith(address, "0.")) {
+                        std::string escaped = std::regex_replace(address, std::regex("\\."), "\\.");
+                        std::string escapedOwn = std::regex_replace(ownAddress, std::regex("\\."), "\\.");
+                        dhcpProxies += "RewriteCond %{HTTP:Upgrade} websocket [NC]\n"
+                                       "RewriteCond %{HTTP:Connection} Upgrade [NC]\n"
+                                       "RewriteCond %{REQUEST_URI} !^/proxy/" + escapedOwn + "[:/]\n"
+                                       "RewriteRule ^" + escaped + "\\.([0-9]{1,3}(:[0-9]+)?)/(.*)$  ws://" + address + ".$1/$3  [P,L]\n";
+                        // The path as the client escaped it (NE), from the
+                        // request line: the decoded-path rules below turned
+                        // %2B into '+' and refused a %3F.  The subnet is named
+                        // in the condition and the pattern alike; the host
+                        // comes from the pattern.
+                        dhcpProxies += "RewriteCond %{THE_REQUEST} ^\\S+\\s/proxy/" + escaped + "\\.[0-9]{1,3}(?::[0-9]+)?/([^\\s?]*)\n"
+                                       "RewriteRule ^" + escaped + "\\.([0-9]{1,3}(:[0-9]+)?)/(.*)$  http://" + address + ".$1/%1  [P,L,NE]\n";
+                    }
                     dhcpProxies += "RewriteRule ^" + address + ".([0-9:]*)$  http://" + address + ".$1/  [P,L]\n";
                     dhcpProxies += "RewriteRule ^" + address + ".([0-9:]*)/(.*)$  http://" + address + ".$1/$2  [P,L]\n\n";
                 }
@@ -615,7 +637,14 @@ void setupNetwork(bool fullReload) {
             if (startsWith(ftc, "/etc/wpa_supplicant/")) {
                 std::string intf = ftc.substr(ftc.find("-") + 1);
                 intf = intf.substr(0, intf.find("."));
-                execbg("/usr/bin/systemctl disable wpa_supplicant@" + intf + ".service &");
+                // Stopped as well as disabled: a Wi-Fi client left running
+                // keeps the config it read and joins its network again, taking
+                // the radio from the access point started below (tethering
+                // turned on, or the interface's client config removed).
+                // Bounded, as the hostapd stop below is.
+                std::string unit = ShellSingleQuote("wpa_supplicant@" + intf + ".service");
+                exec("/usr/bin/timeout 10 /usr/bin/systemctl stop " + unit);
+                execbg("/usr/bin/systemctl disable " + unit + " &");
             }
         }
     }
@@ -662,7 +691,10 @@ void setupNetwork(bool fullReload) {
         execbg("/usr/bin/systemctl reload-or-restart systemd-networkd.service &");
         if (hostapd) {
             unblockWifi();
-            execbg("/usr/bin/systemctl reload-or-restart hostapd.service &");
+            // --no-block, not "&": the job is queued before this returns, so
+            // the start in maybeEnableTethering() that follows merges into it
+            // instead of landing on a half-started hostapd.
+            exec("/usr/bin/systemctl --no-block reload-or-restart hostapd.service");
         }
         if (fullReload && localFullReload) {
             exec("/usr/bin/systemctl daemon-reload");
@@ -719,6 +751,16 @@ void setupNetwork(bool fullReload) {
 // "the address" started fppd on it ahead of the real lease.
 static bool isUpstreamAddress(const std::string& addr) {
     return !startsWith(addr, "169.254.") && addr != "192.168.6.2" && addr != "192.168.7.2" && addr != "192.168.8.1";
+}
+
+// A virtual VPN/overlay tunnel interface carries an address as long as its
+// client runs, independent of whether any real uplink exists, so it must not
+// count as a live network connection when deciding the fallback AP. See the
+// declaration in FPPINIT.h for why this is matched by name, not address range.
+bool isVPNTunnelInterface(const std::string& nm) {
+    return startsWith(nm, "tailscale") || startsWith(nm, "tun") ||
+           startsWith(nm, "wg") || startsWith(nm, "zt") ||
+           startsWith(nm, "wt");
 }
 
 // Check if there are any network interfaces that could potentially receive NTP time
@@ -1493,6 +1535,7 @@ void disableWLANPowerManagement() {
 
 void maybeEnableTethering() {
     int te = getRawSettingInt("EnableTethering", 0);
+    const bool fallback = (te == 0);
     if (te == 0) {
         bool found = false;
         struct ifaddrs* ifAddrStruct = NULL;
@@ -1504,7 +1547,7 @@ void maybeEnableTethering() {
                 continue;
             }
             std::string nm = ifa->ifa_name;
-            if (startsWith(nm, "usb") || startsWith(nm, "lo")) {
+            if (startsWith(nm, "usb") || startsWith(nm, "lo") || isVPNTunnelInterface(nm)) {
                 continue;
             }
             if (ifa->ifa_addr->sa_family == AF_INET) { // check it is IP4
@@ -1615,8 +1658,18 @@ void maybeEnableTethering() {
         }
     }
     if (te == 1) {
+        // Start the AP only as far as something changed. With tethering
+        // Enabled, setupNetwork() has just written these same files and
+        // started hostapd; a second restart about 0.2s later caught it
+        // mid-start ("SET SSID error -512") and left a brcmfmac radio unable
+        // to start an AP again until a reboot. At boot it also blipped an AP
+        // systemd had already started.
+        bool changed = false;
         std::string c = CreateHostAPDConfig(tetherInterface);
-        PutFileContents("/etc/hostapd/hostapd.conf", c);
+        if (!FileExists("/etc/hostapd/hostapd.conf") || GetFileContents("/etc/hostapd/hostapd.conf") != c) {
+            PutFileContents("/etc/hostapd/hostapd.conf", c);
+            changed = true;
+        }
 
         // Remove wpa_supplicant config if it exists (switching from client to AP mode)
         std::string wpaConfig = "/etc/wpa_supplicant/wpa_supplicant-" + tetherInterface + ".conf";
@@ -1635,18 +1688,184 @@ void maybeEnableTethering() {
                                                "DHCPServer=yes\n\n");
 
         AppendTetherDHCPServerSection(content, tetherInterface);
-        PutFileContents("/etc/systemd/network/10-" + tetherInterface + ".network", content);
+        // With tethering Enabled the .network file is setupNetwork()'s, built
+        // from the interface config (its DNS, lease pool); rewriting it here
+        // made every network setup after the first see a change and restart
+        // the AP again. Only write one that is missing.
+        const std::string networkFile = "/etc/systemd/network/10-" + tetherInterface + ".network";
+        if (fallback ? (!FileExists(networkFile) || GetFileContents(networkFile) != content) : !FileExists(networkFile)) {
+            PutFileContents(networkFile, content);
+            unblockWifi();
+            exec("/usr/bin/systemctl reload-or-restart systemd-networkd.service");
+            changed = true;
+        }
         unblockWifi();
-        exec("/usr/bin/systemctl reload-or-restart systemd-networkd.service");
-        unblockWifi();
-        exec("/usr/bin/systemctl reload-or-restart hostapd.service");
+        if (changed) {
+            exec("/usr/bin/systemctl reload-or-restart hostapd.service");
+        } else {
+            // Running already, or a start is queued: this is then a no-op or
+            // merges with that job. Only a hostapd that is down gets started.
+            exec("/usr/bin/systemctl --no-block start hostapd.service");
+        }
         // Only the boot-time symlink is wanted here. Plain "enable" also syncs
         // hostapd's SysV init script through update-rc.d and then reloads the
         // manager: measured 4.75s on a PocketBeagle2 even when already enabled,
         // on fppd's startup path. systemd ignores the init script since a native
         // unit exists, and nothing needs a reload to see a new wants link.
         exec("SYSTEMCTL_SKIP_SYSV=1 /usr/bin/systemctl enable --no-reload hostapd.service");
+        if (fallback) {
+            // A fallback AP, not one asked for: watch for the Wi-Fi network
+            // coming back (a router that boots slower than the player, or
+            // restarts), or the player stays an access point until rebooted.
+            startTetherReturnTimer();
+        }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Leaving the fallback access point when the Wi-Fi network comes back
+// ---------------------------------------------------------------------------
+// Bringing the AP up removes the Wi-Fi client config, so nothing tries the
+// configured network again: a player that booted before its router, or lost
+// it to a router restart, stayed an access point until it was rebooted.  While
+// the AP is up a transient timer (systemd-run: no unit file to install, gone
+// at reboot) checks once a minute.  The radio scans from AP mode for the
+// configured networks, without taking the AP down; when one is in range the
+// network setup runs again, which joins it or, if that fails (a changed
+// password), brings the AP back.  Nothing is tried while a device is
+// connected to the AP -- someone may be configuring the player through it --
+// and each failed try doubles the wait before the next, from 5 minutes to 30.
+
+static const char* TETHER_RETURN_UNIT = "fpp-tether-return";
+// media/tmp is emptied at every boot, as the boot clock it counts in restarts
+static std::string tetherReturnState() {
+    return FPP_MEDIA_DIR + "/tmp/tetherReturn";
+}
+static const int TETHER_RETURN_PERIOD = 60;
+
+static long bootSeconds() {
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return ts.tv_sec;
+}
+
+// failed tries so far, and the boot-clock second before which not to try again
+static void readTetherReturnState(int& failures, long& notBefore) {
+    failures = 0;
+    notBefore = 0;
+    std::string st = GetFileContents(tetherReturnState());
+    if (sscanf(st.c_str(), "%d %ld", &failures, &notBefore) != 2) {
+        failures = 0;
+        notBefore = 0;
+    }
+}
+
+static void stopTetherReturnTimer() {
+    exec(std::string("/usr/bin/systemctl stop ") + TETHER_RETURN_UNIT + ".timer 2>/dev/null");
+    unlink(tetherReturnState().c_str());
+}
+
+void startTetherReturnTimer() {
+    std::string a = execAndReturn(std::string("/usr/bin/systemctl is-active ") + TETHER_RETURN_UNIT + ".timer");
+    TrimWhiteSpace(a);
+    if (a == "active") {
+        return;
+    }
+    // this binary, wherever it is installed, with the media directory it uses
+    char self[PATH_MAX];
+    ssize_t l = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    std::string exe = "/opt/fpp/src/fppinit";
+    if (l > 0) {
+        self[l] = 0;
+        exe = self;
+    }
+    std::string cmd = std::string("/usr/bin/systemd-run --quiet --unit=") + TETHER_RETURN_UNIT +
+                      " --on-active=" + std::to_string(TETHER_RETURN_PERIOD) +
+                      " --on-unit-active=" + std::to_string(TETHER_RETURN_PERIOD);
+    const char* media = getenv("FPP_MEDIA_DIR");
+    if (media && *media) {
+        cmd += " --setenv=FPP_MEDIA_DIR=" + ShellSingleQuote(media);
+    }
+    cmd += " " + ShellSingleQuote(exe) + " checkTetherReturn";
+    printf("FPP - Watching for the Wi-Fi network to come back, to leave the access point\n");
+    exec(cmd);
+}
+
+std::string tetherNetworkInRange() {
+    if (getRawSettingInt("EnableTethering", 0) != 0 || !hostapdRunning()) {
+        // the AP is now always on or off by setting, or was already left
+        stopTetherReturnTimer();
+        return "";
+    }
+    std::string iface = FindTetherWIFIAdapater();
+    auto cfg = loadSettingsFile(FPP_MEDIA_DIR + "/config/interface." + iface);
+    std::vector<std::string> ssids;
+    for (const char* k : { "SSID", "BACKUPSSID" }) {
+        if (!cfg[k].empty()) {
+            ssids.push_back(cfg[k]);
+        }
+    }
+    if (ssids.empty()) {
+        // no network to go back to; a new one is applied from the UI
+        stopTetherReturnTimer();
+        return "";
+    }
+    std::string stations = execAndReturn("/usr/sbin/iw dev " + ShellSingleQuote(iface) + " station dump 2>/dev/null");
+    if (contains(stations, "Station ")) {
+        return "";
+    }
+    int failures;
+    long notBefore;
+    readTetherReturnState(failures, notBefore);
+    if (bootSeconds() < notBefore) {
+        return "";
+    }
+    // Directed probes ("ssid X") get an answer from a hidden network too.
+    // ap-force lets the radio scan while it is an access point; a driver that
+    // won't is asked for a plain scan.
+    std::string scan = "/usr/sbin/iw dev " + ShellSingleQuote(iface) + " scan";
+    std::string probes;
+    for (auto& ss : ssids) {
+        probes += " ssid " + ShellSingleQuote(ss);
+    }
+    std::string out = execAndReturn(scan + " ap-force" + probes + " 2>&1");
+    if (!contains(out, "BSS ")) {
+        out = execAndReturn(scan + probes + " 2>&1");
+    }
+    std::string seen;
+    for (auto& line : split(out, '\n')) {
+        std::string t = line;
+        TrimWhiteSpace(t);
+        if (startsWith(t, "SSID: ")) {
+            std::string name = t.substr(6);
+            if (std::find(ssids.begin(), ssids.end(), name) != ssids.end()) {
+                seen = name;
+                break;
+            }
+        }
+    }
+    if (seen.empty()) {
+        return "";
+    }
+    // counted before the try, so a try that never finishes still backs off
+    failures++;
+    int wait = 300 << std::min(failures - 1, 3);
+    wait = std::min(wait, 1800);
+    PutFileContents(tetherReturnState(), std::to_string(failures) + " " + std::to_string(bootSeconds() + wait) + "\n");
+    return seen;
+}
+
+void tetherReturnFinished() {
+    if (!hostapdRunning()) {
+        printf("FPP - Left the access point for the Wi-Fi network\n");
+        stopTetherReturnTimer();
+        return;
+    }
+    int failures;
+    long notBefore;
+    readTetherReturnState(failures, notBefore);
+    long mins = std::max(1L, (notBefore - bootSeconds() + 59) / 60);
+    printf("FPP - Could not join the Wi-Fi network, back on the access point; trying again in %ld minutes\n", mins);
 }
 void detectNetworkModules() {
     std::string content;

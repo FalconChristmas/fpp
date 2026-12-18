@@ -1205,7 +1205,7 @@ function playlist_repeat()
     // with a 500 carrying the reason, and "no playlist is running" is a routine
     // answer for this endpoint rather than a fault - FAILONERROR would throw
     // that body away and hand the caller an empty response instead.
-    $request_content = FppdCommand('Set Playlist Repeat', array($repeat), 200, 0, false, $httpCode);
+    $request_content = FppdCommand('Set Playlist Repeat', array($repeat), 200, 30, false, $httpCode);
 
     if ($request_content === false) {
         return json(array(

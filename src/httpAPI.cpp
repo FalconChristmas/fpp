@@ -263,8 +263,9 @@ void GetCurrentFPPDStatus(Json::Value& result) {
     if (ChannelTester::INSTANCE.Testing()) {
         result["status_name"] = "testing";
         // Which test is running (same shape as GET api/testmode, minus any
-        // per-output "config" blob).  Pushed over the status WebSocket, so
-        // every open page can track a test started or stopped elsewhere.
+        // per-output "config" blob; a pixel test's "ports" list is kept).
+        // Pushed over the status WebSocket, so every open page can track a
+        // test started or stopped elsewhere.
         Json::Value tm = ChannelTester::INSTANCE.GetStatusJson();
         if (!tm.isNull())
             result["testMode"] = tm;
@@ -478,6 +479,8 @@ APIServer::APIServer() {
 // Set once fppd is stopping: the sync advice registered in Init() then turns
 // every new request (and WebSocket upgrade) away before it reaches a router.
 static std::atomic<bool> s_httpQuiescing{ false };
+// Set by the server thread once drogon::app().run() has returned.
+static std::atomic<bool> s_httpServerStopped{ false };
 
 // drogon's quit() frees its routers on the main loop *before* it stops the IO
 // loops: an IO thread still routing a request (the UI's status poll, say)
@@ -528,7 +531,26 @@ APIServer::~APIServer() {
     StatusWebSocketShutdown();
 
     QuiesceHttpServer();
-    drogon::app().quit();
+    // quit() does nothing until drogon's main loop is running, and the server
+    // thread only gets there at the end of run(), after it has set up the
+    // listeners and IO loops. A stop or restart that comes in sooner (a
+    // scheduled playlist whose first entry restarts fppd) would be lost, and
+    // the join below would wait forever. So wait for that loop, then ask once.
+    //
+    // Only once: quit() is not idempotent in drogon 1.9 (Debian 13's). Each
+    // call it lets through queues the whole teardown on the main loop, and the
+    // first one frees the listener manager, so a second one dereferences it
+    // (SIGSEGV in ListenerManager::stopListening()). Asking every 10 ms until
+    // run() returned did exactly that whenever the teardown took longer.
+    if (m_serverThread) {
+        trantor::EventLoop* loop = drogon::app().getLoop();
+        while (!s_httpServerStopped && !loop->isRunning()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (!s_httpServerStopped) {
+            drogon::app().quit();
+        }
+    }
     // Join the server thread so Drogon is fully stopped before we return.
     // PluginManager::Cleanup() (called from main() after MainLoop() exits)
     // will dlclose() plugin libraries; if Drogon IO threads are still running
@@ -1241,6 +1263,7 @@ void APIServer::Init(void) {
 
     m_serverThread = new std::thread([]() {
         drogon::app().run();
+        s_httpServerStopped = true;
     });
     // Do NOT detach: ~APIServer() joins this thread after quit() so Drogon is
     // fully stopped before PluginManager::Cleanup() calls dlclose() on plugin

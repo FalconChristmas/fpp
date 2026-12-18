@@ -314,11 +314,15 @@ int main(int argc, char* argv[]) {
     } else {
         printf("Could not too output to log.  Directory might not be writable or maybe full.\n");
     }
-    printf("------------------------------\nRunning FPPINIT %s", action.c_str());
-    for (int x = 2; x < argc; x++) {
-        printf(" %s", argv[x]);
+    // checkTetherReturn runs every minute while a fallback AP is up and says
+    // nothing unless it acts (it starts logging then itself).
+    if (action != "checkTetherReturn") {
+        printf("------------------------------\nRunning FPPINIT %s", action.c_str());
+        for (int x = 2; x < argc; x++) {
+            printf(" %s", argv[x]);
+        }
+        printf("\n");
     }
-    printf("\n");
     if (action == "start") {
         // www/common.php caches the system UUID and its source here and treats
         // the cache as once-per-boot.  In a container /tmp is the writable layer
@@ -559,6 +563,22 @@ int main(int argc, char* argv[]) {
         detectNetworkModules();
         maybeEnableTethering();
         unlink(networkSetupMut.c_str());
+    } else if (action == "checkTetherReturn") {
+        // Run once a minute by the timer maybeEnableTethering() starts with a
+        // fallback access point: when the Wi-Fi network is back in range, the
+        // same steps as setupNetwork, which join it or bring the AP back.
+        std::string ssid;
+        if (!FileExists(networkSetupMut) && !(ssid = tetherNetworkInRange()).empty()) {
+            teeOutput(logFile, "fppinit", "Network", getpid());
+            printf("FPP - Wi-Fi network \"%s\" is in range again, leaving the access point to join it\n", ssid.c_str());
+            PutFileContents(networkSetupMut, "1");
+            setupNetwork(true);
+            waitForInterfacesUp(70);
+            detectNetworkModules();
+            maybeEnableTethering();
+            unlink(networkSetupMut.c_str());
+            tetherReturnFinished();
+        }
     } else if (action == "applyNTPFromDHCP") {
         // The UseNTPFromDHCP setting changed. Two things follow it: the
         // networkd files (UseNTP=no stops networkd asking the DHCP server for
@@ -599,7 +619,7 @@ int main(int argc, char* argv[]) {
             TrimWhiteSpace(a);
             if (a.starts_with("active") || e.starts_with("enabled")) {
                 std::string iface = argv[2];
-                if (FindTetherWIFIAdapater() != iface && !iface.starts_with("usb") && !iface.starts_with("lo") && waitForInterfacesUp(10)) {
+                if (FindTetherWIFIAdapater() != iface && !iface.starts_with("usb") && !iface.starts_with("lo") && !isVPNTunnelInterface(iface) && waitForInterfacesUp(10)) {
                     exec("rm -f /etc/systemd/network/10-" + FindTetherWIFIAdapater() + ".network");
                     exec("rm -f " + FPP_MEDIA_DIR + "/tmp/wifi-*.ascii");
                     exec("systemctl stop hostapd.service");
@@ -630,6 +650,8 @@ int main(int argc, char* argv[]) {
     } else if (action == "resizeRootFS") {
         resizeRootFS();
     }
-    printf("------------------------------\n");
+    if (action != "checkTetherReturn") {
+        printf("------------------------------\n");
+    }
     return 0;
 }

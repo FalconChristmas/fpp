@@ -277,8 +277,10 @@ private:
 
     // Audio still queued between pipewiresink's reported position and the DAC.
     // Cached: the depth barely moves while a track plays, and Process() runs at
-    // frame rate.
-    int64_t AudioSinkLatencyNs();
+    // frame rate.  *notRunning (if given) is set when the card hasn't started
+    // playing this track yet -- opening, or waking from suspend -- so none of
+    // it is heard.
+    int64_t AudioSinkLatencyNs(bool* notRunning = nullptr);
     // One-shot note that the position is going out uncorrected, and why.
     void NoteNoSinkLatency(const std::string& why);
     int64_t m_sinkLatencyNs = 0;
@@ -287,6 +289,12 @@ private:
     std::string m_alsaHwParamsPath;
     int m_alsaRate = 0;
     bool m_loggedSinkLatency = false;
+    bool m_sinkSeenRunning = false;   // AudioSinkLatencyNs() has seen the card play this track
+    // The latency Process() last backed the position up by, when it was
+    // measured from the output stream, and when (GetMonotonicTimeMS(); 0:
+    // never).  AdjustFeedSpeed() reads the position the same way.
+    int64_t m_measuredLatNs = 0;
+    uint64_t m_measuredLatMs = 0;
     bool m_warnedNoSinkLatency = false;
     uint64_t m_playStartMs = 0;   // when Start() set m_playing=true (GetMonotonicTimeMS()) — anchors the preroll watchdog
     static constexpr int STALL_TIMEOUT_MS = 5000; // 5 seconds before declaring stall
@@ -509,6 +517,8 @@ private:
     // the stream back from the main loop.
     void AlignPictureToSound(int64_t latNs);
     int64_t m_pictureDelayNs = 0;
+    // How many of a pixel overlay video's frames were dropped late.
+    void LogVideoOverlayDrops();
     // A track that carried on the output stream's timeline
     // (PipeWireOutputStream::ContinueTimeline()) runs on a base time a feed
     // lead earlier than its sound, with its feed's ts-offset at 0 rather than
