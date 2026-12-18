@@ -33,8 +33,18 @@ $depthsInUse = array();
 $priorities = array();
 $maxDepth = 0;
 
-$json = file_get_contents('http://localhost:32322/fppd/schedule');
-$data = json_decode($json, true);
+// What fppd has scheduled.  Straight from fppd's port, past Apache's proxy
+// limits, so it needs a limit of its own: without one an fppd that accepts and
+// never answers held this request (and the scheduler page, which asks for it
+// synchronously) for PHP's default_socket_timeout, 900 s.  fppd answers in
+// milliseconds.
+$scheduleCtx = stream_context_create(array('http' => array('timeout' => 5)));
+$json = @file_get_contents('http://localhost:32322/fppd/schedule', false, $scheduleCtx);
+$data = ($json === false) ? null : json_decode($json, true);
+if (!isset($data['schedule']['items']) || !is_array($data['schedule']['items'])) {
+    echo "<center><font color='red'><b>The schedule preview needs fppd, which is not running or not answering.</b></font></center>\n";
+    exit;
+}
 
 // Load user-defined holidays and merge with locale holidays
 $userHolidaysFile = $settings['configDirectory'] . '/user-holidays.json';

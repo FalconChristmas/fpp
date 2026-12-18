@@ -1,8 +1,14 @@
 <?
 require_once 'config.php';
 
-$json = file_get_contents('http://localhost:32322/fppd/schedule');
-$data = json_decode($json, true);
+// Only whether the scheduler is enabled.  Straight from fppd's port, so with
+// a limit of its own (see schedulePreview.php): an fppd that never answers
+// held this for PHP's default_socket_timeout, 900 s.  Without an answer it
+// is taken as enabled; the calendar's events come from the API, which has
+// Apache's limits.
+$scheduleCtx = stream_context_create(array('http' => array('timeout' => 5)));
+$json = @file_get_contents('http://localhost:32322/fppd/schedule', false, $scheduleCtx);
+$data = ($json === false) ? null : json_decode($json, true);
 $schedulerEnabled = isset($data['schedule']['enabled']) ? $data['schedule']['enabled'] : 1;
 ?>
 <style>

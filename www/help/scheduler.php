@@ -3,7 +3,7 @@
 
 <h4>Top controls</h4>
 <ul>
-    <li><b>Preview</b> (dropdown, top left) — <b>Nested Table View</b> shows the upcoming schedule as a table grouped by playlist, with start and end times expanded. <b>Calendar View</b> shows the same as a monthly calendar. Both open in a dialog that updates from the current schedule; they are read-only previews.</li>
+    <li><b>Preview</b> (dropdown, top left) — <b>Nested Table View</b> shows the upcoming schedule as a table grouped by playlist, with start and end times expanded. <b>Calendar View</b> shows the same as a monthly calendar. Both open in a dialog that updates from the current schedule; they are read-only previews. The Nested Table View shows what fppd has queued, so while fppd is not running (or not answering) it says so instead.</li>
     <li><b>Edit Holidays</b> — Opens the holiday editor. User holidays are stored in <code>api/configfile/user-holidays.json</code> and merged with the locale holidays from Settings → Localization. Each holiday has <b>Display name</b> (e.g. “My Holiday”), <b>Config name</b> (alphanumeric short name used in dates, e.g. MyHoliday, auto-generated from the display name), <b>Month</b> and <b>Day</b>. Saving also rewrites any schedule entries that used a renamed holiday’s old Config name.</li>
     <li><b>Reload</b> — Re-reads <code>api/schedule</code> from disk and rebuilds the table, discarding unsaved edits.</li>
     <li><b>Clear Selection</b> — Deselects all highlighted rows. Enabled Delete and Clone buttons return to disabled.</li>
