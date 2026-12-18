@@ -46,17 +46,20 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
 
 ?>
 
+        // The model names a submodel's Parent is picked from, filled in with
+        // the table (SetModelNames()).  Not asked of fppd while the page is
+        // built: with fppd stopped that left the list empty, and with fppd
+        // not answering it held the whole page until the proxy gave up.
         var PixelOverlayModels = new Array();
-        <?
-        $json = file_get_contents('http://localhost/api/models?simple=true');
-        $models = json_decode($json, true);
-        foreach ($models as $model) {
-            // User data inside a script: see co-other-modules.php.
-            $jsName = json_encode($model, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP);
-            echo "PixelOverlayModels[" . $jsName . "] = " . $jsName . ";";
-        }
 
-        ?>
+        function SetModelNames(models) {
+            PixelOverlayModels = new Array();
+            (Array.isArray(models) ? models : []).forEach(function (m) {
+                if (m && typeof m.Name === 'string') {
+                    PixelOverlayModels[m.Name] = m.Name;
+                }
+            });
+        }
 
         var xlightsSubModels = {};
         <?
@@ -606,18 +609,56 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
         // Save would write the table over the saved models, so it stays off
         // until they are on the page.
         var memMapsLoaded = false;
+        // The table came from config/model-overlays.json, not from fppd: fppd
+        // is not running (or not answering), and Save writes the file.
+        var modelsFromFile = false;
 
         function GetChannelMemMaps() {
-            $.get("api/overlays/models", function (data) {
+            // fppd answers these in milliseconds; one that has not answered in
+            // 15 seconds is not going to.
+            $.ajax({ url: "api/overlays/models", timeout: 15000 }).done(function (data) {
+                SetModelNames(data);
                 updateOverlayEffectMap(data);
                 PopulateChannelMemMapTable(data);
                 memMapsLoaded = true;
-            }).fail(function () {
-                DialogError("Load Pixel Overlay Models", "Load Failed, is fppd running?");
+            }).fail(function (xhr) {
+                // No answer, or Apache's for an fppd that is not running or
+                // not answering: show the saved models.  An error from a
+                // running fppd is reported, and Save stays off.
+                if (xhr.status == 0 || xhr.status == 502 || xhr.status == 503 || xhr.status == 504) {
+                    GetSavedChannelMemMaps();
+                } else {
+                    DialogError("Load Pixel Overlay Models", "Load Failed, is fppd running?");
+                }
             });
-            $.get("api/overlays/settings", function (data) {
-                PopulatePixelOverlaySettings(data);
-            }).fail(function () {
+            $.ajax({ url: "api/overlays/settings", timeout: 15000 }).done(function (data) {
+                if (!modelsFromFile) {
+                    PopulatePixelOverlaySettings(data);
+                }
+            });
+        }
+
+        // Without fppd: the models as saved, so they can still be fixed, added
+        // or removed -- a model fppd cannot load is a reason it is not running.
+        // The models the outputs create exist only while fppd runs.
+        function GetSavedChannelMemMaps() {
+            function show(file) {
+                var models = (file && Array.isArray(file.models)) ? file.models : [];
+                modelsFromFile = true;
+                SetModelNames(models);
+                PopulateChannelMemMapTable(models);
+                PopulatePixelOverlaySettings({ autoCreate: !(file && file.autoCreate === false) });
+                $('#modelsFromFileNote').removeClass('d-none');
+                memMapsLoaded = true;
+            }
+            $.ajax({ url: "api/configfile/model-overlays.json", dataType: "json" }).done(function (file) {
+                show(file);
+            }).fail(function (xhr) {
+                if (xhr.status == 404) {
+                    show({});
+                } else {
+                    DialogError("Load Pixel Overlay Models", "fppd is not running, and the saved models could not be read.");
+                }
             });
         }
 
@@ -740,6 +781,21 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
             data.autoCreate = $("#AutoCreatePixelOverlays").is(':checked');
             postData = JSON.stringify(data, null, 2);
             var autoCreate = data.autoCreate;
+
+            if (modelsFromFile) {
+                // fppd loads the file when it starts (and reloads it if it is
+                // running by now).
+                $.ajax({
+                    url: "api/configfile/model-overlays.json", type: "POST",
+                    contentType: "application/json", data: postData
+                }).done(function () {
+                    $.jGrowl("Pixel Overlay Models saved. fppd loads them when it starts.", { themeState: 'success' });
+                    savedAutoCreate = autoCreate;
+                }).fail(function () {
+                    DialogError("Save Pixel Overlay Models", "Save Failed");
+                });
+                return;
+            }
 
             $.post("api/models", postData).done(function (data) {
                 $.jGrowl("Pixel Overlay Models saved.", { themeState: 'success' });
@@ -1135,6 +1191,10 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
                 <div>
                     Create Overlays Automatically From Outputs: <input id="AutoCreatePixelOverlays" type="checkbox"
                         checked />
+                </div>
+                <div id="modelsFromFileNote" class="alert alert-warning d-none mt-2" role="status">
+                    fppd is not running, so these are the models as saved. Save writes them for fppd to load
+                    when it starts. Models created from the outputs are listed once it is running.
                 </div>
                 <hr>
                 <div class='fppTableWrapper fppTableWrapperAsTable'>
