@@ -1764,10 +1764,15 @@ bool VideoOutputManager::StartConsumer(ConsumerInfo& consumer, const std::string
             });
 
         // Build pipeline: pipewiresrc → videoconvert → videoscale → capsfilter(RGB, WxH) → appsink
+        // processing-deadline=0: nothing ahead of the appsink buffers the
+        // default 20 ms, so GStreamer warned "please add queues" on every
+        // start and used 0 anyway.  A queue would let the 20 ms apply,
+        // and the model would show each frame that much later.
         pipelineDesc += "video/x-raw,format=RGB,width=" + std::to_string(overlayW)
                      + ",height=" + std::to_string(overlayH)
                      + ",pixel-aspect-ratio=1/1"
-                     + " ! appsink name=sink emit-signals=true sync=true max-buffers=2 drop=true";
+                     + " ! appsink name=sink emit-signals=true sync=true max-buffers=2 drop=true"
+                       " processing-deadline=0";
 
         LogInfo(VB_MEDIAOUT, "VideoOutputManager: Overlay consumer '%s' targeting model '%s' (%dx%d)\n",
                 consumer.name.c_str(), consumer.overlayModel.c_str(), overlayW, overlayH);
