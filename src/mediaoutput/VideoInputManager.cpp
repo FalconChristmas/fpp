@@ -1355,7 +1355,7 @@ bool VideoInputManager::StartSource(SourceInfo& source) {
         // single stream and its own dynamic src pad links normally.
         pipelineDesc = srcElement
             + " decodebin name=vdec"
-            + " ! videoconvert"
+            + " ! videoconvert name=" + GStreamerOutput::VIDEO_CHAIN_HEAD
             + " ! videoscale"
             + " ! videorate"
             + " ! " + capsStr
@@ -1374,7 +1374,7 @@ bool VideoInputManager::StartSource(SourceInfo& source) {
         // videorate converts the stream's native framerate to the configured one.
         // clocksync paces bursty HLS delivery at real-time.
         pipelineDesc = srcElement
-            + " ! videoconvert"
+            + " ! videoconvert name=" + GStreamerOutput::VIDEO_CHAIN_HEAD
             + " ! videoscale"
             + " ! videorate"
             + " ! " + capsStr
@@ -1387,7 +1387,7 @@ bool VideoInputManager::StartSource(SourceInfo& source) {
         // clocksync paces delivery at real-time.
         pipelineDesc = srcElement
             + " ! decodebin"
-            + " ! videoconvert"
+            + " ! videoconvert name=" + GStreamerOutput::VIDEO_CHAIN_HEAD
             + " ! videoscale"
             + " ! videorate"
             + " ! " + capsStr
@@ -1417,7 +1417,7 @@ bool VideoInputManager::StartSource(SourceInfo& source) {
         pipelineDesc = srcElement
             + (deviceCaps.empty() ? "" : " ! " + deviceCaps)
             + " ! decodebin"
-            + " ! videoconvert"
+            + " ! videoconvert name=" + GStreamerOutput::VIDEO_CHAIN_HEAD
             + " ! videoscale"
             + " ! videorate"
             + " ! " + capsStr
@@ -1743,7 +1743,7 @@ bool VideoInputManager::StartSourceWithAudio(SourceInfo& source) {
     std::string combinedPipelineDesc =
         "uridecodebin uri=" + GstQuote(videoUrl) + " caps=\"video/x-raw\""
         " buffer-duration=" + std::to_string(bufferNs) +
-        " ! videoconvert"
+        " ! videoconvert name=" + std::string(GStreamerOutput::VIDEO_CHAIN_HEAD) +
         " ! videoscale"
         " ! videorate"
         " ! " + capsStr +

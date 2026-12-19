@@ -1356,9 +1356,18 @@ static gboolean OfferChainCapsToDecoder(GstElement* bin, GstPad* pad, GstElement
     if (!writesDmaBuf) {
         return FALSE;
     }
-    // The video chain starts at the pipeline's "vq", next to the decodebin.
+    // The video chain starts at the pipeline's VIDEO_CHAIN_HEAD, next to the
+    // decodebin: playback's queue, or the converter after a video input's
+    // decodebin (VideoInputManager).  A decodebin inside a uridecodebin
+    // finds it a level up.
+    GstElement* chainHead = nullptr;
     GstObject* parent = gst_object_get_parent(GST_OBJECT(bin));
-    GstElement* chainHead = (parent && GST_IS_BIN(parent)) ? gst_bin_get_by_name(GST_BIN(parent), "vq") : nullptr;
+    while (parent && GST_IS_BIN(parent) && !chainHead) {
+        chainHead = gst_bin_get_by_name(GST_BIN(parent), GStreamerOutput::VIDEO_CHAIN_HEAD);
+        GstObject* up = chainHead ? nullptr : gst_object_get_parent(parent);
+        gst_object_unref(parent);
+        parent = up;
+    }
     if (parent) {
         gst_object_unref(parent);
     }
@@ -2779,7 +2788,7 @@ int GStreamerOutput::Start(int msTime) {
             videoscale = gst_element_factory_make("videoscale", "vscale");
         }
         GstElement* capsfilterVideo = gst_element_factory_make("capsfilter", "vcapsf");
-        GstElement* videoQueue = gst_element_factory_make("queue", "vq");
+        GstElement* videoQueue = gst_element_factory_make("queue", VIDEO_CHAIN_HEAD);
         m_videoAppsink = gst_element_factory_make("appsink", "videosink");
 
         // Set video caps: RGB at overlay model dimensions
@@ -2998,7 +3007,7 @@ int GStreamerOutput::Start(int msTime) {
         // Each kmssink runs on its own DRM lease (DrmCards::AcquireLease())
         // so multiple HDMI outputs on the same card work simultaneously.
         bool haveHdmiConnector = (m_hdmiConnectorId >= 0);
-        GstElement* videoQueue = gst_element_factory_make("queue", "vq");
+        GstElement* videoQueue = gst_element_factory_make("queue", VIDEO_CHAIN_HEAD);
 
         if (haveHdmiConnector) {
 #ifdef HAS_VIDEO_DISPLAY

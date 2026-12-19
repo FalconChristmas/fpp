@@ -106,6 +106,11 @@ public:
     // Also has each decodebin note a hardware video decoder it chooses, for
     // the wedge ladder.
     static void GuardVideoConvertInputs(GstElement* pipeline);
+    // The element a decodebin's video goes to first, one per pipeline:
+    // playback's video queue, or a video input's converter.  A hardware
+    // decoder is offered what the chain from it takes before it picks the
+    // form of its output (OfferChainCapsToDecoder).
+    static constexpr const char* VIDEO_CHAIN_HEAD = "vq";
 
     // The PipeWire sink a slot's audio is routed to ("" = PipeWire's default).
     static std::string PipeWireSinkNameForSlot(int slot);
