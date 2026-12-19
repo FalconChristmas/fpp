@@ -155,6 +155,13 @@ std::shared_ptr<const OutputRangeVec> GetOutputRangesSnapshot(bool precise) {
     return precise ? preciseOutputRanges.load() : outputRanges.load();
 }
 
+// False while the snapshots hold only the {0,8} placeholder: no output or
+// output processor asked for any channels.
+static std::atomic<bool> haveOutputRanges(false);
+bool HaveOutputRanges() {
+    return haveOutputRanges.load();
+}
+
 // Plugin-compatibility API (fpp-brightness and fpp-Capture call this; the
 // return type is not part of the C++ name mangling, so changing it would let
 // an already-compiled plugin misread the return value rather than fail to
@@ -290,6 +297,8 @@ static void ComputeOutputRanges() {
         LogInfo(VB_CHANNELOUT, "OutputProcessor:  Determined range needed %d - %d\n", m1, m2);
         addRange(m1, m2, precise, normal);
     });
+    // sortRanges() puts the placeholder into an empty list, so look first
+    bool have = !precise.empty();
     sortRanges(normal, false);
     sortRanges(precise, true);
     for (auto& r : precise) {
@@ -297,6 +306,7 @@ static void ComputeOutputRanges() {
     }
     preciseOutputRanges.store(std::make_shared<const OutputRangeVec>(std::move(precise)));
     outputRanges.store(std::make_shared<const OutputRangeVec>(std::move(normal)));
+    haveOutputRanges = have;
     Bridge_OutputRangesChanged();
     MultiSync::INSTANCE.Ping();
     MultiSync::INSTANCE.WriteRuntimeInfoFile();

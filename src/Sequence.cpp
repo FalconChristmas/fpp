@@ -506,7 +506,17 @@ int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int 
     // prepareRead() copies the ranges into its own member before returning, so
     // it's safe to pass the temporary snapshot directly -- it lives through the
     // full expression.
-    seqFile->prepareRead(*GetOutputRangesSnapshot(), startFrame < 0 ? 0 : startFrame);
+    //
+    // With no outputs the snapshot is only the {0,8} placeholder.  A sparse V2
+    // file reads its own ranges whatever it is given, so hand it those: the read
+    // is the same, and the placeholder no longer looks like an output the file
+    // is missing channels for.
+    V2FSEQFile* v2 = dynamic_cast<V2FSEQFile*>(seqFile);
+    if (!HaveOutputRanges() && v2 && !v2->m_sparseRanges.empty()) {
+        seqFile->prepareRead(v2->m_sparseRanges, startFrame < 0 ? 0 : startFrame);
+    } else {
+        seqFile->prepareRead(*GetOutputRangesSnapshot(), startFrame < 0 ? 0 : startFrame);
+    }
     // Calculate duration
     m_seqMSRemaining = seqFile->getNumFrames() * seqFile->getStepTime();
     m_seqMSDuration = m_seqMSRemaining.load();

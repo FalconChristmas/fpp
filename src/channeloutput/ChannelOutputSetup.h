@@ -56,6 +56,9 @@ void StoppingOutput();
 // thread publishes a new vector instead of mutating this one. Never null,
 // never empty (defaults to a single {0,8} range).
 std::shared_ptr<const std::vector<std::pair<uint32_t, uint32_t>>> GetOutputRangesSnapshot(bool precise = true);
+// Whether any output asked for channels; false when the snapshot above is only
+// the {0,8} placeholder.
+bool HaveOutputRanges();
 // Plugin-compatibility form (external plugins call this; do not remove or
 // change the signature -- the return type is not mangled, so a change breaks
 // compiled plugins silently instead of at link time). Returns a reference to
