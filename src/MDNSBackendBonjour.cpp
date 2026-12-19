@@ -32,6 +32,7 @@
 #include "EPollManager.h"
 #include "common.h"
 #include "log.h"
+#include "settings.h"
 
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -49,7 +50,6 @@
 static constexpr const char* FPPD_SERVICE = "_fppd._udp";
 static constexpr const char* WLED_SERVICE = "_wled._tcp";
 static constexpr uint16_t FPPD_PORT = 32320;
-static constexpr uint16_t WLED_PORT = 80;
 
 // Everything this backend owns beyond the handles MDNSManager already has a
 // slot for.  Hung off m_backendState.
@@ -70,6 +70,8 @@ public:
     BonjourState* st = nullptr;
     bool isWled = false;
     DNSServiceRef ref = nullptr;
+    // A _wled._tcp resolve's SRV port: where that device's web server is.
+    int httpPort = 0;
 };
 
 // True when `ip` belongs to this machine.  Bonjour resolves our own
@@ -185,7 +187,7 @@ static void DNSSD_API addrinfo_callback(DNSServiceRef ref, DNSServiceFlags flags
             if (isOwnAddress(ip)) {
                 LogDebug(VB_SYNC, "MDNS ignoring our own advertisement at %s\n", ip.c_str());
             } else {
-                op->mgr->HandleResolveIP(ip, op->isWled);
+                op->mgr->HandleResolveIP(ip, op->isWled, op->httpPort);
             }
         }
     }
@@ -213,6 +215,7 @@ static void DNSSD_API resolve_callback(DNSServiceRef ref, DNSServiceFlags flags,
         // second lookup.  IPv4 only: MultiSync speaks v4, and the WLED apps
         // that read our advertisement render v4 too.
         auto* next = new BonjourOp{ op->mgr, op->st, op->isWled, nullptr };
+        next->httpPort = op->isWled ? ntohs(port) : 0;
         DNSServiceRef aref = nullptr;
         DNSServiceErrorType aerr = DNSServiceGetAddrInfo(&aref, 0, interfaceIndex,
                                                          kDNSServiceProtocol_IPv4, hosttarget,
@@ -321,7 +324,7 @@ void MDNSManager::StartBackend() {
         DNSServiceRef wreg = nullptr;
         DNSServiceErrorType werr = DNSServiceRegister(&wreg, 0, 0, m_serviceName.c_str(),
                                                       WLED_SERVICE, nullptr, nullptr,
-                                                      htons(WLED_PORT),
+                                                      htons((uint16_t)getHTTPPort()),
                                                       TXTRecordGetLength(&txt),
                                                       TXTRecordGetBytesPtr(&txt),
                                                       register_callback, this);
@@ -329,7 +332,7 @@ void MDNSManager::StartBackend() {
         if (werr == kDNSServiceErr_NoError && wreg &&
             watchRef(this, st, wreg, "_wled._tcp registration", [st]() { st->wledRegisterRef = nullptr; })) {
             st->wledRegisterRef = wreg;
-            LogDebug(VB_SYNC, "MDNS %s on port %d (mac=%s)\n", WLED_SERVICE, (int)WLED_PORT, mac.c_str());
+            LogDebug(VB_SYNC, "MDNS %s on port %d (mac=%s)\n", WLED_SERVICE, getHTTPPort(), mac.c_str());
         } else {
             LogWarn(VB_SYNC, "MDNS could not register %s (%d)\n", WLED_SERVICE, (int)werr);
             if (wreg) {

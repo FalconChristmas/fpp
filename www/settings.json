@@ -2746,6 +2746,17 @@
 			"size": 64,
 			"maxlength": 128
 		},
+		"HTTPPort": {
+			"name": "HTTPPort",
+			"description": "Web UI Port",
+			"tip": "The TCP port this player's web server listens on. Written by the installer that sets up the web server (a desktop install may not be able to use port 80); changing it here does not move the web server. fppd announces it to the other players so their links and proxies reach this one.",
+			"type": "number",
+			"default": 80,
+			"min": 1,
+			"max": 65535,
+			"step": 1,
+			"gatherStats": true
+		},
 		"MultiSyncMulticast": {
 			"name": "MultiSyncMulticast",
 			"description": "Send MultiSync to ALL remotes via Multicast (239.70.80.80)",

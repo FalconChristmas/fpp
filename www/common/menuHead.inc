@@ -142,7 +142,7 @@ if (isset($themeInfo["postFPPStyleSheet"])) {
 // Pre-populate lastStatusJSON from the local API so the header renders
 // immediately on first page load instead of waiting for the AJAX call.
 $ctx = stream_context_create(['http' => ['timeout' => 2]]);
-$_fpp_status_raw = @file_get_contents('http://127.0.0.1/api/system/status', false, $ctx);
+$_fpp_status_raw = @file_get_contents(LocalWebURL('/api/system/status'), false, $ctx);
 if ($_fpp_status_raw !== false && $_fpp_status_raw !== '') {
     echo '<script type="text/javascript">lastStatusJSON = ' . $_fpp_status_raw . '; lastStatus = lastStatusJSON.status;</script>' . "\n";
 }

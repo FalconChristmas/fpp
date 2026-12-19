@@ -36,6 +36,10 @@ public:
     // keeping an in-flight count must not hold a lock across the call.
     static void DetectControllerViaHTML(const std::string& ip, const std::string& html,
                                         std::function<void(NetworkController*)>&& callback);
+    // The same, for a device whose web server is on `port` (80 or 0 is the
+    // form above): every follow-up question goes to that port too.
+    static void DetectControllerViaHTML(const std::string& ip, int port, const std::string& html,
+                                        std::function<void(NetworkController*)>&& callback);
 
     // Deprecated blocking form, kept only so out-of-tree plugins compiled
     // against the pre-async signature still build and behave as they did: the

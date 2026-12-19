@@ -16,6 +16,7 @@
 
 #include "../common.h"
 #include "../CurlSocket.h"
+#include "../settings.h"
 
 #include "FPPMainMenu.h"
 #include "FPPStatusOLEDPage.h"
@@ -650,7 +651,7 @@ void FPPStatusOLEDPage::runTest(const std::string& test, bool ms) {
     CURL* curl = curl_easy_init();
     SetCurlCloseOnExec(curl);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1);
-    curl_easy_setopt(curl, CURLOPT_URL, "http://localhost/api/command");
+    curl_easy_setopt(curl, CURLOPT_URL, getLocalWebURL("/api/command").c_str());
 
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 50);

@@ -4,9 +4,25 @@
 // into WLED-shaped JSON so the WLED-iOS app and other WLED clients
 // see FPP as a (very minimal) WLED node.
 
+// For $settings (HTTPPort), the way api/index.php loads it: at file scope, so
+// its globals are global, and without the JS block it prints for a page.
+$skipJSsettings = 1;
+require_once __DIR__ . '/../config.php';
+
+// This player's own web UI, on the port the HTTPPort setting names (a desktop
+// install may not serve it on 80), as common.php's LocalWebURL() gives it.
+// Not $_SERVER['SERVER_PORT']: that is the port in the client's Host header,
+// which behind a port mapping or a reverse proxy is not where Apache listens.
+function fpp_local_url($path)
+{
+    global $settings;
+    $port = intval($settings['HTTPPort'] ?? 80);
+    return 'http://127.0.0.1' . (($port > 0 && $port <= 65535 && $port != 80) ? ':' . $port : '') . $path;
+}
+
 function fpp_curl_json($path, $timeout = 2)
 {
-    $ch = curl_init('http://127.0.0.1' . $path);
+    $ch = curl_init(fpp_local_url($path));
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
     curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 1);

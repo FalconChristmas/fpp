@@ -413,10 +413,7 @@ function RemoteJobValidHost($host)
 
 function RemoteJobURL($host, $path)
 {
-    if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-        $host = '[' . $host . ']';
-    }
-    return 'http://' . $host . $path;
+    return 'http://' . fppUrlHostPort($host) . $path;
 }
 
 /**

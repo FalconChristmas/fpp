@@ -219,6 +219,10 @@ void MDNSManager::removeCallback(int id) {
 }
 
 void MDNSManager::HandleResolveIP(const std::string& ip, bool isWled) {
+    HandleResolveIP(ip, isWled, 0);
+}
+
+void MDNSManager::HandleResolveIP(const std::string& ip, bool isWled, int httpPort) {
     bool isNew = false;
     {
         std::unique_lock<std::recursive_mutex> lk(m_callbackLock);
@@ -261,7 +265,7 @@ void MDNSManager::HandleResolveIP(const std::string& ip, bool isWled) {
     // PingSingleRemoteViaHTTP returns as soon as the request is queued and calls
     // UpdateSystem itself from the completion, so there is nothing to keep off
     // this thread and no detached thread needed to do it.
-    MultiSync::INSTANCE.PingSingleRemoteViaHTTP(ip);
+    MultiSync::INSTANCE.PingSingleRemoteViaHTTP(ip, httpPort);
 
     // Take a snapshot of callbacks while holding the lock, then invoke them without the lock
     // to avoid deadlock/iterator invalidation if callbacks modify m_callbacks

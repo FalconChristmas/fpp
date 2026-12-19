@@ -1771,7 +1771,7 @@ function PrintSetting($setting, $callback = '', $options = array(), $plugin = ''
                         $json = "";
                         $url = $s['optionsURL'];
                         if (!preg_match('/^\//', $s['optionsURL'])) {
-                            $url = "http://127.0.0.1/" . $s['optionsURL'];
+                            $url = LocalWebURL("/") . $s['optionsURL'];
                         }
                         $json = file_get_contents($url);
                         $options = json_decode($json, true);
@@ -4559,7 +4559,7 @@ function network_list_interfaces_obj()
 function getKnownFPPSystems()
 {
     $backupHosts = array();
-    $data = file_get_contents('http://localhost/api/fppd/multiSyncSystems');
+    $data = file_get_contents(LocalWebURL('/api/fppd/multiSyncSystems'));
     if (false === $data) {
         return $backupHosts;
     }
@@ -5650,7 +5650,7 @@ function RememberBackupMetadata($backup_file_path, $backup_comment, $backup_trig
  */
 function GenerateBackupViaAPI($backup_comment = "Created via API", $trigger_source = null)
 {
-    $url = 'http://localhost/api/backups/configuration';
+    $url = LocalWebURL('/api/backups/configuration');
     $data = $backup_comment;
 
     if (!is_null($trigger_source)) {
@@ -5707,7 +5707,7 @@ function DoJsonBackupToUSB()
         //Make a call to the copystorage.php page (i.e the File Copy Backup page)
 
         //Build up the URL, include the necessary params so we can call it and have JSON Backups copied across
-        $url = 'http://localhost/copystorage.php?wrapped=1&direction=TOUSB&path=' . urlencode($fileCopy_BackupPath) . '&storageLocation=' . $selected_jsonConfigBackupUSBLocation . '&flags=JsonBackups&delete=no';
+        $url = LocalWebURL('/copystorage.php?wrapped=1&direction=TOUSB&path=') . urlencode($fileCopy_BackupPath) . '&storageLocation=' . $selected_jsonConfigBackupUSBLocation . '&flags=JsonBackups&delete=no';
 
         $ctx = stream_context_create(array('http' => array('method' => 'POST')));
         if (file_get_contents($url, false, $ctx) === false) {
@@ -6119,6 +6119,83 @@ function fppUrlHost(string $host): string
     }
 
     return $host;
+}
+
+/**
+ * The port another player's web UI is on: its "port" in fppd's
+ * /fppd/multiSyncSystems, which is what that player announced in its own pings.
+ * 80 for anything fppd does not list with another port -- every Pi and
+ * BeagleBone, every controller -- and when fppd cannot be asked.  The port
+ * never comes from the request, so a caller cannot use it to reach some other
+ * port on a peer.  fppd is asked once per request, and only when needed.
+ *
+ * @param string $host An address (or hostname) as MultiSync lists it.
+ * @return int The port, 80 if fppd does not list another.
+ */
+function RemoteHTTPPort(string $host): int
+{
+    static $ports = null;
+    if ($ports === null) {
+        $ports = array();
+        $curl = curl_init('http://127.0.0.1:32322/fppd/multiSyncSystems');
+        curl_setopt($curl, CURLOPT_FAILONERROR, true);
+        curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($curl, CURLOPT_CONNECTTIMEOUT_MS, 200);
+        curl_setopt($curl, CURLOPT_TIMEOUT_MS, 2000);
+        $j = json_decode((string) curl_exec($curl), true);
+        curl_close($curl);
+        foreach ((is_array($j) && is_array($j['systems'] ?? null)) ? $j['systems'] : array() as $sys) {
+            $port = intval($sys['port'] ?? 80);
+            if ($port == 80 || $port <= 0 || $port > 65535) {
+                continue;
+            }
+            foreach (array('address', 'hostname') as $k) {
+                if (!empty($sys[$k]) && is_string($sys[$k])) {
+                    $ports[strtolower($sys[$k])] = $port;
+                }
+            }
+        }
+    }
+    return $ports[strtolower(trim($host, '[]'))] ?? 80;
+}
+
+/**
+ * fppUrlHost() plus ":port" for a player whose web UI is not on port 80
+ * (RemoteHTTPPort()): what goes between "http://" and the path of a URL to
+ * another FPP.
+ *
+ * @param string $host An IP address or hostname.
+ * @return string The host, bracketed if IPv6, with its port if not 80.
+ */
+function fppUrlHostPort(string $host): string
+{
+    $port = RemoteHTTPPort($host);
+    return fppUrlHost($host) . (($port == 80) ? '' : (':' . $port));
+}
+
+/**
+ * The port this player's own web UI is on: the HTTPPort setting, which the
+ * installer of a desktop web server writes.  80 on a Pi or BeagleBone.
+ */
+function LocalHTTPPort(): int
+{
+    global $settings;
+    $port = intval($settings['HTTPPort'] ?? 80);
+    return ($port > 0 && $port <= 65535) ? $port : 80;
+}
+
+/**
+ * A URL on this player's own web UI, for PHP that calls its own API:
+ * "http://127.0.0.1[:port]<path>".  Never hard-code http://localhost/ for
+ * those, as a desktop install may serve the UI on another port.  Works from
+ * the command line too, where there is no $_SERVER['SERVER_PORT'].
+ *
+ * @param string $path Starting with "/".
+ */
+function LocalWebURL(string $path = ''): string
+{
+    $port = LocalHTTPPort();
+    return 'http://127.0.0.1' . (($port == 80) ? '' : (':' . $port)) . $path;
 }
 
 /**

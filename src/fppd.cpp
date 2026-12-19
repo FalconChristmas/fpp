@@ -1738,10 +1738,10 @@ int main(int argc, char* argv[]) {
 
             if (0 == topic_in.compare(topic_in.length() - 9, 9, "/shutdown")) {
                 LogInfo(VB_CONTROL, "Shutting down OS for request:   %s\n", topic_in.c_str());
-                urlPost("http://localhost/api/system/shutdown", "", rc);
+                urlPost(getLocalWebURL("/api/system/shutdown"), "", rc);
             } else if (0 == topic_in.compare(topic_in.length() - 8, 8, "/restart")) {
                 LogInfo(VB_CONTROL, "Restarting FPP for request:   %s\n", topic_in.c_str());
-                urlPost("http://localhost/api/system/reboot", "", rc);
+                urlPost(getLocalWebURL("/api/system/reboot"), "", rc);
             } else {
                 LogWarn(VB_CONTROL, "Invalid  request in mqtt_system_callback  %s\n", topic_in.c_str());
             }
@@ -2955,7 +2955,7 @@ void CreateDaemon(void) {
 void PublishStatsForce(std::string reason) {
     SetThreadName("FPP-PubStats");
     std::string result("");
-    urlPost("http://localhost/api/statistics/usage?reason=" + reason, "", result);
+    urlPost(getLocalWebURL("/api/statistics/usage?reason=") + reason, "", result);
     LogInfo(VB_GENERAL, "Publishing statistics because of \"%s\" = %s\n", reason.c_str(), result.c_str());
 }
 

@@ -54,8 +54,7 @@ function GetSetting()
             http_response_code(400);
             return json(array('error' => 'Invalid IP address'));
         }
-        $hostForUrl = (strpos($ip, ':') !== false) ? '[' . $ip . ']' : $ip;
-        $curl = curl_init('http://' . $hostForUrl . '/api/settings/' . rawurlencode($settingName));
+        $curl = curl_init('http://' . fppUrlHostPort($ip) . '/api/settings/' . rawurlencode($settingName));
         // Not followed: the peer could redirect it to a local-only service.
         curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false);
         curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
@@ -98,8 +97,8 @@ function GetSetting()
         if (preg_match('/^\//', $sInfo['optionsURL'])) {
             $json = file_get_contents($sInfo['optionsURL']);
         } else {
-            //SERVER_ADDR is an IPv6 literal when the browser reached us over IPv6, which must be bracketed
-            $json = file_get_contents("http://" . fppUrlHost($_SERVER['SERVER_ADDR']) . "/" . $sInfo['optionsURL']);
+            // This player's own UI, on its HTTPPort (not always 80)
+            $json = file_get_contents(LocalWebURL("/" . $sInfo['optionsURL']));
         }
 
         $sInfo['options'] = json_decode($json, true);
@@ -393,7 +392,7 @@ function PutSetting()
 
         if ($curl !== '') {
             $backupCmd = escapeshellarg($curl) . ' -s -m 300 -X POST -H "Content-Type: text/plain" --data-binary ' .
-                escapeshellarg($backup_comment) . ' http://localhost/api/backups/configuration';
+                escapeshellarg($backup_comment) . ' ' . escapeshellarg(LocalWebURL('/api/backups/configuration'));
 
             //Run them one at a time.  Changing several settings quickly would
             //otherwise have that many full backups writing at once, which on an SD

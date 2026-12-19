@@ -106,6 +106,9 @@ std::string getSimpleXMLTag(const std::string& xml, const std::string& tag);
 // so curl accepts them; IPv4 addresses and hostnames are passed through
 // unchanged.  This is what makes discovery work on IPv6-only networks.
 std::string buildHttpURL(const std::string& address, const std::string& path = "");
+// The same, for a web server on `port`.  80 (and 0, "not known") leave the
+// port out, so the URL is exactly what the two-argument form builds.
+std::string buildHttpURL(const std::string& address, const std::string& path, int port);
 
 // True for an IPv4 127/8 or IPv6 ::1 address.  Discovery treats loopback as
 // "this box finding itself" and never as a peer -- see MultiSync::UpdateSystem().

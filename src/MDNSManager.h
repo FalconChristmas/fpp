@@ -43,6 +43,9 @@ public:
     // via the _wled._tcp browser, in which case it is probed over HTTP rather
     // than the FPP ping protocol.
     void HandleResolveIP(const std::string& ip, bool isWled = false);
+    // httpPort: the SRV port of a _wled._tcp resolve, where its web server is;
+    // 0 when not known.
+    void HandleResolveIP(const std::string& ip, bool isWled, int httpPort);
     void SetServiceBrowser(void* sb);
     void SetWLEDServiceBrowser(void* sb);
     void RegisterService(void* client); // register local _fppd._udp service

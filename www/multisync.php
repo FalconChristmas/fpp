@@ -395,14 +395,24 @@
             return proxies.includes(ip);
         }
 
+        // The port a system's web UI is on, as fppd lists it: 80 unless the
+        // system announced another (a desktop install, typically).
+        function httpPortOf(ip) {
+            var list = (typeof systemsList !== 'undefined' && systemsList) || [];
+            var sys = list.find(function (s) { return s.address === ip; });
+            return (sys && sys.port) ? sys.port : 80;
+        }
+
         function wrapUrlWithProxy(ip, path) {
             if (fppConfig.hideExternalURLs) {
                 return "";
             }
+            var port = httpPortOf(ip);
             if (isProxied(ip)) {
-                return 'proxy/' + ip + path;
+                // a saved proxy passes /proxy/<host>:<port>/ on to that port
+                return 'proxy/' + ip + (port != 80 ? ':' + port : '') + path;
             }
-            return buildHttpURL(ip, path);
+            return buildHttpURL(ip, path, port);
         }
 
         /**

@@ -19,7 +19,7 @@ if (!IsRemotePeerHost($ip)) {
 }
 
 // FPP 5.0+
-RemotePlayerAction('http://' . $ip . '/api/system/reboot', 200, $rc, $connected);
+RemotePlayerAction('http://' . fppUrlHostPort($ip) . '/api/system/reboot', 200, $rc, $connected);
 // Before any output, so a refusal answers an HTTP error (the row shows failed).
 $err = RemotePlayerActionError($ip, 'reboot', $rc, $connected);
 if ($err != '') {
@@ -47,8 +47,8 @@ $endTime = time() + $maxWait - $x; // already waited $x seconds
 
 while ((time() < $endTime) && ($request_content === false)) {
     echo '.';
-    $curl = curl_init('http://' . $ip . '/api/fppd/status');
-    RemotePeerPinCurl($curl, 'http://' . $ip . '/api/fppd/status');
+    $curl = curl_init('http://' . fppUrlHostPort($ip) . '/api/fppd/status');
+    RemotePeerPinCurl($curl, 'http://' . fppUrlHostPort($ip) . '/api/fppd/status');
     curl_setopt($curl, CURLOPT_FAILONERROR, true);
     curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false); // a redirect could point back at loopback
     curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);

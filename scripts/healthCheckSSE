@@ -185,7 +185,7 @@ plugin_source_lines() {
 
 HC_PluginSource() {
     local pluginsource level icon status message details
-    pluginsource=$(curl -s --max-time 3 http://127.0.0.1/api/plugin/source)
+    pluginsource=$(curl -s --max-time 3 "$(localWebURL /api/plugin/source)")
     if [ -z "$pluginsource" ]; then
         return
     fi

@@ -216,7 +216,7 @@ public:
         if (!areas.empty()) {
             areas = areas.substr(0, areas.length() - 1);
             LogInfo(VB_GENERAL, "Areas: %s\n", areas.c_str());
-            std::string url = "http://127.0.0.1/resetConfig.php?areas=" + areas;
+            std::string url = getLocalWebURL("/resetConfig.php?areas=") + areas;
             LogInfo(VB_GENERAL, "Reset URL: %s\n", url.c_str());
             std::string d = doCurlPost(url, 10000);
             LogInfo(VB_GENERAL, "%s\n", d.c_str());
@@ -357,7 +357,7 @@ void FPPMainMenu::itemSelected(const std::string& item) {
                     std::string nitem = item.substr(1);
                     std::string nvdata;
                     std::string nvresults;
-                    std::string nv = "http://127.0.0.1/api/settings/EnableTethering";
+                    std::string nv = getLocalWebURL("/api/settings/EnableTethering");
                     if (nitem == "Automatic") {
                         nvdata = std::string("0");
                     } else if (nitem == "On") {
@@ -369,7 +369,7 @@ void FPPMainMenu::itemSelected(const std::string& item) {
                     }
                     urlPut(nv, nvdata, nvresults);
                     nvdata = std::string("1");
-                    urlPut("http://127.0.0.1/api/settings/rebootFlag", "1", nvresults);
+                    urlPut(getLocalWebURL("/api/settings/rebootFlag"), "1", nvresults);
 
                     RebootPromptPage* pg = new RebootPromptPage("Reboot Required", "Reboot FPPD?", this);
                     pg->autoDelete();
@@ -403,8 +403,8 @@ void FPPMainMenu::itemSelected(const std::string& item) {
                         nv = "remote";
                     }
                     std::string nvresults;
-                    urlPut("http://127.0.0.1/api/settings/fppMode", nv, nvresults);
-                    doCurlPost("http://127.0.0.1/api/system/fppd/restart", 10000);
+                    urlPut(getLocalWebURL("/api/settings/fppMode"), nv, nvresults);
+                    doCurlPost(getLocalWebURL("/api/system/fppd/restart"), 10000);
                     SetCurrentPage(sp);
                 } else {
                     SetCurrentPage(this);
@@ -418,7 +418,7 @@ void FPPMainMenu::itemSelected(const std::string& item) {
         pg->autoDelete();
         SetCurrentPage(pg);
     } else if (item == "Start Playlist") {
-        std::string d = doCurlGet("http://127.0.0.1/api/playlists/playable", 10000);
+        std::string d = doCurlGet(getLocalWebURL("/api/playlists/playable"), 10000);
         Json::Value result;
         if (LoadJsonFromString(d, result)) {
             std::vector<std::string> playlists;
@@ -432,14 +432,14 @@ void FPPMainMenu::itemSelected(const std::string& item) {
             MenuOLEDPage* pg = new MenuOLEDPage(
                 "Playlist", playlists, [sp](const std::string& item) {
                     if (item == "-Stop Now-") {
-                        std::string url = "http://127.0.0.1/api/playlists/stop";
+                        std::string url = getLocalWebURL("/api/playlists/stop");
                         doCurlPost(url, 1000);
                     } else if (item == "-Stop Gracefully-") {
-                        std::string url = "http://127.0.0.1/api/playlists/stopgracefully";
+                        std::string url = getLocalWebURL("/api/playlists/stopgracefully");
                         doCurlPost(url, 1000);
                     } else if (item != "Back") {
                         std::string escItem = escapeURL(item);
-                        std::string url = "http://127.0.0.1/api/playlist/" + escItem + "/start";
+                        std::string url = getLocalWebURL("/api/playlist/") + escItem + "/start";
                         doCurlPost(url, 1000);
                     }
                     SetCurrentPage(sp);

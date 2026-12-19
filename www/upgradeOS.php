@@ -154,7 +154,7 @@ if ($osIsUrl) {
     if ($upgradeSource != '' && $upgradeSource != 'github.com'
         && preg_match('#^https?://github\.com/#i', $_GET['os'])) {
         // $baseFile is the whitelist-validated basename() from above, safe to interpolate.
-        array_unshift($urls, "http://" . fppUrlHost($upgradeSource) . "/api/file/uploads/" . $baseFile);
+        array_unshift($urls, "http://" . fppUrlHostPort($upgradeSource) . "/api/file/uploads/" . $baseFile);
     }
 
     // Open the persistent run BEFORE the (potentially very long) image

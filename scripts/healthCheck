@@ -412,7 +412,7 @@ HC_Warnings() {
 # level ("something was installed while the plugin list was unreachable") renders
 # as a plain pass with explanatory text rather than as a failure.
 HC_PluginSource() {
-    PLUGINSOURCE=$(curl -s --max-time 3 http://127.0.0.1/api/plugin/source)
+    PLUGINSOURCE=$(curl -s --max-time 3 "$(localWebURL /api/plugin/source)")
     if [ "x${PLUGINSOURCE}" = "x" ]; then
         return
     fi

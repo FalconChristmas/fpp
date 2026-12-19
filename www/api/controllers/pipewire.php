@@ -2210,7 +2210,7 @@ function StopSyncCalibrationInternal()
 
     // Also stop any legacy fppd-driven click track in case an older session
     // started one before this fix shipped.
-    $url = 'http://localhost/api/command/Stop%20Media';
+    $url = LocalWebURL('/api/command/Stop%20Media');
     $ctx = stream_context_create(array('http' => array('method' => 'POST', 'timeout' => 5,
         'header' => "Content-Type: application/json\r\n", 'content' => '["fpp_sync_click.wav"]')));
     @file_get_contents($url, false, $ctx);
@@ -9073,7 +9073,7 @@ function GetVideoOverlayModels()
 {
     $models = array();
     $ctx = stream_context_create(array('http' => array('timeout' => 2)));
-    $json = @file_get_contents('http://localhost/api/overlays/models', false, $ctx);
+    $json = @file_get_contents(LocalWebURL('/api/overlays/models'), false, $ctx);
     if ($json === false)
         return $models;
 

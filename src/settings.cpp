@@ -684,6 +684,15 @@ int getSettingInt(const char* setting, int defaultVal) {
     return settings.getSettingInt(setting, defaultVal);
 }
 
+int getHTTPPort() {
+    int port = getSettingInt("HTTPPort", 80);
+    return (port > 0 && port <= 65535) ? port : 80;
+}
+
+std::string getLocalWebURL(const std::string& path) {
+    return buildHttpURL("127.0.0.1", path, getHTTPPort());
+}
+
 bool isPipeWireBackend() {
 #ifdef PLATFORM_OSX
     // There is no PipeWire on macOS, whatever MediaBackend says (its default is

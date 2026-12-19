@@ -225,7 +225,7 @@ function channel_get_output()
             return json(array("status" => "ERROR: Invalid IP address"));
         }
         //IPv6 literals must be bracketed to be usable in a URL
-        $curl = curl_init("http://" . fppUrlHost($ip) . "/api/channel/output/" . urlencode($file));
+        $curl = curl_init("http://" . fppUrlHostPort($ip) . "/api/channel/output/" . urlencode($file));
         curl_setopt($curl, CURLOPT_FAILONERROR, true);
         curl_setopt($curl, CURLOPT_FOLLOWLOCATION, true);
         curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);

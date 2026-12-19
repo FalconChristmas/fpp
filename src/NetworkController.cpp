@@ -60,8 +60,9 @@ public:
     // returns.  That is only for the deprecated blocking overload below; FPP's
     // own callers leave it false.
     Detection(const std::string& ipStr, const std::string& htmlStr,
-              std::function<void(NetworkController*)>&& cb, bool blockingCalls = false) :
+              std::function<void(NetworkController*)>&& cb, bool blockingCalls = false, int portNum = 80) :
         ip(ipStr),
+        port(portNum),
         // Every detector matches near the top of a controller's page; the cap
         // bounds the regex work a hostile LAN device can make us do.
         html(htmlStr.substr(0, MAX_DETECT_HTML)),
@@ -71,7 +72,13 @@ public:
     }
 
     const std::string ip;
+    // The web server the page came from; every question is asked there.
+    const int port;
     const std::string html;
+
+    std::string url(const std::string& path) const {
+        return buildHttpURL(ip, path, port);
+    }
 
     // Deliberately shared by every detector in turn, exactly as the old
     // sequential version shared one object: a detector that fills in vendor and
@@ -204,6 +211,15 @@ void NetworkController::DetectControllerViaHTML(const std::string& ip, const std
     (new Detection(ip, html, std::move(callback)))->run();
 }
 
+void NetworkController::DetectControllerViaHTML(const std::string& ip, int port, const std::string& html,
+                                                std::function<void(NetworkController*)>&& callback) {
+    if (html.empty()) {
+        callback(nullptr);
+        return;
+    }
+    (new Detection(ip, html, std::move(callback), false, port))->run();
+}
+
 NetworkController* NetworkController::DetectControllerViaHTML(const std::string& ip, const std::string& html) {
     if (html.empty()) {
         return nullptr;
@@ -221,7 +237,7 @@ void NetworkController::DetectFPP(Detection* st) {
         st->noMatch();
         return;
     }
-    st->fetch(buildHttpURL(st->ip, "/api/system/info?simple=1"), [this, st](bool ok, const std::string& resp) {
+    st->fetch(st->url("/api/system/info?simple=1"), [this, st](bool ok, const std::string& resp) {
         if (!ok) {
             st->noMatch();
             return;
@@ -284,7 +300,7 @@ void NetworkController::DetectFalconController(Detection* st) {
     vendor = "Falcon";
     vendorURL = "https://pixelcontroller.com";
 
-    st->fetch(buildHttpURL(st->ip, "/status.xml"), [this, st](bool ok, const std::string& resp) {
+    st->fetch(st->url("/status.xml"), [this, st](bool ok, const std::string& resp) {
         std::size_t fStart = ok ? resp.find("<p>") : std::string::npos;
         if (fStart == std::string::npos) {
             st->noMatch();
@@ -354,7 +370,7 @@ void NetworkController::DetectFalconController(Detection* st) {
         if ((typeId == kSysTypeFalconF16v4) ||
             (typeId == kSysTypeFalconF48v4) ||
             (typeId == kSysTypeFalconF16v5)) {
-            st->post(buildHttpURL(st->ip, "/api"),
+            st->post(st->url("/api"),
                      "{\"T\":\"Q\",\"M\":\"ST\",\"B\":0,\"E\":0,\"I\":0,\"P\":{}}",
                      "application/json",
                      [this, st](bool aok, const std::string& aresp) {
@@ -462,7 +478,7 @@ void NetworkController::DetectESPixelStickController(Detection* st) {
     // buildHttpURL() rather than the bare "<ip>/conf" this used to build: that
     // relied on curl guessing the scheme, and it could not work at all for an
     // IPv6 literal, which has to be bracketed.
-    st->fetch(buildHttpURL(st->ip, "/conf"), [this, st](bool ok, const std::string& resp) {
+    st->fetch(st->url("/conf"), [this, st](bool ok, const std::string& resp) {
         if (ok) {
             Json::Value config;
             LoadJsonFromString(resp, config, JsonRoot::Object);
@@ -512,7 +528,7 @@ void NetworkController::DetectBaldrickController(Detection* st) {
     typeStr = "Baldrick";
     systemMode = BRIDGE_MODE;
 
-    st->fetch(buildHttpURL(st->ip, "/system_state"), [this, st](bool ok, const std::string& resp) {
+    st->fetch(st->url("/system_state"), [this, st](bool ok, const std::string& resp) {
         if (!ok) {
             st->noMatch();
             return;
@@ -578,7 +594,7 @@ void NetworkController::DetectBaldrickController(Detection* st) {
         // /system_state has no hostname -- that lives in /settings, which is why
         // this used to be left showing the bare IP.  A failure here is not fatal:
         // the board is already identified, it just keeps the IP as its name.
-        st->fetch(buildHttpURL(st->ip, "/settings"), [this, st](bool sok, const std::string& sresp) {
+        st->fetch(st->url("/settings"), [this, st](bool sok, const std::string& sresp) {
             Json::Value settings;
             if (sok && LoadJsonFromString(sresp, settings, JsonRoot::Object) &&
                 JsonHas(settings, "hostname")) {
@@ -709,7 +725,7 @@ void NetworkController::DetectHinksPixController(Detection* st) {
     // each of MCPU/PCPU/ECPU/WEB is a 3-char prefix ("MS_"/"PS_"/"EZ_"/"WF_")
     // followed by a bare build number, not a dotted version -- so majorVersion
     // is that build number directly and there is no separate minor version.
-    st->fetch(buildHttpURL(st->ip, "/XLights_BoardInfo.cgi"), [this, st](bool ok, const std::string& resp) {
+    st->fetch(st->url("/XLights_BoardInfo.cgi"), [this, st](bool ok, const std::string& resp) {
         // JsonString(), not asString(): jsoncpp throws on a non-string value
         // and this callback runs on the CurlManager thread with nothing to
         // catch it, so an odd reply from the device would take fppd down.
@@ -834,7 +850,7 @@ void NetworkController::DetectExperienceController(Detection* st) {
 
     LogExcess(VB_SYNC, "%s is potentially an Experience controller, checking further\n", st->ip.c_str());
 
-    st->fetch(buildHttpURL(st->ip, "/api/state"), [this, st](bool ok, const std::string& resp) {
+    st->fetch(st->url("/api/state"), [this, st](bool ok, const std::string& resp) {
         Json::Value v;
         if (!ok || !LoadJsonFromString(resp, v, JsonRoot::Object) || !JsonHas(v, "system")) {
             st->noMatch();
@@ -890,7 +906,7 @@ void NetworkController::DetectExperienceController(Detection* st) {
         // their own.  Build the same string the statistics collector has always
         // built from it, so a controller is not identified two different ways
         // depending on which side of FPP is asking.
-        st->fetch(buildHttpURL(st->ip, "/update/identity"), [this, st, network](bool idOk, const std::string& idResp) {
+        st->fetch(st->url("/update/identity"), [this, st, network](bool idOk, const std::string& idResp) {
             Json::Value idv;
             if (idOk && LoadJsonFromString(idResp, idv, JsonRoot::Object) && JsonHas(idv, "id")) {
                 std::string id = idv["id"].asString();
@@ -922,7 +938,7 @@ void NetworkController::DetectExperienceController(Detection* st) {
                 return;
             }
 
-            st->fetch(buildHttpURL(st->ip, "/api/current_state"), [this, st](bool curOk, const std::string& curResp) {
+            st->fetch(st->url("/api/current_state"), [this, st](bool curOk, const std::string& curResp) {
                 Json::Value cur;
                 if (curOk && LoadJsonFromString(curResp, cur, JsonRoot::Object)) {
                     std::string curMac = ExperienceNetworkMac(st->ip, cur["network"]);
@@ -943,7 +959,7 @@ void NetworkController::DetectWLEDController(Detection* st) {
         return;
     }
 
-    st->fetch(buildHttpURL(st->ip, "/json/info"), [this, st](bool ok, const std::string& resp) {
+    st->fetch(st->url("/json/info"), [this, st](bool ok, const std::string& resp) {
         if (!ok) {
             st->noMatch();
             return;
@@ -1001,7 +1017,7 @@ void NetworkController::DetectTwinklyController(Detection* st) {
         return;
     }
 
-    st->fetch(buildHttpURL(st->ip, "/xled/v1/gestalt"), [this, st](bool ok, const std::string& resp) {
+    st->fetch(st->url("/xled/v1/gestalt"), [this, st](bool ok, const std::string& resp) {
         if (!ok) {
             st->noMatch();
             return;
@@ -1046,7 +1062,7 @@ void NetworkController::DetectTwinklyController(Detection* st) {
         // range without a start channel would be worse than none.  MultiSync
         // backfills it from the configured output instead.
 
-        st->fetch(buildHttpURL(st->ip, "/xled/v1/fw/version"), [this, st](bool ok2, const std::string& resp2) {
+        st->fetch(st->url("/xled/v1/fw/version"), [this, st](bool ok2, const std::string& resp2) {
             // Firmware version is a nicety; the device is identified either way.
             if (ok2) {
                 Json::Value fw;

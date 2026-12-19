@@ -27,6 +27,7 @@
 #include <atomic>
 #include "EPollManager.h"
 #include "log.h"
+#include "settings.h"
 
 #include <chrono>
 #include <cerrno>
@@ -218,7 +219,8 @@ static void resolve_callback(AvahiServiceResolver* r,
         // HTTP rather than the FPP ping protocol.
         bool isWled = (type != nullptr && strstr(type, "_wled._tcp") != nullptr);
         // delegate to instance method to avoid accessing private members from C callback
-        mgr->HandleResolveIP(ip, isWled);
+        // A _wled._tcp SRV port is where that device's web server is.
+        mgr->HandleResolveIP(ip, isWled, isWled ? port : 0);
     }
 
     avahi_service_resolver_free(r);
@@ -602,12 +604,12 @@ void MDNSManager::RegisterService(void* client) {
         AvahiStringList* txt = avahi_string_list_new(macTxt.c_str(), NULL);
         int werror = avahi_entry_group_add_service_strlst(group, AVAHI_IF_UNSPEC, AVAHI_PROTO_INET,
                                                          (AvahiPublishFlags)0, m_serviceName.c_str(),
-                                                         "_wled._tcp", NULL, NULL, 80, txt);
+                                                         "_wled._tcp", NULL, NULL, (uint16_t)getHTTPPort(), txt);
         avahi_string_list_free(txt);
         if (werror < 0) {
             LogWarn(VB_SYNC, "Failed to add _wled._tcp service: %s\n", avahi_strerror(werror));
         } else {
-            LogDebug(VB_SYNC, "MDNS _wled._tcp on port 80 (mac=%s)\n", macFlat.c_str());
+            LogDebug(VB_SYNC, "MDNS _wled._tcp on port %d (mac=%s)\n", getHTTPPort(), macFlat.c_str());
         }
     }
 

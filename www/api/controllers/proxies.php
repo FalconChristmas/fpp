@@ -46,9 +46,9 @@ function remoteAction()
     }
 
     if (in_array($action, array('reboot', 'restartFppd'), true)) {
-        $request_content = RemotePlayerAction('http://' . $ip . $action_map[$action], 2000, $http_code);
+        $request_content = RemotePlayerAction('http://' . fppUrlHostPort($ip) . $action_map[$action], 2000, $http_code);
     } else {
-        $curl = curl_init('http://' . $ip . $action_map[$action]);
+        $curl = curl_init('http://' . fppUrlHostPort($ip) . $action_map[$action]);
         curl_setopt($curl, CURLOPT_FAILONERROR, true);
         // Redirects are not followed: the remote would decide what this player
         // fetches, and a Location of http://127.0.0.1/... reaches this player's
@@ -567,7 +567,7 @@ function GetProxiedURL()
         return;
     }
 
-    $url = "http://$ip/$urlPart";
+    $url = "http://" . fppUrlHostPort($ip) . "/$urlPart";
     $data = @file_get_contents($url);
 
     if ($data === false) {

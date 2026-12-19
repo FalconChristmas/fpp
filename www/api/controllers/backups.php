@@ -27,7 +27,7 @@ function ProxyBackupToRemote($remotePath, $method = 'GET')
 	}
 
 	// IPv6 literals must be bracketed in a URL.
-	$url = 'http://' . fppUrlHost($ip) . '/api/backups/' . $remotePath;
+	$url = 'http://' . fppUrlHostPort($ip) . '/api/backups/' . $remotePath;
 
 	$curl = curl_init($url);
 	curl_setopt($curl, CURLOPT_FOLLOWLOCATION, true);

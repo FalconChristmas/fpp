@@ -59,6 +59,15 @@ int setSetting(const std::string& key, const int value);
 int SetSetting(const std::string& key, const std::string& value);
 int SetSetting(const std::string& key, const int value);
 
+// The TCP port this player's web UI (Apache/PHP) listens on: the HTTPPort
+// setting, which whatever installs the web server writes.  80 unless it is set
+// to a valid port, which on a Pi or BeagleBone it never is.
+int getHTTPPort();
+// "http://127.0.0.1[:port]<path>": this player's own web UI, for fppd's calls
+// into its PHP API.  Never hard-code http://localhost/ for those: a desktop
+// install may serve the UI on another port.
+std::string getLocalWebURL(const std::string& path);
+
 // Returns true if MediaBackend is using the PipeWire/GStreamer stack
 // (either Simple PipeWire or PipeWire Advanced — both share the same runtime).
 bool isPipeWireBackend();

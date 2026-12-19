@@ -3133,7 +3133,7 @@
           "fppd"
         ],
         "summary": "fppd/multiSyncSystems",
-        "description": "List the MultiSync systems discovered on the network.",
+        "description": "List the MultiSync systems discovered on the network. Each system's `port` is the TCP port its web UI listens on (80 unless it reports another).",
         "parameters": [
           {
             "name": "localOnly",

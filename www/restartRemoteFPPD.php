@@ -19,8 +19,8 @@ if (!IsRemotePeerHost($ip)) {
 
 if (isset($_GET['mode'])) {
     $mode = $_GET['mode'];
-    $curl = curl_init('http://' . $ip . '/api/settings/fppMode');
-    RemotePeerPinCurl($curl, 'http://' . $ip . '/api/settings/fppMode');
+    $curl = curl_init('http://' . fppUrlHostPort($ip) . '/api/settings/fppMode');
+    RemotePeerPinCurl($curl, 'http://' . fppUrlHostPort($ip) . '/api/settings/fppMode');
     curl_setopt($curl, CURLOPT_FAILONERROR, true);
     curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false); // a redirect could point back at loopback
     curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
@@ -42,7 +42,7 @@ if (isset($_GET['mode'])) {
 
 // FPP 5.0+.  quick=1: a remote's RestartFPPD() has only ever taken 1, so the
 // quick=true this sent got every remote a full stop and start.
-RemotePlayerAction('http://' . $ip . '/api/system/fppd/restart?quick=1', 200, $rc, $connected);
+RemotePlayerAction('http://' . fppUrlHostPort($ip) . '/api/system/fppd/restart?quick=1', 200, $rc, $connected);
 // Before any output, so a refusal answers an HTTP error (the row shows failed).
 $err = RemotePlayerActionError($ip, 'restart', $rc, $connected);
 if ($err != '') {
@@ -69,8 +69,8 @@ $endTime = time() + $maxWait; // already waited $x seconds
 
 while ((time() < $endTime) && ($request_content === false)) {
     echo '.';
-    $curl = curl_init('http://' . $ip . '/api/fppd/status');
-    RemotePeerPinCurl($curl, 'http://' . $ip . '/api/fppd/status');
+    $curl = curl_init('http://' . fppUrlHostPort($ip) . '/api/fppd/status');
+    RemotePeerPinCurl($curl, 'http://' . fppUrlHostPort($ip) . '/api/fppd/status');
     curl_setopt($curl, CURLOPT_FAILONERROR, true);
     curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false); // a redirect could point back at loopback
     curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);

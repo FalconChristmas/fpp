@@ -1395,7 +1395,7 @@ PlayerResource::~PlayerResource() {
  */
 
 /**
- * List the MultiSync systems discovered on the network.
+ * List the MultiSync systems discovered on the network. Each system's `port` is the TCP port its web UI listens on (80 unless it reports another).
  *
  * @route GET /api/fppd/multiSyncSystems
  * @param int localOnly Set to 1 to return only the local system.

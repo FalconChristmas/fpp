@@ -125,6 +125,49 @@ static const char* MULTISYNC_MULTICAST_ADDRESS = "239.70.80.80"; // 239.F.P.P
 static constexpr int PING_V3_LEN = 294;
 static constexpr int PING_UUID_MAX = 64; // plus its NUL
 static constexpr int PING_V4_LEN = PING_V3_LEN + PING_UUID_MAX + 1;
+static constexpr int PING_V5_LEN = PING_V4_LEN + 2; // + web UI port
+
+// The web UI port of every system that serves it somewhere other than 80 -- a
+// desktop install, typically.  Kept here rather than in MultiSyncSystem, whose
+// layout plugins can see (the inline GetRemoteSystems()), so adding it changed
+// no plugin ABI; it moves into the system's own record when that layout can
+// next change.
+//
+// Only a ping writes an entry, because a ping is a device describing itself.
+// One without the field (v4 and older) comes from an FPP that predates it, and
+// those always serve on 80, so it clears the entry.  HTTP detection and mDNS
+// never touch it.  Entries go when the last system at their address does.
+//
+// s_httpPortsLock is a leaf: nothing is called while it is held, so it may be
+// taken with m_systemsLock held (never the other way round).
+static std::mutex s_httpPortsLock;
+static std::map<std::string, int> s_httpPorts;
+// This player's own web UI port (getHTTPPort()), kept current by a listener.
+static std::atomic<int> s_localHTTPPort{ 80 };
+
+static int LookupHTTPPort(const std::string& address) {
+    std::unique_lock<std::mutex> lock(s_httpPortsLock);
+    auto it = s_httpPorts.find(address);
+    return it == s_httpPorts.end() ? 80 : it->second;
+}
+
+// True when it changed what is recorded.
+static bool RecordHTTPPort(const std::string& address, int port) {
+    std::unique_lock<std::mutex> lock(s_httpPortsLock);
+    auto it = s_httpPorts.find(address);
+    if (port == 80) {
+        if (it == s_httpPorts.end()) {
+            return false;
+        }
+        s_httpPorts.erase(it);
+        return true;
+    }
+    if (it != s_httpPorts.end() && it->second == port) {
+        return false;
+    }
+    s_httpPorts[address] = port;
+    return true;
+}
 static uint32_t MULTISYNC_MULTICAST_ADD = inet_addr(MULTISYNC_MULTICAST_ADDRESS);
 
 NetInterfaceInfo::NetInterfaceInfo() :
@@ -475,6 +518,8 @@ Json::Value MultiSyncSystem::toJSON(bool local, bool timestamps) {
     free(s);
 
     system["address"] = address;
+    // The web UI's port, so a URL to this system is http://address:port/.
+    system["port"] = local ? (int)s_localHTTPPort : LookupHTTPPort(address);
     system["hostname"] = hostname;
     system["version"] = version;
     system["model"] = model;
@@ -543,6 +588,8 @@ int MultiSync::Init(void) {
     } else {
         m_multiSyncEnabled = getSettingInt("MultiSyncEnabled", 0);
     }
+
+    s_localHTTPPort = getHTTPPort();
 
     FillInInterfaces();
     FillLocalSystemInfo();
@@ -626,7 +673,61 @@ int MultiSync::Init(void) {
         });
     }
 
+    // Whatever installs the web server writes HTTPPort, normally before fppd
+    // starts.  A change while running is announced at once, so the other
+    // players' links follow it without waiting for the next periodic ping.
+    registerSettingsListener("MultiSync", "HTTPPort", [this](const std::string& v) {
+        {
+            std::unique_lock<std::mutex> lock(s_listenerQuiesceLock);
+            if (s_listenersShutdown) {
+                return;
+            }
+            ++s_listenersInFlight;
+        }
+        struct InFlight {
+            ~InFlight() {
+                std::unique_lock<std::mutex> lock(s_listenerQuiesceLock);
+                if (--s_listenersInFlight == 0) {
+                    s_listenerQuiesceCV.notify_all();
+                }
+            }
+        } inFlight;
+        SetLocalHTTPPort(getHTTPPort());
+    });
+
     return 1;
+}
+
+// What a ping from `address` said about its web UI port.  Recorded only for an
+// address that is listed: UpdateSystem() turns some pings away (loopback, the
+// 169.254 address of a device already listed elsewhere), and an entry with no
+// system would never be forgotten.
+void MultiSync::NoteHTTPPort(const std::string& address, int port) {
+    std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
+    bool listed = std::any_of(m_remoteSystems.begin(), m_remoteSystems.end(),
+                              [&address](const MultiSyncSystem& sys) { return sys.address == address; });
+    if (listed && RecordHTTPPort(address, port)) {
+        LogDebug(VB_SYNC, "%s serves its web UI on port %d\n", address.c_str(), port);
+    }
+}
+
+void MultiSync::SetLocalHTTPPort(int port) {
+    if (s_localHTTPPort.exchange(port) == port) {
+        return;
+    }
+    LogInfo(VB_SYNC, "Web UI port is now %d\n", port);
+    Ping();
+}
+
+// Caller holds m_systemsLock.
+void MultiSync::ForgetHTTPPortIfUnused(const std::string& address) {
+    for (auto& sys : m_remoteSystems) {
+        if (sys.address == address) {
+            return;
+        }
+    }
+    std::unique_lock<std::mutex> lock(s_httpPortsLock);
+    s_httpPorts.erase(address);
 }
 
 /*
@@ -725,14 +826,19 @@ void MultiSync::UpdateSystem(MultiSyncSystemType type,
                     LogInfo(VB_SYNC, "Removing link-local %s for %s, now at %s\n",
                             it->address.c_str(), hostname.c_str(), ipForAddress.c_str());
                     unicastChanged |= it->supportsUnicast;
+                    std::string gone = it->address;
                     it = m_remoteSystems.erase(it);
+                    ForgetHTTPPortIfUnused(gone);
                     continue;
                 }
                 LogInfo(VB_SYNC, "Moving %s from link-local %s to %s\n",
                         hostname.c_str(), it->address.c_str(), ipForAddress.c_str());
                 // Set here rather than left to update() below: update() leaves
                 // a multisync-learned entry alone when the report isn't one.
+                // The new address's own pings report its web UI port.
+                std::string oldAddress = it->address;
                 it->address = ipForAddress;
+                ForgetHTTPPortIfUnused(oldAddress);
                 std::vector<std::string> parts = split(ipForAddress, '.');
                 if (parts.size() == 4) {
                     it->ipa = atoi(parts[0].c_str());
@@ -783,7 +889,9 @@ void MultiSync::UpdateSystem(MultiSyncSystemType type,
             LogWarn(VB_SYNC, "More than %zu remote systems known; forgetting %s to make room\n",
                     MAX_REMOTE_SYSTEMS, oldest->address.c_str());
             unicastChanged |= oldest->supportsUnicast;
+            std::string gone = oldest->address;
             m_remoteSystems.erase(oldest);
+            ForgetHTTPPortIfUnused(gone);
         }
         MultiSyncSystem sys;
         sys.update(type, majorVersion, minorVersion, fppMode, address, hostname, version, model, ranges, uuid, multiSync, sendingMultiSync);
@@ -1440,6 +1548,7 @@ Json::Value MultiSync::GetSyncStats() {
 
     result["masterIP"] = syncMaster;
     result["masterHostname"] = masterHostname;
+    result["masterPort"] = LookupHTTPPort(syncMaster); // its web UI
 
     return result;
 }
@@ -1818,7 +1927,7 @@ void MultiSync::PumpHTTPDiscovery() {
         // ip may be a hostname, so this must not be a fixed-size buffer
         // (a fixed buffer would silently truncate hostnames and they'd
         //  never get discovered - see issue #2667)
-        discoveryGet(buildHttpURL(ip, "/"), [this, ip, exact](int rc, const std::string& resp) {
+        discoveryGet(buildHttpURL(ip, "/", LookupHTTPPort(ip)), [this, ip, exact](int rc, const std::string& resp) {
             // A 200 is the normal answer.  rc == 0 with a body is the HTTP/0.9
             // case -- there is no status line to report -- and is equally good;
             // rc == 0 with nothing is a transfer that never connected.  This is
@@ -1976,7 +2085,9 @@ void MultiSync::PeriodicPing() {
                     superLongGap = true;
                 }
                 unicastChanged |= it->supportsUnicast;
+                std::string gone = it->address;
                 it = m_remoteSystems.erase(it);
+                ForgetHTTPPortIfUnused(gone);
             } else if (it->lastSeen < timeoutRePing) {
                 if (it->multiSync) {
                     PingSingleRemote(*it, 1);
@@ -2308,7 +2419,7 @@ void MultiSync::ForEachRemoteMatching(const std::string& address,
 }
 
 void MultiSync::FetchSystemInfo(const std::string& address) {
-    std::string url = buildHttpURL(address, "/api/system/info");
+    std::string url = buildHttpURL(address, "/api/system/info", LookupHTTPPort(address));
     ++m_infoFetchesInFlight;
     // `address` is captured by value on purpose: m_remoteSystems is a vector of
     // values that UpdateSystem() push_back()s into, so any pointer or reference
@@ -2374,7 +2485,7 @@ void MultiSync::FetchSystemInfo(const std::string& address) {
 }
 
 void MultiSync::FetchCapeInfo(const std::string& address) {
-    std::string url = buildHttpURL(address, "/api/cape");
+    std::string url = buildHttpURL(address, "/api/cape", LookupHTTPPort(address));
     ++m_infoFetchesInFlight;
     CurlManager::INSTANCE.addGet(url, [this, address](int rc, const std::string& resp) {
         --m_infoFetchesInFlight;
@@ -2449,19 +2560,28 @@ void MultiSync::PumpHTTPPings() {
 // does not describe reality.  (It is the entry point every caller outside this
 // file uses, which is why the accounting lives here rather than in the pump.)
 void MultiSync::PingSingleRemoteViaHTTP(const std::string& address) {
+    PingSingleRemoteViaHTTP(address, 0);
+}
+
+// `port` is where the device said its web server is (an mDNS SRV record); 0
+// for "not known", which probes the port its pings reported, or 80.
+void MultiSync::PingSingleRemoteViaHTTP(const std::string& address, int port) {
     {
         std::unique_lock<std::mutex> lock(m_httpProbeLock);
         ++m_httpPingsInFlight;
     }
-    StartHTTPPing(address);
+    StartHTTPPing(address, port);
 }
 
 // Asks whatever is at `address` for its front page and hands the answer to the
 // controller detectors.  Both halves are asynchronous, so this returns as soon
 // as the request is queued.  The caller must already have claimed an in-flight
 // slot; whichever path below finishes the probe releases it.
-void MultiSync::StartHTTPPing(const std::string& address) {
-    CurlManager::INSTANCE.addGet(buildHttpURL(address), [this, address](int rc, const std::string& resp) {
+void MultiSync::StartHTTPPing(const std::string& address, int port) {
+    if (port <= 0) {
+        port = LookupHTTPPort(address);
+    }
+    CurlManager::INSTANCE.addGet(buildHttpURL(address, "", port), [this, address, port](int rc, const std::string& resp) {
         // The address may be queued for a re-ping again from here on: the
         // answer (or the failure) is in.
         {
@@ -2475,7 +2595,7 @@ void MultiSync::StartHTTPPing(const std::string& address) {
             FinishHTTPPing();
             return;
         }
-        NetworkController::DetectControllerViaHTML(address, resp, [this, address](NetworkController* nc) {
+        NetworkController::DetectControllerViaHTML(address, port, resp, [this, address](NetworkController* nc) {
             if (nc) {
                 UpdateSystem(nc->typeId, nc->majorVersion, nc->minorVersion,
                              nc->systemMode, nc->ip, nc->hostname, nc->version,
@@ -2564,12 +2684,12 @@ int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int disc
     InitControlPacket(cpkt);
 
     cpkt->pktType = CTRL_PKT_PING;
-    cpkt->extraDataLen = PING_V4_LEN;
+    cpkt->extraDataLen = PING_V5_LEN;
 
     unsigned char* ed = (unsigned char*)(outBuf + 7);
     memset(ed, 0, cpkt->extraDataLen);
 
-    ed[0] = 4;                    // ping version 4
+    ed[0] = 5;                    // ping version 5
     ed[1] = discover > 0 ? 1 : 0; // 0 = ping, 1 = discover
     ed[2] = sysInfo.type;
     ed[3] = (sysInfo.majorVersion & 0xFF00) >> 8;
@@ -2594,6 +2714,10 @@ int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int disc
     if (sysInfo.uuid != "Unknown") {
         strncpy((char*)(ed + PING_V3_LEN), sysInfo.uuid.c_str(), PING_UUID_MAX);
     }
+    // v5: the port this player's web UI is on, MSB first like the versions.
+    int httpPort = s_localHTTPPort;
+    ed[PING_V4_LEN] = (httpPort >> 8) & 0xFF;
+    ed[PING_V4_LEN + 1] = httpPort & 0xFF;
     return sizeof(ControlPkt) + cpkt->extraDataLen;
 }
 
@@ -3089,6 +3213,7 @@ void MultiSync::ShutdownSync(void) {
                                "MultiSyncUnicastSubnets" }) {
             unregisterSettingsListener("MultiSync", s);
         }
+        unregisterSettingsListener("MultiSync", "HTTPPort");
         std::unique_lock<std::mutex> lock(s_listenerQuiesceLock);
         s_listenersShutdown = true;
         s_listenerQuiesceCV.wait(lock, []() { return s_listenersInFlight == 0; });
@@ -4712,12 +4837,25 @@ void MultiSync::ProcessPingPacket(ControlPkt* pkt, int len, const std::string& s
         }
     }
 
+    // v5: the port the sender's web UI is on.  Without it, 80: the sender
+    // predates the field, and every FPP that does serves its UI there.
+    int httpPort = 80;
+    if (pkt->extraDataLen >= PING_V5_LEN) {
+        httpPort = ((int)extraData[PING_V4_LEN] << 8) | extraData[PING_V4_LEN + 1];
+        if (httpPort == 0) {
+            httpPort = 80;
+        }
+    }
+
     if (isInstance) {
         std::string uuid = isLocal ? getSetting("SystemUUID") : (pktUUID.empty() ? "Unknown" : pktUUID);
         multiSync->UpdateSystem(type, majorVersion, minorVersion,
                                 systemMode, address, hostname, version,
                                 typeStr, ranges, uuid, true,
                                 systemMode & 0x04 ? true : false);
+        if (!isLocal) {
+            multiSync->NoteHTTPPort(address, httpPort);
+        }
 
         // A discover ping is what an instance sends as its fppd starts (fppd.cpp
         // calls Discover() during startup), and a restart is exactly when most

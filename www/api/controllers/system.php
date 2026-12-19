@@ -1592,8 +1592,9 @@ function SystemGetStatus()
         foreach ($ipAddresses as $ip) {
             //validate IP address is a valid IPv4 or IPv6 address - possibly overkill but have seen IPv6 addresses polled
             if (filter_var($ip, FILTER_VALIDATE_IP)) {
-                //IPv6 literals must be bracketed to be usable in a URL
-                $urlHost = fppUrlHost($ip);
+                //IPv6 literals must be bracketed to be usable in a URL, and a
+                //player whose web UI is not on 80 is asked on its own port
+                $urlHost = fppUrlHostPort($ip);
                 if ($type == "Genius") {
                     $curl = curl_init("http://" . $urlHost . "/api/state");
                 } else if ($type == "WLED") {
@@ -1643,7 +1644,7 @@ function SystemGetStatus()
                     $result[$ip]["status_name"] = "password";
                 } else if ($responseCode == 404 && $type == "FPP") {
                     // old device, possibly ESPixelStick, maybe FPP4
-                    $curl = curl_init("http://" . fppUrlHost($ip) . "/fppjson.php?command=getFPPstatus&advancedView=true");
+                    $curl = curl_init("http://" . fppUrlHostPort($ip) . "/fppjson.php?command=getFPPstatus&advancedView=true");
                     curl_setopt($curl, CURLOPT_FAILONERROR, true);
                     curl_setopt($curl, CURLOPT_FOLLOWLOCATION, true);
                     curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);

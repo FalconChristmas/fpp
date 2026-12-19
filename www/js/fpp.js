@@ -200,9 +200,15 @@ var _pluginUpdatePollRetriesLeft = PLUGIN_UPDATE_POLL_RETRIES;
 // No zone-id ("%eth0") handling on purpose: a link-local address can't be
 // reached from the browser regardless of how it's encoded, so callers filter
 // those out instead of building a URL that can never work.
-function buildHttpURL(ip, path) {
+// port: where the device's web UI is, as MultiSync lists it ("port" in
+// /api/fppd/multiSyncSystems).  Left out (or 80), the URL has no port.
+function buildHttpURL(ip, path, port) {
 	path = path || '';
 	var host = ip.indexOf(':') !== -1 ? '[' + ip + ']' : ip;
+	port = parseInt(port, 10);
+	if (port > 0 && port != 80) {
+		host += ':' + port;
+	}
 	return 'http://' + host + path;
 }
 
@@ -7604,7 +7610,11 @@ function niceDuration (ms) {
 
 function ShowMultiSyncStats (data) {
 	var master =
-		"<a href='" + buildHttpURL(data.masterIP, '') + "'>" + data.masterIP + '</a>';
+		"<a href='" +
+		buildHttpURL(data.masterIP, '', data.masterPort) +
+		"'>" +
+		data.masterIP +
+		'</a>';
 	if (data.masterHostname != '') master += ' (' + data.masterHostname + ')';
 
 	$('#syncMaster').html(master);
@@ -14952,36 +14962,79 @@ function ReloadContentList (baseUrl, inp) {
 	// One entry per host, in order; a host that fails leaves its own out.
 	var answers = [];
 	var pending = numHosts;
-	hosts.forEach(function (burl, i) {
-		// Relative to the page: it keeps the origin (with its port and scheme), and
-		// a UI opened through another player's proxy asks through its own player,
-		// the one that sends the command.
-		var path = !local && burl !== currentHost ? 'proxy/' + encodeURIComponent(burl) + '/' : '';
-		var requestUrl = new URL(path + url, document.baseURI).href;
-		reload.push(
-			$.ajax({
-				dataType: 'json',
-				timeout: 5000,
-				url: requestUrl,
-				success: function (data) {
-					answers[i] = data;
-				},
-				complete: function () {
-					pending--;
-					// Not if superseded, or the form was re-rendered meanwhile, or
-					// nobody answered: then the list stays as it is.
-					if (
-						pending == 0 &&
-						answers.length > 0 &&
-						arg.data('reload') === reload &&
-						document.contains(arg[0])
-					) {
-						FillContentList(arg, answers, numHosts, local);
+	var askHosts = function (ports) {
+		hosts.forEach(function (burl, i) {
+			// Relative to the page: it keeps the origin (with its port and scheme), and
+			// a UI opened through another player's proxy asks through its own player,
+			// the one that sends the command.  A player whose web UI is not on 80 is
+			// reached through /proxy/<address>:<port>/.
+			var port = ports[burl];
+			var path =
+				!local && burl !== currentHost ?
+					'proxy/' + encodeURIComponent(burl) + (port ? ':' + port : '') + '/'
+				:	'';
+			var requestUrl = new URL(path + url, document.baseURI).href;
+			reload.push(
+				$.ajax({
+					dataType: 'json',
+					timeout: 5000,
+					url: requestUrl,
+					success: function (data) {
+						answers[i] = data;
+					},
+					complete: function () {
+						pending--;
+						// Not if superseded, or the form was re-rendered meanwhile, or
+						// nobody answered: then the list stays as it is.
+						if (
+							pending == 0 &&
+							answers.length > 0 &&
+							arg.data('reload') === reload &&
+							document.contains(arg[0])
+						) {
+							FillContentList(arg, answers, numHosts, local);
+						}
 					}
+				})
+			);
+		});
+	};
+	if (local || multiSyncHTTPPorts !== null) {
+		askHosts(local ? {} : multiSyncHTTPPorts);
+		return;
+	}
+	// The ports first, as fppd lists them; in `reload`, so cancelling the
+	// reload cancels this too.
+	reload.push(
+		$.ajax({
+			dataType: 'json',
+			timeout: 5000,
+			url: new URL('api/fppd/multiSyncSystems', document.baseURI).href,
+			success: function (data) {
+				multiSyncHTTPPorts = MultiSyncHTTPPortsOf(data);
+			},
+			complete: function () {
+				if (arg.data('reload') === reload) {
+					// Without the list, every host is asked on port 80.
+					askHosts(multiSyncHTTPPorts || {});
 				}
-			})
-		);
+			}
+		})
+	);
+}
+
+// The web UI port of each system /api/fppd/multiSyncSystems lists with one
+// other than 80 (a desktop install), by address; null until first fetched.
+var multiSyncHTTPPorts = null;
+function MultiSyncHTTPPortsOf (data) {
+	var ports = {};
+	((data && data.systems) || []).forEach(function (sys) {
+		var port = parseInt(sys.port, 10);
+		if (sys.address && port > 0 && port != 80) {
+			ports[sys.address] = port;
+		}
 	});
+	return ports;
 }
 
 function FillContentList (arg, answers, numHosts, local) {

@@ -757,6 +757,14 @@ std::string buildHttpURL(const std::string& address, const std::string& path) {
     return "http://" + host + path;
 }
 
+std::string buildHttpURL(const std::string& address, const std::string& path, int port) {
+    if (port <= 0 || port == 80 || port > 65535) {
+        return buildHttpURL(address, path);
+    }
+    std::string url = buildHttpURL(address);
+    return url + ":" + std::to_string(port) + path;
+}
+
 // DEPRECATED -- see the comment on the declarations in common.h.  Kept for
 // external plugins and for the callers that have no main loop to complete a
 // CurlManager request against.

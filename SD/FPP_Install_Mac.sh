@@ -3,6 +3,14 @@
 ARCH=$(uname -p)
 MEDIADIR=$(pwd)
 
+# The web UI's port.  80 unless FPP_HTTP_PORT says otherwise (for a Mac where
+# something else already has 80): FPP_HTTP_PORT=8080 ./FPP_Install_Mac.sh
+HTTPPORT="${FPP_HTTP_PORT:-80}"
+if ! [[ "${HTTPPORT}" =~ ^[0-9]+$ ]] || [ "${HTTPPORT}" -lt 1 ] || [ "${HTTPPORT}" -gt 65535 ]; then
+    echo "FPP_HTTP_PORT must be a port number (1-65535), not '${HTTPPORT}'"
+    exit 1
+fi
+
 if [ "${ARCH}" == "arm" ]; then
     BREWLOC="/opt/homebrew"
 else
@@ -127,6 +135,12 @@ mkdir -p plugins
 mkdir -p scripts
 mkdir -p sequences
 mkdir -p tmp
+# fppd announces this to the other players, and PHP calls its own API on it.
+touch settings
+sed -i '' '/^HTTPPort *=/d' settings
+if [ "${HTTPPORT}" != "80" ]; then
+    echo "HTTPPort = \"${HTTPPORT}\"" >> settings
+fi
 mkdir -p upload
 mkdir -p videos
 mkdir -p virtualdisplay_assets
@@ -145,12 +159,12 @@ USER=$(whoami)
 
 # Two changes cannot be made from an Include and must be edited in the base
 # config, so we snapshot it first for a clean restore on uninstall:
-#   * switch the listen port to 80 (an Include can only *add* a Listen, which
-#     would leave the original :8080 bound as well)
+#   * switch the listen port to ${HTTPPORT} (an Include can only *add* a Listen,
+#     which would leave the original :8080 bound as well)
 #   * switch the MPM from prefork to event (only one MPM may be loaded, so this
 #     cannot be done additively). Patterns are anchored so re-runs are no-ops.
 backup_orig "$HTTPCONF"
-sed -i '' -e "s/^Listen 8080.*/Listen [::]:80/" -e "s/^Listen 80$/Listen [::]:80/" $HTTPCONF
+sed -i '' -e "s/^Listen .*/Listen [::]:${HTTPPORT}/" $HTTPCONF
 sed -i '' -e "s+^#LoadModule mpm_event+LoadModule mpm_event+" $HTTPCONF
 sed -i '' -e "s+^LoadModule mpm_prefork+#LoadModule mpm_prefork+" $HTTPCONF
 grep -q "extra/fpp.conf" "$HTTPCONF" || echo "IncludeOptional ${FPPHTTPCONF}" >> "$HTTPCONF"
@@ -166,6 +180,8 @@ cat > "$FPPHTTPCONF" <<EOF
 
 # Part 1 -- macOS glue. Homebrew's httpd has no Debian-style mods-enabled, so
 # load the modules etc/apache2.site relies on (guards make re-runs no-ops).
+# FPP's VirtualHost is on this port (apache2.site defaults it to 80).
+Define FPP_HTTP_PORT ${HTTPPORT}
 <IfModule !proxy_module>
     LoadModule proxy_module lib/httpd/modules/mod_proxy.so
 </IfModule>
@@ -324,4 +340,8 @@ brew services start php
 # must run in the system (root) domain via sudo rather than the user domain.
 sudo brew services start httpd
 
-echo "Installation complete.  You should now be able to point your browser at http://localhost to use to FPP."
+if [ "${HTTPPORT}" == "80" ]; then
+    echo "Installation complete.  You should now be able to point your browser at http://localhost to use to FPP."
+else
+    echo "Installation complete.  You should now be able to point your browser at http://localhost:${HTTPPORT} to use to FPP."
+fi

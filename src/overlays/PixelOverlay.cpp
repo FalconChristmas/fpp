@@ -2077,7 +2077,7 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
             LogDebug(VB_COMMAND, "POST /api/models/raw from %s: saved %zu bytes to %s\n",
                      getEffectiveClientIP(req).c_str(), content.length(), filename);
             std::string nvresults;
-            urlPut("http://127.0.0.1/api/settings/restartFlag", "1", nvresults);
+            urlPut(getLocalWebURL("/api/settings/restartFlag"), "1", nvresults);
             return makeStringResponse("{ \"Status\": \"OK\", \"Message\": \"\"}", 200);
         } else if (parts.size() == 1) {
             // Check the shape before replacing the file: whatever lands there
@@ -2121,7 +2121,7 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
             lock.unlock();
             if (autoCreateChanged) {
                 std::string nvresults;
-                urlPut("http://127.0.0.1/api/settings/restartFlag", "1", nvresults);
+                urlPut(getLocalWebURL("/api/settings/restartFlag"), "1", nvresults);
             }
             return makeStringResponse("{ \"Status\": \"OK\", \"Message\": \"\"}", 200);
         }

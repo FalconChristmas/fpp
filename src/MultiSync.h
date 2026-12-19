@@ -384,6 +384,7 @@ public:
     // Detect/refresh a single non-multisync remote (e.g. a WLED node found
     // via mDNS) by fetching its HTTP root and running controller detection.
     void PingSingleRemoteViaHTTP(const std::string& address);
+    void PingSingleRemoteViaHTTP(const std::string& address, int port);
     void Discover(void);
     void PeriodicPing();
 
@@ -506,7 +507,7 @@ private:
     // the cap defines in MultiSync.cpp for why an unbounded fan-out is the
     // wrong thing on a show network.
     void PumpHTTPPings();
-    void StartHTTPPing(const std::string& address);
+    void StartHTTPPing(const std::string& address, int port = 0);
     void FinishHTTPPing();
     void PumpHTTPDiscovery();
     void FinishHTTPDiscovery();
@@ -514,6 +515,12 @@ private:
     void ProcessSyncPacket(ControlPkt* pkt, int len, MultiSyncStats* stats);
     void ProcessCommandPacket(ControlPkt* pkt, int len, MultiSyncStats* stats);
     void ProcessPingPacket(ControlPkt* pkt, int len, const std::string& src, MultiSyncStats* stats, const std::string& incomingIp = "");
+
+    // The web UI ports ("port" in GetSystems(); s_httpPorts in MultiSync.cpp).
+    // Forget...() needs m_systemsLock held; the others take it themselves.
+    void NoteHTTPPort(const std::string& address, int port);
+    void ForgetHTTPPortIfUnused(const std::string& address);
+    void SetLocalHTTPPort(int port);
     void ProcessPluginPacket(ControlPkt* pkt, int len, MultiSyncStats* stats);
     void ProcessFPPCommandPacket(ControlPkt* pkt, int len, MultiSyncStats* stats);
 

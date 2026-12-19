@@ -345,7 +345,7 @@ static std::unique_ptr<Command::Result> setTargetedVolume(const std::string& tar
     }
 
     std::vector<std::string> curlArgs = {
-        "http://localhost/api/system/volume",
+        getLocalWebURL("/api/system/volume"),
         "POST",
         SaveJsonToString(body)
     };
@@ -871,7 +871,7 @@ std::unique_ptr<Command::Result> ApplyRoutingPresetCommand::run(const std::vecto
         return std::make_unique<Command::ErrorResult>("No preset name specified");
     }
     // Build the API call — POST to the live-apply endpoint with the preset name
-    std::string url = "http://localhost/api/pipewire/audio/routing/presets/live-apply";
+    std::string url = getLocalWebURL("/api/pipewire/audio/routing/presets/live-apply");
     // Serialized, not concatenated: a preset name with a quote or backslash
     // in it made invalid JSON (or a different request).
     Json::Value body;

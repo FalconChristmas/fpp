@@ -19,7 +19,7 @@ if (!filter_var($ip, FILTER_VALIDATE_IP) || !IsRemotePeerHost($ip)) {
 }
 
 // FPP 5.0+
-RemotePlayerAction('http://' . $ip . '/api/system/shutdown', 200, $rc, $connected);
+RemotePlayerAction('http://' . fppUrlHostPort($ip) . '/api/system/shutdown', 200, $rc, $connected);
 // Before any output, so a refusal answers an HTTP error (the row shows failed).
 $err = RemotePlayerActionError($ip, 'shutdown', $rc, $connected);
 if ($err != '') {
