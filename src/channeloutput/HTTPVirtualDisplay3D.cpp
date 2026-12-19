@@ -378,7 +378,13 @@ void HTTPVirtualDisplay3DOutput::SelectThread(void) {
                     m_connList.erase(m_connList.begin() + i);
                     m_connListChanged = true;
                 } else {
-                    LogErr(VB_CHANNELOUT, "Read failed for 3D socket %d, connection %d.  Closing connection.\n", m_connList[i], i);
+                    // ECONNRESET: the viewer went away with frames unread (e.g. Apache dropping the proxy on tab close)
+                    int err = errno;
+                    if (err == ECONNRESET) {
+                        LogDebug(VB_CHANNELOUT, "3D socket %d, connection %d reset by peer.  Closing connection.\n", m_connList[i], i);
+                    } else {
+                        LogErr(VB_CHANNELOUT, "Read failed for 3D socket %d, connection %d: %s.  Closing connection.\n", m_connList[i], i, FPPstrerror(err));
+                    }
                     close(m_connList[i]);
                     m_connList.erase(m_connList.begin() + i);
                     m_connListChanged = true;
