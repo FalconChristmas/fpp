@@ -36,6 +36,9 @@ public:
     BBBPinCapabilities(const std::string& n, uint32_t g, uint32_t offset);
 
     virtual void releasePin() const override;
+    // releasePin() for a line that must not float once let go, such as a
+    // pixel data line: it is left as an input pulled low.  See BBBUtils.cpp.
+    void releasePinPulledLow() const;
     virtual int configPin(const std::string& mode = "gpio",
                           bool directionOut = true,
                           const std::string& desc = "") const override;

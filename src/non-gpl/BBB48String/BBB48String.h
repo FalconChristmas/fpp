@@ -59,8 +59,11 @@ public:
     virtual bool SupportsTesting() const { return true; }
 
 private:
-    void StopPRU(bool wait = true);
+    void StopPRU(bool wait = true, int timeoutMs = 25);
     int StartPRU(bool both);
+    int sendBlankFrame();
+    int frameTimeMs() const;
+    void releaseDataPins();
 
     std::string m_subType;
 
@@ -80,12 +83,15 @@ private:
         uint32_t frameSize = 0;
         int maxStringLen = 0;
         bool copyToPru = true;
-        uint32_t outputStringLen;
+        uint32_t outputStringLen = 0;
         // the Falcon V4 config packet for the chain heads this PRU drives,
         // pre-transposed into the frame's byte-lane format; empty when none
         std::vector<uint8_t> falconPacketLanes;
     } m_gpio0Data, m_gpioData;
     std::vector<PixelString*> m_strings;
+    // the header pins the strings are clocked out on; released pulled low
+    // in Close(), not with m_usedGPIOS, which ChannelOutput leaves floating
+    std::list<std::string> m_dataPins;
     // per string, per virtual string: nonzero when chMap[i+3] == chMap[i]+3
     // for the whole map, letting prepData skip the map indirection
     std::vector<std::vector<uint8_t>> m_vsAffine;
@@ -115,7 +121,7 @@ private:
     bool m_sendFalconPacket = false;
 
     void prepData(FrameData& d, unsigned char* channelData);
-    void sendData(FrameData& d, uint32_t* dptr);
+    void sendData(FrameData& d, uint32_t* dptr, bool force = false);
     void createOutputLengths(FrameData& d, const std::string& pfx, std::vector<std::string>& args);
     void groupFalconV4Chains();
     void setupFalconV4Lanes(FrameData& d, const std::vector<std::array<uint8_t, 64>>& packets,

@@ -399,6 +399,30 @@ void BBBPinCapabilities::releasePin() const {
     }
 }
 
+// releasePin() leaves a line floating: "reset" is an input with no pull, and
+// freeing an AM335x GPIO line turns it back into an input.  On a pixel data
+// line the cape's buffer turns whatever a floating line picks up into data
+// that the strings latch and go on showing (issue #3287).  Here the pad is
+// pulled down while the line is still driven low, and only then is the line
+// freed, so nothing leaves it undriven in between.  The pull-down is in the
+// pad register, so it lasts after fppd exits, until the pin is configured
+// again.
+void BBBPinCapabilities::releasePinPulledLow() const {
+    setValue(false);
+    if (FileExists("/usr/bin/pinctrl") && name[0] == 'P' && (name[2] == '_' || name[2] == '-')) {
+        char pinName[16];
+        snprintf(pinName, sizeof(pinName), "%s", name.c_str());
+        if (pinName[2] == '-') {
+            pinName[2] = '_';
+        }
+
+        char buf[256];
+        snprintf(buf, sizeof(buf), "/usr/bin/pinctrl -s %s gpio_pd", pinName);
+        system(buf);
+    }
+    GPIODCapabilities::releasePin();
+}
+
 int BBBPinCapabilities::configPin(const std::string& m,
                                   bool directionOut,
                                   const std::string& desc) const {
