@@ -1858,7 +1858,7 @@ public:
             }
             return std::make_unique<Command::Result>("Schedule Updated");
         }
-        return std::make_unique<Command::Result>("Error extending Schedule");
+        return std::make_unique<Command::ErrorResult>("Error extending Schedule");
     }
 };
 
