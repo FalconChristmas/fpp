@@ -444,10 +444,10 @@ getSetting() {
             # return an empty value.  Read anyway on timeout.
             exec {FD}<$CFGFILE
             flock -s -w 5 ${FD} || echo "getSetting: ${CFGFILE} still locked after 5s, reading ${SETTING} anyway" >&2
-            grep -i --binary-files=text "^${SETTING}\s*=.*" ${CFGFILE} | sed -E -e "s/^${SETTING}\s*=\s*(.*)/\1/" -e 's/"//g'
+            grep -i --binary-files=text "^${SETTING}[[:space:]]*=.*" ${CFGFILE} | sed -E -e "s/^${SETTING}[[:space:]]*=[[:space:]]*(.*)/\1/" -e 's/"//g'
             exec {FD}<&-
         else
-            grep -i --binary-files=text "^${SETTING}\s*=.*" ${CFGFILE} | sed -E -e "s/^${SETTING}\s*=\s*(.*)/\1/" -e 's/"//g'
+            grep -i --binary-files=text "^${SETTING}[[:space:]]*=.*" ${CFGFILE} | sed -E -e "s/^${SETTING}[[:space:]]*=[[:space:]]*(.*)/\1/" -e 's/"//g'
         fi
     fi
 }
@@ -466,7 +466,7 @@ localWebURL() {
 
 getSettingLocked() {
     SETTING=$1
-    grep -i --binary-files=text "^${SETTING}\s*=.*" ${CFGFILE} | sed -e "s/.*=\s*//" -e 's/"//g'
+    grep -i --binary-files=text "^${SETTING}[[:space:]]*=.*" ${CFGFILE} | sed -e "s/.*=[[:space:]]*//" -e 's/"//g'
 }
 
 # getSettingInfo SETTING_NAME ATTRIBUTE_NAME
