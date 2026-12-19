@@ -2870,10 +2870,13 @@ void V2FSEQFile::prepareRead(const std::vector<std::pair<uint32_t, uint32_t>>& r
             static std::set<std::string> warned;
             std::unique_lock<std::mutex> lock(warnedLock);
             if (!effectSeq && warned.insert(m_filename).second) {
-                // xLights writes a (0,N) sparse range into every fseq, only call it sparse if it really is
-                bool sparse = m_sparseRanges.size() > 1 || (!m_sparseRanges.empty() && m_sparseRanges[0].first != 0);
-                LogWarn(VB_SEQUENCE, "%s does not contain all output channels. Outputs need %u channels starting at %u, sequence has %u channels%s.\n",
-                        m_filename.c_str(), cnt, st + 1, m_seqChannelCount, sparse ? " (sparse)" : "");
+                // A sparse file's channel count spans channels it has no data
+                // for, so name the range it does hold
+                uint32_t hs = m_sparseRanges.empty() ? 0 : m_sparseRanges[0].first;
+                uint32_t hc = m_sparseRanges.empty() ? m_seqChannelCount : m_sparseRanges[0].second;
+                std::string more = m_sparseRanges.size() > 1 ? " and " + std::to_string(m_sparseRanges.size() - 1) + " more range(s)" : "";
+                LogWarn(VB_SEQUENCE, "%s does not contain all output channels: an output range needs channels %u-%u, the file has channels %u-%u%s.\n",
+                        m_filename.c_str(), st + 1, st + cnt, hs + 1, hs + hc, more.c_str());
             }
             break;
         }
