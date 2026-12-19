@@ -18,7 +18,7 @@ function scripts_list()
     $scripts = array();
     if ($d = opendir($settings['scriptDirectory'])) {
         while (($file = readdir($d)) !== false) {
-            if (!is_dir($file)) {
+            if (!is_dir($settings['scriptDirectory'] . '/' . $file)) {
                 array_push($scripts, $file);
             }
         }
