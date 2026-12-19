@@ -821,6 +821,55 @@ bool VideoOutputManager::IsSlotChannelMember(const ConsumerInfo& c, int streamSl
            std::find(c.streamSlots.begin(), c.streamSlots.end(), streamSlot) != c.streamSlots.end();
 }
 
+bool VideoOutputManager::GetSlotChannelOverlaySize(int streamSlot, int& width, int& height) const {
+    width = 0;
+    height = 0;
+    const std::string channel = StreamSlotManager::GetVideoNodeName(streamSlot);
+    int maxW = 0;
+    int maxH = 0;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (const auto& c : m_consumers) {
+        // A consumer bound to a fixed source reads only that source, whatever
+        // plays -- unless the source it names is this very channel.
+        if (!c.sourceNode.empty()) {
+            if (c.sourceNode == channel)
+                return false;
+            continue;
+        }
+        if (!c.streamSlots.empty() && streamSlot > 0 &&
+            std::find(c.streamSlots.begin(), c.streamSlots.end(), streamSlot) == c.streamSlots.end())
+            continue;
+        if (c.type == "overlay") {
+            PixelOverlayModel* model = PixelOverlayManager::INSTANCE.getModel(c.overlayModel);
+            if (!model || model->getWidth() <= 0 || model->getHeight() <= 0)
+                return false;
+            maxW = std::max(maxW, model->getWidth());
+            maxH = std::max(maxH, model->getHeight());
+            continue;
+        }
+        if (c.type == "hdmi") {
+            // StartConsumer() never starts these HDMI members, so they don't read
+            // the channel (same tests, same order: keep in step with it and
+            // StartHdmiConsumerGroup()).  Usually it is the member media shows on.
+            if (c.connectorId <= 0 || c.cardPath.empty())
+                continue;
+#ifdef HAS_GSTREAMER
+            if (!c.connector.empty() && !GStreamerOutput::ResolveDrmConnector(c.connector).connected)
+                continue;
+#endif
+            if (m_mediaConnectors.count(c.connectorId))
+                continue;
+        }
+        // RTP, any other HDMI member, or an unknown type: full size, as before.
+        return false;
+    }
+    if (maxW <= 0 || maxH <= 0)
+        return false;
+    width = maxW;
+    height = maxH;
+    return true;
+}
+
 std::vector<VideoOutputManager::HdmiConsumerInfo> VideoOutputManager::GetHdmiConsumers(
     int streamSlot, const std::set<int>& skipConnectorIds) const {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -1547,6 +1596,10 @@ bool VideoOutputManager::StartConsumer(ConsumerInfo& consumer, const std::string
             return false;
         }
 
+        // GetSlotChannelOverlaySize() and StartHdmiConsumerGroup() repeat
+        // this function's three skip tests for HDMI members (no connector,
+        // not connected, media shows on it): keep the three in step.
+        //
         // Check if the connector is actually connected before launching
         // a consumer pipeline — avoids wasted effort and error log noise.
         // The mode reported here is also the authority on the display size:

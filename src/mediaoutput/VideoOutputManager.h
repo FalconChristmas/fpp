@@ -124,6 +124,13 @@ public:
     /// intervideo channel, which media playback publishes only when asked.
     bool HasSlotChannelConsumers(int streamSlot) const;
 
+    /// The box that holds the largest model (widest width, tallest height)
+    /// when every member reading stream slot `streamSlot`'s channel is a pixel
+    /// overlay.  False, with 0x0, when anything else reads it (an RTP member,
+    /// an HDMI member that media does not show on itself) or a model is
+    /// missing.  RTSP mounts are the caller's to check.
+    bool GetSlotChannelOverlaySize(int streamSlot, int& width, int& height) const;
+
     /// Return HDMI consumer info for consumers that match the given stream
     /// slot but whose connectorId is NOT in skipConnectorIds.
     std::vector<HdmiConsumerInfo> GetHdmiConsumers(

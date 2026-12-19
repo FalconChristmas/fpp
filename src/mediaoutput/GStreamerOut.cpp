@@ -3352,13 +3352,40 @@ int GStreamerOutput::Start(int msTime) {
             // memory) out of the consumers' pipelines: this videoconvert has
             // the copy guard every converter in this pipeline gets.
             bool slotChannelWanted = VideoOutputManager::Instance().HasSlotChannelConsumers(m_streamSlot);
+            bool rtspWanted = false;
 #ifdef HAS_RTSP_OUTPUT_GSTREAMER
-            slotChannelWanted = slotChannelWanted || RTSPOutputManager::INSTANCE.ServesStreamSlot(m_streamSlot);
+            rtspWanted = RTSPOutputManager::INSTANCE.ServesStreamSlot(m_streamSlot);
+            slotChannelWanted = slotChannelWanted || rtspWanted;
 #endif
             if (slotChannelWanted) {
                 std::string channel = StreamSlotManager::GetVideoNodeName(m_streamSlot);
+                // When only pixel overlay members read the channel, publish it
+                // already scaled to fit twice the box that holds their models:
+                // converting every frame at full size starved an HDMI display
+                // on the same video (Pi 3B+, 1080p30: about 64 frames in 600).
+                // Twice, because I420 has one colour sample per 2x2 pixels;
+                // each member's own videoscale fits the frame to its model and
+                // adds the borders.  Other readers (RTP, RTSP, an HDMI member)
+                // keep the full-size frame.  The size is fixed for the video: a
+                // reader that starts mid-video (a new member, an RTSP mount, a
+                // display plugged in) gets the small frame until the next video.
+                int boxW = 0;
+                int boxH = 0;
+                bool scaled = !rtspWanted &&
+                              VideoOutputManager::Instance().GetSlotChannelOverlaySize(m_streamSlot, boxW, boxH);
                 GstElement* chQueue = gst_element_factory_make("queue", "vchq");
-                GstElement* chConvert = gst_element_factory_make("videoconvert", "vchconv");
+                // One videoconvertscale scales the decoded frame as it converts
+                // it, behind the copy guard every converter here gets.  Without
+                // it (GStreamer before 1.22) the channel stays full size.
+                GstElement* chConvert = scaled ? gst_element_factory_make("videoconvertscale", "vchconv") : nullptr;
+                if (chConvert) {
+                    // The caps already keep the source's shape: no black edge
+                    // where a size rounds.
+                    g_object_set(chConvert, "add-borders", FALSE, NULL);
+                } else {
+                    scaled = false;
+                    chConvert = gst_element_factory_make("videoconvert", "vchconv");
+                }
                 GstElement* chCaps = gst_element_factory_make("capsfilter", "vchcaps");
                 GstElement* chSink = gst_element_factory_make("intervideosink", "vchsink");
                 if (chQueue && chConvert && chCaps && chSink) {
@@ -3373,9 +3400,14 @@ int GStreamerOutput::Start(int msTime) {
                     if (!kmsBranches.empty()) {
                         g_object_set(chQueue, "leaky", 2, NULL);
                     }
-                    GstCaps* i420 = gst_caps_from_string("video/x-raw,format=I420");
-                    g_object_set(chCaps, "caps", i420, NULL);
-                    gst_caps_unref(i420);
+                    GstCaps* formatCaps = scaled ? gst_caps_new_simple("video/x-raw",
+                                                                 "format", G_TYPE_STRING, "I420",
+                                                                 "width", GST_TYPE_INT_RANGE, 1, 2 * boxW,
+                                                                 "height", GST_TYPE_INT_RANGE, 1, 2 * boxH,
+                                                                 "pixel-aspect-ratio", GST_TYPE_FRACTION, 1, 1, NULL)
+                                                 : gst_caps_from_string("video/x-raw,format=I420");
+                    g_object_set(chCaps, "caps", formatCaps, NULL);
+                    gst_caps_unref(formatCaps);
                     // sync: with no display there is no kmssink, and a file with
                     // no audio track loses the audio sink too, so this may be the
                     // only sink left to hold playback to the clock; without it the
@@ -3389,7 +3421,12 @@ int GStreamerOutput::Start(int msTime) {
                         (teeSrc = gst_element_request_pad_simple(vtee, "src_%u")) &&
                         (qSink = gst_element_get_static_pad(chQueue, "sink")) &&
                         gst_pad_link(teeSrc, qSink) == GST_PAD_LINK_OK) {
-                        LogDebug(VB_MEDIAOUT, "GStreamer: video published on channel %s\n", channel.c_str());
+                        if (scaled) {
+                            LogDebug(VB_MEDIAOUT, "GStreamer: video published on channel %s, scaled to fit %dx%d\n",
+                                     channel.c_str(), 2 * boxW, 2 * boxH);
+                        } else {
+                            LogDebug(VB_MEDIAOUT, "GStreamer: video published on channel %s\n", channel.c_str());
+                        }
                     } else {
                         LogWarn(VB_MEDIAOUT, "GStreamer: could not publish video on channel %s\n", channel.c_str());
                     }
