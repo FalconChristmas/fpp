@@ -418,7 +418,15 @@ int main(int argc, char* argv[]) {
             dest->enableMinorVersionFeatures(fseqMinVersion);
 
             if (ranges.empty()) {
-                ranges.push_back(std::pair<uint32_t, uint32_t>(0, 999999999));
+                // The whole file: a sparse file's own ranges, otherwise all its
+                // channels.  Asking for more than it holds made prepareRead()
+                // log that it lacks output channels on every copy
+                V2FSEQFile* v2src = dynamic_cast<V2FSEQFile*>(src);
+                if (v2src && !v2src->m_sparseRanges.empty()) {
+                    ranges = v2src->m_sparseRanges;
+                } else {
+                    ranges.push_back(std::pair<uint32_t, uint32_t>(0, src->getMaxChannel()));
+                }
             } else if (fseqMajVersion == 2 && sparse) {
                 V2FSEQFile* f = (V2FSEQFile*)dest;
                 f->m_sparseRanges = ranges;
