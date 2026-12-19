@@ -533,6 +533,13 @@
             "HelpTxt": "",
             "HelpPageType": "md",
             "WarningGroup": "Output_Warnings"
+        },
+        {
+            "id": 75,
+            "Title": "Plugin Modified FPP's Files",
+            "HelpTxt": "",
+            "HelpPageType": "md",
+            "WarningGroup": "Plugin_Warnings"
         }
     ]
 }
