@@ -1375,7 +1375,8 @@ function LoadTroubleShootingCommands()
     global $troubleshootingCommandsLoaded;
 
     if (!$troubleshootingCommandsLoaded) {
-        $file = '/opt/fpp/www/troubleshoot-commands.json';
+        // This tree's, which is /opt/fpp only on the appliance.
+        $file = __DIR__ . '/troubleshoot-commands.json';
 
         if (file_exists($file)) {
             $data = json_decode(file_get_contents($file), true);
