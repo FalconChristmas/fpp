@@ -997,7 +997,7 @@ if (isset($_GET['cpu'])) {
                                 </h3>
                             </div>
                             <?php
-                            $coresNum = (int) $cores;
+                            $coresNum = (int) $_nc;
                             $threshGreen = number_format($coresNum * 0.70, 2);
                             $threshYellow = number_format($coresNum * 0.90, 2);
                             ?>
