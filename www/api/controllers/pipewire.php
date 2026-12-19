@@ -9089,8 +9089,10 @@ function GetVideoOverlayModels()
             continue;
         $models[] = array(
             'name' => $name,
-            'width' => isset($model['Width']) ? intval($model['Width']) : 0,
-            'height' => isset($model['Height']) ? intval($model['Height']) : 0,
+            // width/height is the model's real size; Width/Height, when
+            // there at all, is only what its config set.
+            'width' => intval($model['width'] ?? 0),
+            'height' => intval($model['height'] ?? 0),
         );
     }
 
