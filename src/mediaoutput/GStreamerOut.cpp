@@ -3353,8 +3353,17 @@ int GStreamerOutput::Start(int msTime) {
                 GstElement* chCaps = gst_element_factory_make("capsfilter", "vchcaps");
                 GstElement* chSink = gst_element_factory_make("intervideosink", "vchsink");
                 if (chQueue && chConvert && chCaps && chSink) {
-                    g_object_set(chQueue, "leaky", 2, "max-size-buffers", 2,
+                    g_object_set(chQueue, "max-size-buffers", 2,
                                  "max-size-bytes", 0, "max-size-time", (guint64)0, NULL);
+                    // With a display, its kmssink holds the video to the clock,
+                    // and the leaky queue keeps this branch's conversion from
+                    // ever holding that display up.  With none, this sink is
+                    // all that holds the video back -- the sound holds it only
+                    // once the audio queues have filled, seconds ahead -- and a
+                    // leaky queue would drop every frame decoded ahead of it.
+                    if (!kmsBranches.empty()) {
+                        g_object_set(chQueue, "leaky", 2, NULL);
+                    }
                     GstCaps* i420 = gst_caps_from_string("video/x-raw,format=I420");
                     g_object_set(chCaps, "caps", i420, NULL);
                     gst_caps_unref(i420);
@@ -3362,8 +3371,7 @@ int GStreamerOutput::Start(int msTime) {
                     // no audio track loses the audio sink too, so this may be the
                     // only sink left to hold playback to the clock; without it the
                     // file decodes as fast as it can and is over before a consumer
-                    // has started.  The leaky queue keeps a waiting sink from ever
-                    // backing up the tee.
+                    // has started.
                     g_object_set(chSink, "channel", channel.c_str(), "sync", TRUE, NULL);
                     std::vector<GstElement*> chain = { chQueue, chConvert, chCaps, chSink };
                     GstPad* teeSrc = nullptr;
