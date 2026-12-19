@@ -14,6 +14,7 @@
 
 #include <getopt.h>
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <mutex>
@@ -266,5 +267,6 @@ int MacOSGetVolume() {
 
     // Set new volume level
     AudioObjectGetPropertyData(id, &volumeAddress, 0, nullptr, &volumeSize, &volume);
-    return volume * 100;
+    // Rounded: CoreAudio keeps 50% as 0.4999..., and truncating it read back 49.
+    return (int)lroundf(volume * 100.0f);
 }
