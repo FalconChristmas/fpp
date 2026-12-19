@@ -130,11 +130,20 @@
                         if (!SavePlaylistAs(new_playlist_name, '', ''))
                             return;
 
-                        DeleteNamedPlaylist(name);
+                        CloseModalDialog("RenamePlaylistDialog");
+                        if (!DeleteNamedPlaylist(name)) {
+                            // Saved under the new name, but the old one is
+                            // still there: stay so the error is seen, with
+                            // both listed and the new one in the editor.
+                            SetPlaylistName(new_playlist_name);
+                            $('.playlistEditorHeaderTitle').text(new_playlist_name);
+                            PopulateLists({ onPlaylistArrayLoaded: onPlaylistArrayLoaded });
+                            EnableButtonClass('playlistEditButton');
+                            return;
+                        }
                         PopulateLists();
 
                         SetPlaylistName(new_playlist_name);
-                        CloseModalDialog("RenamePlaylistDialog");
                         location.reload();
                     },
                     Cancel: function () {
@@ -157,23 +166,37 @@
             DeleteNamedPlaylist(name, options);
         }
 
+        // Returns whether the playlist is gone.  Synchronous, so callers can
+        // stay on the page to show a failure instead of reloading.
         function DeleteNamedPlaylist(name, options) {
             var postDataString = "";
+            var deleted = true;
+            var gone = function () {
+                PopulateLists(options);
+                $.jGrowl("Playlist Deleted", {
+                    themeState: 'success'
+                });
+            };
             $.ajax({
                 dataType: "json",
                 url: "api/playlist/" + encodeURIComponent(name),
                 type: "DELETE",
                 async: false,
                 success: function (data) {
-                    PopulateLists(options);
-                    $.jGrowl("Playlist Deleted", {
-                        themeState: 'success'
-                    });
+                    gone();
                 },
                 error: function (xhr, status, error) {
-                    DialogError('Error Deleting Playlist', "Error deleting '" + name + "' playlist: " + error);
+                    // Already deleted (from another tab): it is gone, as asked.
+                    if (xhr.status == 404) {
+                        gone();
+                        return;
+                    }
+                    deleted = false;
+                    var message = (xhr.responseJSON && xhr.responseJSON.Message) || error || status;
+                    DialogError('Error Deleting Playlist', "Error deleting '" + EscapeHtml(name) + "' playlist: " + EscapeHtml(message));
                 }
             });
+            return deleted;
         }
 
         function formatTime(seconds) {
@@ -391,14 +414,16 @@
                 keyboard: false,
                 buttons: {
                     "Delete": function () {
-                        DeleteNamedPlaylist(name, {
+                        CloseModalDialog("DeletePlaylistDialog");
+                        // On failure, stay so the error dialog is seen.
+                        if (DeleteNamedPlaylist(name, {
                             onPlaylistArrayLoaded: function () {
                                 $('#playlistEditor').removeClass('hasPlaylistDetailsLoaded');
                                 onPlaylistArrayLoaded();
                             }
-                        });
-                        location.reload();
-                        CloseModalDialog("DeletePlaylistDialog");
+                        })) {
+                            location.reload();
+                        }
                     },
                     "Cancel": function () {
                         CloseModalDialog("DeletePlaylistDialog");
