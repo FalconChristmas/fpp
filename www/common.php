@@ -5079,6 +5079,11 @@ function read_directory_files($directory, $return_data = true, $sort_by_date = f
             if ($file[0] != "." || (strlen($file) > 1 && $file[1] != "." && $file[1] != "_")) {
                 // collect the filenames & data
                 if ($return_data == true) {
+                    // A subdirectory has no contents to read: reading it logged
+                    // an "Is a directory" notice and added an empty entry.
+                    if (is_dir($directory . '/' . $file)) {
+                        continue;
+                    }
                     $file_data = explode("\n", file_get_contents($directory . '/' . $file));
                 }
 
