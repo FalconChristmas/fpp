@@ -917,6 +917,8 @@ function playlist_update()
  * ```json
  * {"Status": "OK", "Message": ""}
  * ```
+ * @response 404 Playlist does not exist
+ * @response 500 Playlist could not be deleted
  */
 function playlist_delete()
 {
@@ -933,6 +935,7 @@ function playlist_delete()
     if (file_exists($filename)) {
         unlink($filename);
         if (file_exists($filename)) {
+            http_response_code(500);
             $resp['Status'] = 'Error';
             $resp['Message'] = 'Unable to delete Playlist.';
         } else {
@@ -943,6 +946,7 @@ function playlist_delete()
             GenerateBackupViaAPI('Playlist ' . $playlistName . ' was deleted.');
         }
     } else {
+        http_response_code(404);
         $resp['Status'] = 'Error';
         $resp['Message'] = "Playlist '$playlistName' does not exist.";
     }
