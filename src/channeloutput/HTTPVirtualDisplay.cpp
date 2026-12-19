@@ -368,9 +368,16 @@ void HTTPVirtualDisplayOutput::SelectThread(void) {
         if (selectResult < 0) {
             if (errno == EINTR) {
                 continue;
-            } else {
-                LogErr(VB_CHANNELOUT, "Main select() failed\n");
             }
+            // Don't read read_fd_set after a failure: rebuild it.  EBADF: SendData()
+            // closed a connection after the set was built, before select() ran.
+            if (errno == EBADF) {
+                LogDebug(VB_CHANNELOUT, "Connection closed before select(), rebuilding active_fd-set\n");
+            } else {
+                LogErr(VB_CHANNELOUT, "Main select() failed: %s\n", FPPstrerror(errno));
+            }
+            m_connListChanged = true;
+            continue;
         } else if (selectResult == 0) {
             // Nothing to do
             continue;
@@ -388,6 +395,8 @@ void HTTPVirtualDisplayOutput::SelectThread(void) {
                     close(m_connList[i]);
                     m_connList.erase(m_connList.begin() + i);
                     m_connListChanged = true;
+                } else if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                    // stale read_fd_set: SendData() may have closed this fd and a new viewer reused it
                 } else {
                     // ECONNRESET: the viewer went away with frames unread (e.g. Apache dropping the proxy on tab close)
                     int err = errno;
