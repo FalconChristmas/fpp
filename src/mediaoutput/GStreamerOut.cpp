@@ -4622,11 +4622,20 @@ void GStreamerOutput::AlignPictureToSound(int64_t latNs) {
             sinks.push_back(dkms);
         }
     }
+    // The slot channel, for the groups' overlay, RTP and RTSP members: held
+    // back with the rest, or a matrix fed from it shows each frame that much
+    // before it is heard.
+    if (GstElement* vch = gst_bin_get_by_name(GST_BIN(m_pipeline), "vchsink")) {
+        sinks.push_back(vch);
+    }
+    std::string names;
     for (GstElement* sink : sinks) {
         g_object_set(sink, "ts-offset", (gint64)latNs, NULL);
+        names += (names.empty() ? "" : ", ") + std::string(GST_OBJECT_NAME(sink));
         gst_object_unref(sink);
     }
-    LogDebug(VB_MEDIAOUT, "GStreamer: picture held back %.1f ms to meet the sound\n", latNs / 1e6);
+    LogDebug(VB_MEDIAOUT, "GStreamer: picture held back %.1f ms to meet the sound (%s)\n",
+             latNs / 1e6, names.empty() ? "no video sink" : names.c_str());
 }
 
 void GStreamerOutput::EndTimelineShift() {
