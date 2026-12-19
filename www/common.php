@@ -3273,11 +3273,12 @@ function file_cache($cache_name, $data_function, $cache_time = 90, $grace_time =
                 }
                 flock($fdLock, LOCK_UN);
                 fclose($fdLock);
-                unlink($file_path_lock);
+                // @: a waiter that lost the race finds the lock file already gone
+                @unlink($file_path_lock);
                 return $data;
             }
             flock($fdLock, LOCK_UN);
-            unlink($file_path_lock);
+            @unlink($file_path_lock);
         }
         if ($fdLock !== false) {
             fclose($fdLock);
