@@ -13,10 +13,14 @@ BINDIR=$(cd $(dirname $0) && pwd)
 # Path to your local CSP JSON override file
 JSON_FILE=$MEDIADIR"/config/csp_allowed_domains.json"
 
-# Default key values hard-coded to include in all configs
-declare -A DEFAULT_VALUES
-DEFAULT_VALUES=( 
-    ["default-src"]="'self'"
+# Default key values hard-coded to include in all configs, in the order the
+# header lists them.  A case statement rather than an associative array:
+# macOS's /bin/bash is 3.2, which has none, and there every key collapsed
+# into one directive named "0".
+DEFAULT_KEYS="default-src connect-src object-src img-src script-src style-src font-src"
+default_value() {
+    case "$1" in
+    default-src) echo "'self'" ;;
     # No ipapi.co or ipwho.is here on purpose: the timezone/geolocation lookup
     # is fetched by api/geoip (see api/controllers/geoip.php) and handed back
     # from this device, so on every normal page the browser never contacts them and
@@ -26,24 +30,25 @@ DEFAULT_VALUES=(
     # The exception is the pages with the location "Lookup" buttons, where a
     # player with no route to the internet cannot do the lookup at all; they get
     # the allowance through a <LocationMatch> block below, and only there.
-    ["connect-src"]="'self' https://raw.githubusercontent.com https://kulplights.com https://www.kulplights.com https://hansonelectronics.com.au https://www.hansonelectronics.com.au https://wiredwatts.com https://www.wiredwatts.com https://fppstats.falconchristmas.com https://api.falconplayer.com https://crashes.falconplayer.com https://api.github.com"
-    ["object-src"]="'none' "
+    connect-src) echo "'self' https://raw.githubusercontent.com https://kulplights.com https://www.kulplights.com https://hansonelectronics.com.au https://www.hansonelectronics.com.au https://wiredwatts.com https://www.wiredwatts.com https://fppstats.falconchristmas.com https://api.falconplayer.com https://crashes.falconplayer.com https://api.github.com" ;;
+    object-src) echo "'none' " ;;
     # PayPal was here only for a 1x1 tracking pixel in the donate form, which is
     # gone. The donate button is an inline SVG and the donate action is a plain
     # form POST, so no PayPal image is loaded and nothing needs to be allowed.
-    ["img-src"]="'self' blob: data:"
+    img-src) echo "'self' blob: data:" ;;
     # api.falconplayer.com was here for one <script> on the Cape Info page, whose
     # only job was to define a global so the page could tell whether the browser
     # could reach the signing API. That is now a no-cors fetch against the same
     # host, which needs connect-src (where it already is) and executes nothing --
     # so the UI no longer runs third-party code, and this allowance is dead.
-    ["script-src"]="'self' 'unsafe-inline' 'unsafe-eval'"
-    ["style-src"]="'self' 'unsafe-inline'"
+    script-src) echo "'self' 'unsafe-inline' 'unsafe-eval'" ;;
+    style-src) echo "'self' 'unsafe-inline'" ;;
     # Local-only on purpose.  FPP controllers are often
     # on isolated show networks with no route to the internet anyway, where an
     # external font is a hang waiting to time out rather than a font.
-    ["font-src"]="'self' data:"
-)
+    font-src) echo "'self' data:" ;;
+    esac
+}
 
 # local JSON template content
     json_struct_content='{
@@ -108,10 +113,10 @@ detectCapeDomains() {
     cape_json_data=$(cat $MEDIADIR/tmp/cape-info.json)
 
     # Extract base URLs
-    header_cape_image_url=$(echo "$cape_json_data" | jq -r '.header_cape_image // empty' | sed 's|\(https\?://[^/]*\).*|\1|')
-    vendor_image_url=$(echo "$cape_json_data" | jq -r '.vendor.image // empty' | sed 's|\(https\?://[^/]*\).*|\1|')
-    vendor_url=$(echo "$cape_json_data" | jq -r '.vendor.url // empty' | sed 's|\(https\?://[^/]*\).*|\1|')
-    vendor_landing_page_url=$(echo "$cape_json_data" | jq -r '.vendor.landingPage // empty' | sed 's|\(https\?://[^/]*\).*|\1|')
+    header_cape_image_url=$(echo "$cape_json_data" | jq -r '.header_cape_image // empty' | sed -E 's|(https?://[^/]*).*|\1|')
+    vendor_image_url=$(echo "$cape_json_data" | jq -r '.vendor.image // empty' | sed -E 's|(https?://[^/]*).*|\1|')
+    vendor_url=$(echo "$cape_json_data" | jq -r '.vendor.url // empty' | sed -E 's|(https?://[^/]*).*|\1|')
+    vendor_landing_page_url=$(echo "$cape_json_data" | jq -r '.vendor.landingPage // empty' | sed -E 's|(https?://[^/]*).*|\1|')
 
     # Combine URLs and remove duplicates
     urls=("$header_cape_image_url" "$vendor_image_url" "$vendor_url" "$vendor_landing_page_url")
@@ -133,7 +138,7 @@ detectEEPROMVendorDomains() {
         return
     fi
     local origins
-    origins=$(jq -r '.vendors | (if type == "object" then to_entries | map(.value) else . end) | .[] | .url // empty' $MEDIADIR/tmp/eepromVendors.json 2>/dev/null | sed -n 's|^\(https\?://[^/]*\).*|\1|p')
+    origins=$(jq -r '.vendors | (if type == "object" then to_entries | map(.value) else . end) | .[] | .url // empty' $MEDIADIR/tmp/eepromVendors.json 2>/dev/null | sed -En 's|^(https?://[^/]*).*|\1|p')
     local out=()
     local o host scheme
     for o in $origins; do
@@ -151,9 +156,15 @@ detectEEPROMVendorDomains() {
     printf "%s\n" "${out[@]}" | sort -u | tr '\n' ' '
 }
 
+# The device's IPv4 addresses, one per line.  hostname -I is Linux's; macOS
+# has no -I, so read them from ifconfig there.
+local_ipv4_addresses() {
+  { hostname -I 2>/dev/null || ifconfig 2>/dev/null | awk '/inet /{print $2}'; } | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+}
+
 # Function to detect all IPv4 /24 subnets related to the interfaces the device is using
 detect_systems_subnets() {
-  ip_addresses=$(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+  ip_addresses=$(local_ipv4_addresses)
   for ip in $ip_addresses; do
     subnet=$(echo $ip | awk -F. '{print "'http://" $1 "." $2 "." $3 ".*'"}')
     echo $subnet
@@ -165,7 +176,7 @@ detect_systems_subnets() {
 # so that plugins and FPP services can use WebSockets without
 # individual CSP entries per port.
 detect_local_websocket_origins() {
-  ip_addresses=$(hostname -I | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+  ip_addresses=$(local_ipv4_addresses)
   for ip in $ip_addresses; do
     echo "ws://${ip}:*"
   done
@@ -188,10 +199,8 @@ detect_systems_domainname() {
 extract_fppd_multisync_ips() {
   fppd_json_data=$(curl -s "http://localhost/api/fppd/multiSyncSystems")
 
-readarray -t systems < <(echo "$fppd_json_data" | jq -c '.systems[]')
-
-# Print each system from the array
-for system in "${systems[@]}"; do
+# Print each system
+echo "$fppd_json_data" | jq -c '.systems[]' | while read -r system; do
   ip=$(echo "$system" | jq -r '.address')
   type=$(echo "$system" | jq -r '.type')
 
@@ -243,87 +252,85 @@ generate_csp() {
     # Drop obsolete per-remote IP entries before building the header.
     prune_remote_ip_entries
 
-    # Initialize an associative array to store the combined values
-    declare -A combined_values
+    # Hosts found on this device, added to the defaults and the override file.
+    extra_img=""
+    extra_connect=""
 
-    # Include default values
-    for key in "${!DEFAULT_VALUES[@]}"; do
-        combined_values[$key]="${DEFAULT_VALUES[$key]}"
-    done
-
-    # Read current CSP values from JSON file and combine them with default values.
-    # read splits off the key and trims the rest; the values are taken verbatim,
-    # since CSP keywords and hashes ('wasm-unsafe-eval', 'sha256-...') carry
-    # quotes that must reach the header.
-    while read -r key value; do
-        if [ -n "${combined_values[$key]}" ]; then
-            combined_values[$key]="${combined_values[$key]} $value"
-        else
-            combined_values[$key]="$value"
-        fi
-    done < <(jq -r 'to_entries | map("\(.key) \(.value | join(" "))") | .[]' $JSON_FILE)
-
-    # Detect cape domains and add them to default-src
+    # Detect cape domains and add them to img-src and connect-src
     cape_domains=$(detectCapeDomains)
     if [ -n "$cape_domains" ]; then
-        combined_values["img-src"]="${combined_values["img-src"]} $cape_domains"
-        combined_values["connect-src"]="${combined_values["connect-src"]} $cape_domains"
+        extra_img="$extra_img $cape_domains"
+        extra_connect="$extra_connect $cape_domains"
     fi
 
     # EEPROM vendor list hosts (browser-side fallback fetch in cape-info.php)
     eeprom_domains=$(detectEEPROMVendorDomains)
     if [ -n "$eeprom_domains" ]; then
-        combined_values["connect-src"]="${combined_values["connect-src"]} $eeprom_domains"
+        extra_connect="$extra_connect $eeprom_domains"
     fi
 
     # Allow WebSocket connections to all local interfaces (any port)
     local_ws_origins=$(detect_local_websocket_origins)
     if [ -n "$local_ws_origins" ]; then
-        combined_values["connect-src"]="${combined_values["connect-src"]} $local_ws_origins"
+        extra_connect="$extra_connect $local_ws_origins"
     fi
 
     # Detect FPPD Discovered MultiSync Hosts to trust
     #fppd_multisync_ips=$(extract_fppd_multisync_ips)
     #if [ -n "$fppd_multisync_ips" ]; then
-    #    combined_values["connect-src"]="${combined_values["connect-src"]} $fppd_multisync_ips"
+    #    extra_connect="$extra_connect $fppd_multisync_ips"
     #fi
 
     # Detect MultiSync (Hard coded) Hosts to trust
     #multisync_ips=$(extract_multisync_ips)
     #if [ -n "$multisync_ips" ]; then
-    #    combined_values["connect-src"]="${combined_values["connect-src"]} $multisync_ips"
+    #    extra_connect="$extra_connect $multisync_ips"
     #fi
-    #combined_values["connect-src"]="* ${combined_values["connect-src"]}"
+    #extra_connect="* $extra_connect"
 
     # Detect domain of local device
     #local_domain=$(detect_systems_domainname)
     #if [ -n "$local_domain" ]; then
-    #    combined_values["connect-src"]="${combined_values["connect-src"]} $local_domain"
+    #    extra_connect="$extra_connect $local_domain"
     #fi
 
-    # Drop any token that would break the Apache directive. mod_headers reads '%'
-    # as the start of a format specifier and '"' terminates the directive value, so
-    # a single malformed entry (e.g. an IPv6 link-local literal like
-    # http://fe80::1%wlan0) prevents Apache from starting at all. Sanitizing here
-    # keeps the CSP subsystem fail-safe regardless of how a bad value got into the
-    # JSON (see issue #2729).
-    for key in "${!combined_values[@]}"; do
-        combined_values[$key]=$(echo "${combined_values[$key]}" | tr ' ' '\n' | grep -Ev '[%"]' | tr '\n' ' ')
-    done
-
-    # Remove duplicate values for each key
-    for key in "${!combined_values[@]}"; do
-        combined_values[$key]=$(echo "${combined_values[$key]}" | tr ' ' '\n' | sort -u | tr '\n' ' ')
-    done
-
-    # Construct the CSP_HEADER from combined values
-    CSP_HEADER=""
-    for key in "${!combined_values[@]}"; do
-        CSP_HEADER="$CSP_HEADER; $key ${combined_values[$key]}"
-    done
-
-    # Ensure CSP_HEADER is trimmed correctly
-    CSP_HEADER=$(echo "$CSP_HEADER" | sed 's/^ *; *//; s/ *; *$//')
+    # Combine the defaults, the override file and the hosts above into the
+    # header.  jq does the combining so the script needs no associative arrays,
+    # which macOS's bash 3.2 lacks.  Values from the override file are taken
+    # verbatim, since CSP keywords and hashes ('wasm-unsafe-eval', 'sha256-...')
+    # carry quotes that must reach the header.  Directives keep DEFAULT_KEYS'
+    # order, followed by any others the override file adds.
+    #
+    # Any token that would break the Apache directive is dropped. mod_headers
+    # reads '%' as the start of a format specifier and '"' terminates the
+    # directive value, so a single malformed entry (e.g. an IPv6 link-local
+    # literal like http://fe80::1%wlan0) prevents Apache from starting at all.
+    # Sanitizing here keeps the CSP subsystem fail-safe regardless of how a bad
+    # value got into the JSON (see issue #2729).
+    # An override file jq can't read still gets the defaults, as before.
+    overrides=$(jq -c 'if type == "object" then . else {} end' "$JSON_FILE" 2>/dev/null) || overrides='{}'
+    [ -n "$overrides" ] || overrides='{}'
+    defaults=$(for key in $DEFAULT_KEYS; do printf '%s\t%s\n' "$key" "$(default_value "$key")"; done)
+    CSP_HEADER=$(jq -r --arg defaults "$defaults" --arg img "$extra_img" --arg connect "$extra_connect" '
+        def words: [splits("[ \t\n]+")] | map(select(length > 0));
+        ($defaults | split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: (.[1] | words)})) as $base
+        | reduce (to_entries[] | {key, value: (.value | if type == "array" then map(tostring) | join(" ") elif type == "string" then . else "" end | words)}) as $e
+            ($base;
+             if any(.[]; .key == $e.key) then map(if .key == $e.key then .value += $e.value else . end)
+             else . + [$e] end)
+        | map(if .key == "img-src" then .value += ($img | words)
+              elif .key == "connect-src" then .value += ($connect | words)
+              else . end)
+        | map(.value |= (map(select(test("[%\"]") | not)) | unique))
+        | map(([.key] + .value) | join(" "))
+        | join("; ")
+    ' <<< "$overrides")
+    if [ -z "$CSP_HEADER" ]; then
+        # No jq (macOS before 15 ships none): keep the policy already written
+        # rather than replace it with an empty one.
+        echo "CSP header not generated: jq failed or is missing." >&2
+        return 1
+    fi
     # echo "Final CSP_HEADER: $CSP_HEADER"
 
     # The pages carrying the location "Lookup" buttons are the only ones allowed
