@@ -7,8 +7,9 @@ require_once "common.php";
 
 $script_path = $fppDir . "/scripts/ManageApacheContentPolicy.sh";
 
-// Make sure the script has execute permissions
-$output = shell_exec("sudo bash $script_path regenerate 2>&1");
+// $SUDO, not "sudo": it is empty on macOS, where the web server runs as the
+// user and a sudo with no terminal fails (or would ask for a password).
+$output = shell_exec($SUDO . " bash " . escapeshellarg($script_path) . " regenerate 2>&1");
 
 //echo "<pre>$output</pre>";
 ?>
