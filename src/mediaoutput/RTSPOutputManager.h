@@ -104,7 +104,7 @@ struct RTSPOutputMount {
     // The channel to actually read. A group targeting a playback stream slot
     // rather than a named input source has no videoSource, and its slot maps
     // to a fixed intervideo channel (StreamSlotManager::GetVideoNodeName).
-    // Returns "" when neither is set, i.e. nothing to serve.
+    // When neither is set (Stream Slots "All") it reads slot 1.
     std::string ResolveSourceNode() const;
 };
 

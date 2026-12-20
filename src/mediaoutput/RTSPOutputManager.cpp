@@ -64,7 +64,9 @@ std::string RTSPOutputMount::ResolveSourceNode() const {
         // Only the first slot can be served: one mount is one channel.
         return "fppd_video_stream_" + std::to_string(streamSlots.front());
     }
-    return "";
+    // Neither set means Stream Slots "All"; one mount is one channel, so
+    // serve slot 1, where media plays by default.
+    return "fppd_video_stream_1";
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -243,13 +245,6 @@ void RTSPOutputManager::LoadMounts(RTSPOutputConfig& cfg) {
             continue;
         }
 
-        if (m.ResolveSourceNode().empty()) {
-            // The group names neither a video source nor a stream slot, so
-            // there is no channel to read and the mount would serve nothing.
-            LogWarn(VB_MEDIAOUT, "RTSPOutputManager: '%s' has no video source, skipping\n",
-                    m.name.c_str());
-            continue;
-        }
         if (m.width <= 0 || m.height <= 0 || m.framerate <= 0) {
             LogWarn(VB_MEDIAOUT, "RTSPOutputManager: '%s' has an invalid size/rate (%dx%d@%d), "
                                  "using defaults\n",

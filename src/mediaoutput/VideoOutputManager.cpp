@@ -1236,6 +1236,10 @@ bool VideoOutputManager::LoadConfig() {
             ci.id = entry.get("id", 0).asInt();
             ci.name = entry.get("name", "").asString();
             ci.type = entry.get("type", "").asString();
+            // RTSP members share this file but RTSPOutputManager serves them.
+            if (ci.type == "rtsp") {
+                continue;
+            }
             ci.pipeWireNodeName = entry.get("pipeWireNodeName", "").asString();
 
             if (ci.type == "hdmi") {
