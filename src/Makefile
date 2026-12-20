@@ -111,7 +111,9 @@ local: $(TARGETS)
 
 fppversion.c: fppversion.sh
 	sh $(SRCDIR)fppversion.sh $(PWD)
-	php fppdefines.php > ../www/fppdefines.php
+	# -d short_open_tag=1: the generator is written with <?, and a PHP command
+	# line with short tags off (macOS's Homebrew php) prints it unrun.
+	php -d short_open_tag=1 fppdefines.php > ../www/fppdefines.php
 	chmod 664 ../www/fppdefines.php
 
 fppversion_defines.h: fppversion.c
