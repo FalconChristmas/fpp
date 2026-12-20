@@ -294,10 +294,19 @@ READ_DATA .macro NUMOUTSTOREAD
         ADD     sram_offset, sram_offset, OUTPUTS
         LDI     r8, 8142 //8k - 50
         QBLT DATALOADED?, r8, sram_offset
+#ifdef NO_OTHER_PRU_RAM
+            // reached the end of what we have in our sram.  The other core's
+            // data RAM is not ours (a serial program can be running there),
+            // so the shared RAM holds the frame from byte 7624: flip to it
+            LDI r8, (7624 + 512)
+            SUB sram_offset, sram_offset, r8
+            SET bit_flags, bit_flags, 2
+#else
             //reached the end of what we have in our sram, flip to other SRAM
             LDI r8, 7624
             SUB sram_offset, sram_offset, r8
             SET bit_flags, bit_flags, 1
+#endif
             QBA DATALOADED?
 USERAM2?:
 #ifdef RUNNING_ON_PRU1

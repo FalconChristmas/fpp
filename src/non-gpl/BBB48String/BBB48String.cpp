@@ -608,7 +608,11 @@ int BBB48StringOutput::Init(Json::Value config) {
         }
     }
     outputFile.close();
-    if (m_gpio0Data.gpioStringMap.size() > 0) {
+    if (m_gpio0Data.gpioStringMap.empty()) {
+        // PRU0 is not ours: a serial output can run there, keeping its ring
+        // in PRU0's data RAM, so the frame must not spill into it (GH #3289)
+        split1args.push_back("-DNO_OTHER_PRU_RAM");
+    } else {
         split1args.push_back("-DDDRONLY");
         m_gpioData.copyToPru = false;
         m_gpio0Data.copyToPru = true;
@@ -734,7 +738,10 @@ int BBB48StringOutput::StartPRU(bool both) {
     // a stale word left from an earlier run can neither start output nor be
     // sent as pixel data.  Skipping the clear also keeps this from touching
     // the PRUSS while both cores are offline (crash e80ad9caf7).
-    m_pru = new BBBPru(pruNumber, true, true);
+    // The other core's data RAM is mapped only when that core runs a string
+    // program too: with it left to another program (a serial output), a
+    // write into it would land in that program's memory (GH #3289).
+    m_pru = new BBBPru(pruNumber, true, both);
     m_pruData = (BBB48StringData*)m_pru->data_ram;
     if (!m_pru->run("/tmp/FalconWS281x.out", true, false)) {
         LogErr(VB_CHANNELOUT,
@@ -1126,38 +1133,31 @@ void BBB48StringOutput::sendData(FrameData& d, uint32_t* dptr, bool force) {
     //
     // Both buffers compared here are the ordinary-memory copies, never the
     // DDR ones: see FrameData.
-    uint32_t pruCopySize = std::min(d.frameSize, (uint32_t)(7624 + 7624 + m_pru->shared_ram_size));
+    //
+    // The firmware reads the frame from PRU1's data RAM (7624 bytes from
+    // offset 512), then from PRU0's when BBB48String runs that core too
+    // (only then is it mapped: see StartPRU()), then from the shared RAM.
+    const uint32_t ramSpan = 7624;
+    const uint32_t otherSpan = m_pru->other_data_ram ? ramSpan : 0;
+    uint32_t pruCopySize = std::min(d.frameSize, ramSpan + otherSpan + (uint32_t)m_pru->shared_ram_size);
     uint8_t* fmt = d.fmtCur.data();
     if (d.copyToPru &&
         (force || m_curFrame == 1 || memcmp(d.fmtLast.data(), fmt, pruCopySize))) {
         // don't copy to PRU memory unless really needed to avoid bus contention
 
-        // copy first 7.5K into PRU mem directly
-        int fullsize = d.frameSize;
-        int mx = d.frameSize;
-        if (mx > (8 * 1024 - 512)) {
-            mx = 8 * 1024 - 512;
+        // a data RAM takes 8K - 512 bytes; the firmware moves on to the next
+        // memory 56 bytes before its end, so the copies overlap there
+        const uint32_t ramSize = 8 * 1024 - 512;
+        m_pru->memcpyToPRU(m_pru->data_ram + 512, fmt, std::min(d.frameSize, ramSize));
+        uint32_t pos = ramSpan;
+        if (otherSpan && d.frameSize > pos) {
+            m_pru->memcpyToPRU(m_pru->other_data_ram + 512, fmt + pos,
+                               std::min(d.frameSize - pos, ramSize));
+            pos += otherSpan;
         }
-
-        // first 7.5K to main PRU ram
-        m_pru->memcpyToPRU(m_pru->data_ram + 512, fmt, mx);
-        fullsize -= 7624;
-        if (fullsize > 0) {
-            int outsize = fullsize;
-            if (outsize > (8 * 1024 - 512)) {
-                outsize = 8 * 1024 - 512;
-            }
-            // second 7.5K to other PRU ram
-            m_pru->memcpyToPRU(m_pru->other_data_ram + 512, fmt + 7624,
-                               outsize);
-            fullsize -= 7624;
-        }
-        if (fullsize > 0) {
-            int outsize = fullsize;
-            if (outsize > m_pru->shared_ram_size) {
-                outsize = m_pru->shared_ram_size;
-            }
-            m_pru->memcpyToPRU(m_pru->shared_ram, fmt + 7624 + 7624, outsize);
+        if (m_pru->shared_ram && d.frameSize > pos) {
+            m_pru->memcpyToPRU(m_pru->shared_ram, fmt + pos,
+                               std::min(d.frameSize - pos, (uint32_t)m_pru->shared_ram_size));
         }
     }
 
