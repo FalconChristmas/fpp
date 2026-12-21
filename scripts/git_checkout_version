@@ -76,6 +76,7 @@ then
     exit 1
 fi
 
+GITSWITCHOK=1
 echo "======================================================================"
 if [ "x${VERS}" = "xHEAD" ]
 then
@@ -86,14 +87,36 @@ then
     # NOTE: no `--` after checkout here on purpose -- everything after `--`
     # would be treated as a path, not a branch. VERS/BRANCH are allow-listed
     # above (no leading `-`, no spaces), so option injection is impossible.
-    runGitLocked "cd \"${FPPDIR}\" && git checkout \"${BRANCH}\" && git fetch && git rebase @{u}"
+    runGitLocked "cd \"${FPPDIR}\" && git checkout \"${BRANCH}\" && git fetch && { git rebase @{u} || { git rebase --abort 2>/dev/null; false; }; }" || GITSWITCHOK=0
 else
     echo "Checking out SHA1 ${VERS}"
-    ${SUDO} git checkout "${VERS}"
+    ${SUDO} git checkout "${VERS}" || GITSWITCHOK=0
+fi
+
+if [ "${GITSWITCHOK}" != "1" ]; then
+    NOWON=$(git symbolic-ref --short -q HEAD || git rev-parse --short HEAD)
+    if [ "x${VERS}" = "xHEAD" ]; then
+        SWITCHERROR="ERROR: could not update ${BRANCH} to the latest version.  FPP is now on ${NOWON}.  See the errors above, and check the network connection."
+        # A refused checkout can leave it detached, where an update has no branch to pull.
+        if git symbolic-ref -q HEAD > /dev/null; then
+            SWITCHERROR="${SWITCHERROR}  If they mention local changes, use Update FPP on the About page, which sets them aside."
+        fi
+    else
+        SWITCHERROR="ERROR: could not switch to '${VERS}'.  FPP is now on ${NOWON}.  See the errors above."
+    fi
+    # Nothing moved, so the binaries still match: keep them, and leave fppd running.
+    if [ "$(git rev-parse HEAD)" = "${SHA1}" ] && fppdBinaryValid; then
+        echo "${SWITCHERROR}"
+        exit 1
+    fi
 fi
 
 ${SUDO} git branch -a | grep "^\*"
 ${SUDO} git log | head -10
+
+# As git_branch does; an older version has no steps to run.
+${SUDO} "${SCRIPTDIR}/upgrade_config"
+CONFIG_RC=$?
 
 echo "======================================================================"
 echo "Rebuilding binaries"
@@ -128,10 +151,24 @@ else
     systemctl restart fppd
 fi
 
-# A failed build must fail the run (FINISH rc) instead of reporting success
-# with no fppd binary. fppd is restarted above regardless.
-if [ "${BUILD_RC:-0}" != "0" ]; then
-    echo "ERROR: build failed (rc=${BUILD_RC}) -- version was checked out but binaries were NOT rebuilt."
-    exit ${BUILD_RC}
+# Said before the exits below, as it may be why the build failed.
+if [ "${CONFIG_RC}" != "0" ]; then
+    echo "ERROR: a configuration step failed (see '>>FAILED' above).  FPP will try it again at the next update."
 fi
 
+if [ "${GITSWITCHOK}" != "1" ]; then
+    echo "${SWITCHERROR}"
+    exit 1
+fi
+
+# A failed build must fail the run (FINISH rc) instead of reporting success
+# with no fppd binary. fppd is restarted above regardless. Exit 3, as git_pull does.
+if [ "${BUILD_RC:-0}" != "0" ]; then
+    echo "ERROR: build failed (rc=${BUILD_RC}) -- version was checked out but binaries were NOT rebuilt."
+    exit 3
+fi
+
+# So must a failed config upgrade; exit 5, as git_pull does.
+if [ "${CONFIG_RC}" != "0" ]; then
+    exit 5
+fi

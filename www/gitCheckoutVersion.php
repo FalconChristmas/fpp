@@ -56,20 +56,29 @@ Version: <?echo ($version); ?><br>
 ==========================================================================
 Switching versions:
 <?
-system($SUDO . " " . escapeshellarg($fppDir . "/scripts/git_checkout_version") . " " . escapeshellarg($version));
+system($SUDO . " " . escapeshellarg($fppDir . "/scripts/git_checkout_version") . " " . escapeshellarg($version), $switchStatus);
+if ($switchStatus === 0) {
+    $switchResult = "Switch complete, you may need to reload the page for changes to be visible.";
+} else if ($switchStatus === 5) {
+    $switchResult = "Switch FAILED at a configuration step.  The version was changed, but some features or fixes may not work.  FPP will try it again at the next update.  If it keeps happening, please report it and include a Diagnostic Report.";
+} else if ($switchStatus === 3) {
+    $switchResult = "Switch FAILED.  The version was changed, but FPP could not be built, so it may not run.  See the errors above.";
+} else {
+    $switchResult = "Switch FAILED.  FPP may not be on the version you chose.  See the errors above, then try again.";
+}
 ?>
 ==========================================================================
 <?
 if (!$wrapped) {
     ?>
 </pre>
-Switch complete, you may need to reload the page for changes to be visible.<br>
+<?= $switchResult ?><br>
 <a href='index.php'>Go to FPP Main Status Page</a><br>
 <a href='about.php'>Go back to FPP System Upgrade page</a><br>
 </body>
 </html>
 <?
 } else {
-    echo "Switch complete, you may need to reload the page for changes to be visible.\n";
+    echo $switchResult . "\n";
 }
 ?>
