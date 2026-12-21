@@ -393,65 +393,61 @@
 		pick(select, highlight);
 	}
 
+	// The keys that move the highlight, and where each one moves it.
+	const MOVES = new Map([
+		["ArrowDown", "next"],
+		["ArrowUp", "prev"],
+		["PageDown", "pageDown"],
+		["PageUp", "pageUp"],
+		["Home", "first"],
+		["End", "last"],
+	]);
+
 	// A key pressed in the filter box. The keys that move the highlight or choose
 	// are kept from moving the caret or submitting a form, and from everything
 	// else on the page: Esc must close only the panel, and not the dialog it is
 	// in or a Bootstrap dropdown (its handler takes Esc in any .dropdown-menu
 	// for its own). Tab is left to move focus on.
 	function onPanelKey(event) {
-		switch (event.key) {
-			case "Escape":
-				closePanel(true);
-				break;
-			case "ArrowDown":
-				moveHighlight("next");
-				break;
-			case "ArrowUp":
-				moveHighlight("prev");
-				break;
-			case "PageDown":
-				moveHighlight("pageDown");
-				break;
-			case "PageUp":
-				moveHighlight("pageUp");
-				break;
-			case "Home":
-				moveHighlight("first");
-				break;
-			case "End":
-				moveHighlight("last");
-				break;
-			case "Enter":
-				chooseHighlighted();
-				break;
-			case "Tab":
-				closePanel(true);
+		// Text an input method is composing, and editing shortcuts such as
+		// Shift+Home, stay with the text box.
+		if (event.isComposing || event.keyCode === 229) return;
+		const move = MOVES.get(event.key);
+		if (move) {
+			if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)
 				return;
-			default:
-				return;
-		}
+			moveHighlight(move);
+		} else if (event.key === "Escape") closePanel(true);
+		else if (event.key === "Enter") chooseHighlighted();
+		else if (event.key === "Tab") {
+			closePanel(true);
+			return;
+		} else return;
 		event.preventDefault();
 		event.stopPropagation();
 	}
 
 	// The click that ends a press which only closed the panel must not also
 	// press whatever was underneath. If the press is dragged away there is no
-	// click, so stop waiting once it is released.
+	// click, so stop waiting once it is released. A press that is never released
+	// (a context menu or a scrollbar can take the release) has no click to wait
+	// for either: the next press or key ends the wait.
+	let stopSwallowing = null;
+
 	function swallowNextClick() {
 		const swallow = (event) => {
 			event.stopPropagation();
 			event.preventDefault();
 		};
+		const released = () => setTimeout(stop, 0);
+		function stop() {
+			document.removeEventListener("click", swallow, true);
+			document.removeEventListener("mouseup", released, true);
+			stopSwallowing = null;
+		}
 		document.addEventListener("click", swallow, true);
-		document.addEventListener(
-			"mouseup",
-			() =>
-				setTimeout(
-					() => document.removeEventListener("click", swallow, true),
-					0,
-				),
-			{ capture: true, once: true },
-		);
+		document.addEventListener("mouseup", released, true);
+		stopSwallowing = stop;
 	}
 
 	// The dropdown a press should open a panel for, or null: the primary
@@ -504,6 +500,7 @@
 	}
 
 	function onMouseDown(event) {
+		stopSwallowing?.();
 		if (current) {
 			if (current.root.contains(event.target)) {
 				// A press on a row, the count or the padding must not take the
@@ -513,7 +510,9 @@
 				return;
 			}
 			const onOwner = event.target === current.select;
-			closePanel(false);
+			// A press elsewhere takes the focus there; one on the dropdown leaves
+			// it on the dropdown.
+			closePanel(onOwner);
 			if (onOwner) {
 				// A second press on the dropdown closes its panel; the
 				// browser's own list must not open instead.
@@ -521,7 +520,8 @@
 				return;
 			}
 			if (!(event.target instanceof HTMLSelectElement)) {
-				swallowNextClick();
+				// Only a press of the primary button is followed by a click.
+				if (event.button === 0) swallowNextClick();
 				return;
 			}
 		}
@@ -532,6 +532,7 @@
 	// this is the first listener to see them: those in the open panel's filter
 	// box, and the ones that open the panel on a focused dropdown.
 	function onKeyDown(event) {
+		stopSwallowing?.();
 		if (current) {
 			if (current.root.contains(event.target)) onPanelKey(event);
 			return;
@@ -539,10 +540,13 @@
 		openFrom(event, keyedSelect);
 	}
 
-	// The panel's own scrolling is its business; anything else moving
-	// would leave it where the dropdown no longer is.
+	// The page, or a scroller around the dropdown, moving would leave the panel
+	// where the dropdown no longer is. Anything else that scrolls (the panel's
+	// own list, a log that follows its output) is no concern of the panel's.
 	function onScroll(event) {
-		if (current && !current.root.contains(event.target)) closePanel(false);
+		const { target } = event;
+		if (current && target instanceof Node && target.contains(current.select))
+			closePanel(true);
 	}
 
 	document.addEventListener(
@@ -555,5 +559,5 @@
 	document.addEventListener("mousedown", onMouseDown, true);
 	window.addEventListener("keydown", onKeyDown, true);
 	document.addEventListener("scroll", onScroll, true);
-	window.addEventListener("resize", () => closePanel(false));
+	window.addEventListener("resize", () => closePanel(true));
 })();
