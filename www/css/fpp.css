@@ -5229,3 +5229,10 @@ pre.release-notes-body {
 	white-space: normal;
 	overflow-wrap: anywhere;
 }
+
+.fpp-select-filter-option[aria-disabled="true"],
+.fpp-select-filter-option[aria-disabled="true"]:hover {
+	color: var(--bs-dropdown-link-disabled-color);
+	background-color: transparent;
+	cursor: not-allowed;
+}

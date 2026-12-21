@@ -13,6 +13,11 @@
 // data-fpp-filter="off" keeps the browser's own list, and so does anything
 // that goes wrong while the panel is being built.
 //
+// Options are shown as they are in the dropdown: under the headings of their
+// groups, with the ones that are disabled shown but not pickable. The panel is
+// named like the dropdown and works with a screen reader as a combobox over a
+// list of options.
+//
 // Typed text and option labels are only ever compared and shown as plain
 // text, never as a pattern or as markup.
 
@@ -40,6 +45,9 @@
 	// The kind of pointer that pressed last. Touch keeps the browser's own list.
 	let lastPointerType = "mouse";
 
+	// Counts the panels opened, so that the ids made for one are never reused.
+	let panels = 0;
+
 	// A single-choice drop-down with enough options that has not opted out: a
 	// "multiple" select or one with a size above 1 is drawn as a list box, which
 	// has no list to open.
@@ -52,17 +60,23 @@
 		);
 	}
 
-	// One row per option, in order: { index, label, disabled, group }.
+	// One row per option, in order: { index, label, disabled, selected, group },
+	// where group is the <optgroup> the option is in, or null. An option is
+	// disabled by its own attribute or by its group's.
 	function rowsOf(select) {
-		return Array.from(select.options, (option, index) => ({
-			index,
-			label: option.label,
-			disabled: option.disabled,
-			group:
+		return Array.from(select.options, (option, index) => {
+			const group =
 				option.parentElement.tagName === "OPTGROUP" ?
-					option.parentElement.label
-				:	null,
-		}));
+					option.parentElement
+				:	null;
+			return {
+				index,
+				label: option.label,
+				disabled: option.disabled || (group !== null && group.disabled),
+				selected: option.selected,
+				group,
+			};
+		});
 	}
 
 	function wordsOf(text) {
@@ -75,37 +89,99 @@
 		return words.every((word) => text.includes(word));
 	}
 
+	// The name a screen reader gives the filter box: the dropdown's own, from the
+	// sources a browser reads and in the order it reads them. A label around the
+	// dropdown holds every option's text too, so the dropdown is left out of it.
+	function nameOf(select) {
+		const text = (node) => {
+			if (!node) return "";
+			let source = node;
+			if (node.contains(select)) {
+				source = node.cloneNode(true);
+				source.querySelectorAll("select").forEach((inner) => inner.remove());
+			}
+			return source.textContent.replace(/\s+/g, " ").trim();
+		};
+		const labelledBy = (select.getAttribute("aria-labelledby") || "")
+			.split(/\s+/)
+			.map((id) => text(document.getElementById(id)))
+			.filter(Boolean)
+			.join(" ");
+		const labels = Array.from(select.labels || [], text)
+			.filter(Boolean)
+			.join(" ");
+		return (
+			labelledBy ||
+			(select.getAttribute("aria-label") || "").trim() ||
+			labels ||
+			select.title.trim() ||
+			"Filter"
+		);
+	}
+
+	// A wrapper for the rows of one <optgroup>, led by its heading. index is the
+	// position of its first option shown, which makes the heading's id unique.
+	function groupSection(group, index) {
+		const heading = document.createElement("div");
+		heading.id = `${current.id}-group-${index}`;
+		heading.className = "dropdown-header text-wrap fpp-select-filter-group";
+		heading.textContent = group.label === "" ? "\u00a0" : group.label;
+		const section = document.createElement("div");
+		section.setAttribute("role", "group");
+		section.setAttribute("aria-labelledby", heading.id);
+		section.append(heading);
+		return section;
+	}
+
 	function render() {
 		const rows = rowsOf(current.select);
 		const words = wordsOf(current.input.value);
 		const shown = rows.filter((row) => matches(row.label, words));
 		const fragment = document.createDocumentFragment();
+		// The group whose rows are being added, and the wrapper they go into: a
+		// heading appears only above a group that has a match.
+		let group = null;
+		let section = null;
 		current.active = null;
 		for (const row of shown) {
+			if (row.group !== group) {
+				group = row.group;
+				section = group && groupSection(group, row.index);
+				if (section) fragment.append(section);
+			}
 			const item = document.createElement("button");
 			item.type = "button";
+			item.id = `${current.id}-option-${row.index}`;
+			item.tabIndex = -1;
 			item.className = "dropdown-item fpp-select-filter-option";
 			item.dataset.index = row.index;
+			item.setAttribute("role", "option");
+			item.setAttribute("aria-selected", String(row.selected));
+			if (row.disabled) item.setAttribute("aria-disabled", "true");
 			// A blank label still gets a full-height row.
 			item.textContent = row.label === "" ? "\u00a0" : row.label;
-			if (row.index === current.highlight) {
-				item.classList.add("active");
-				current.active = item;
-			}
-			fragment.append(item);
+			(section || fragment).append(item);
 		}
 		current.list.replaceChildren(fragment);
+		current.list.hidden = shown.length === 0;
+		current.empty.hidden = shown.length > 0;
 		current.count.textContent = shown.length + " of " + rows.length;
 		return shown;
 	}
 
-	// Make the option at this index (a position in the select, -1 for none) the
-	// highlighted row, and bring it into view.
+	// Make the option at this index (a position in the select) the highlighted
+	// row, and bring it into view. Only a row that is shown and can be picked
+	// takes the highlight; with any other index there is none (-1).
 	function setHighlight(index) {
-		current.highlight = index;
 		current.active?.classList.remove("active");
-		current.active = current.list.querySelector(`[data-index="${index}"]`);
-		current.active?.classList.add("active");
+		current.active = current.list.querySelector(
+			`[data-index="${index}"]:not([aria-disabled="true"])`,
+		);
+		current.highlight = current.active ? index : -1;
+		if (current.active) {
+			current.active.classList.add("active");
+			current.input.setAttribute("aria-activedescendant", current.active.id);
+		} else current.input.removeAttribute("aria-activedescendant");
 		reveal(current.active);
 	}
 
@@ -119,10 +195,14 @@
 			current.list.scrollTop += box.bottom - list.bottom;
 	}
 
-	// to: the position of an option in the select, or "next", "prev", "pageDown",
-	// "pageUp", "first" or "last" among the rows shown.
+	// to: "next", "prev", "pageDown", "pageUp", "first" or "last", among the rows
+	// shown that can be picked.
 	function moveHighlight(to) {
-		const items = Array.from(current.list.children);
+		const items = Array.from(
+			current.list.querySelectorAll(
+				'.fpp-select-filter-option:not([aria-disabled="true"])',
+			),
+		);
 		if (!items.length) return;
 		const at = items.indexOf(current.active);
 		const page = Math.max(
@@ -130,9 +210,7 @@
 			Math.floor(current.list.clientHeight / items[0].offsetHeight) - 1,
 		);
 		let target = -1;
-		if (typeof to === "number")
-			target = items.findIndex((item) => Number(item.dataset.index) === to);
-		else if (to === "first") target = 0;
+		if (to === "first") target = 0;
 		else if (to === "last") target = items.length - 1;
 		else if (to === "next") target = Math.min(at + 1, items.length - 1);
 		else if (to === "prev")
@@ -144,17 +222,15 @@
 	}
 
 	// Show the dropdown's options as they are now, narrowed to what is typed, and
-	// put the highlight on the first match; with the box empty it goes to the
-	// current choice. Typing calls this, and so does a change to the options
-	// while the panel is open.
+	// put the highlight on the first match that can be picked; with the box empty
+	// it goes to the current choice, if that can be picked. Typing calls this,
+	// and so does a change to the options while the panel is open.
 	function refresh() {
 		const shown = render();
 		const typed = wordsOf(current.input.value).length > 0;
 		setHighlight(
 			typed ?
-				shown.length ?
-					shown[0].index
-				:	-1
+				(shown.find((row) => !row.disabled)?.index ?? -1)
 			:	current.select.selectedIndex,
 		);
 	}
@@ -204,6 +280,8 @@
 
 	function openPanel(select) {
 		closePanel(false);
+		const id = "fpp-select-filter-" + ++panels;
+		const name = nameOf(select);
 		const root = document.createElement("div");
 		root.className = "dropdown-menu show p-2 shadow fpp-select-filter";
 		const input = document.createElement("input");
@@ -211,20 +289,36 @@
 		input.className = "form-control form-control-sm fpp-select-filter-input";
 		input.autocomplete = "off";
 		input.spellcheck = false;
+		input.setAttribute("role", "combobox");
+		input.setAttribute("aria-label", name);
+		input.setAttribute("aria-expanded", "true");
+		input.setAttribute("aria-autocomplete", "list");
+		input.setAttribute("aria-controls", id + "-list");
 		const count = document.createElement("div");
 		count.className = "small text-body-secondary my-1 fpp-select-filter-count";
+		// Read out as it changes: how many options the typing left.
+		count.setAttribute("role", "status");
 		const list = document.createElement("div");
+		list.id = id + "-list";
 		list.className = "fpp-select-filter-list";
-		root.append(input, count, list);
+		list.setAttribute("role", "listbox");
+		list.setAttribute("aria-label", name);
+		const empty = document.createElement("div");
+		empty.className =
+			"dropdown-item-text text-body-secondary fpp-select-filter-empty";
+		empty.textContent = "No matches";
+		root.append(input, count, list, empty);
 
 		// Recorded before anything can throw, so closePanel can always remove it.
 		current = {
+			id,
 			select,
 			root,
 			input,
 			count,
 			list,
-			highlight: select.selectedIndex,
+			empty,
+			highlight: -1,
 			active: null,
 			observer: null,
 		};
@@ -233,7 +327,7 @@
 		// In a dialog the panel belongs inside it: the dialog keeps focus to
 		// itself, and would take it from a box outside.
 		(select.closest(".modal") || document.body).append(root);
-		render();
+		refresh();
 		place();
 		scrollToHighlight();
 		// Watching the page costs something, so only while the panel is open.
@@ -279,7 +373,7 @@
 
 	function onListClick(event) {
 		const item = event.target.closest(".fpp-select-filter-option");
-		if (!item) return;
+		if (!item || item.getAttribute("aria-disabled") === "true") return;
 		const { select } = current;
 		closePanel(true);
 		pick(select, Number(item.dataset.index));
@@ -405,7 +499,13 @@
 
 	function onMouseDown(event) {
 		if (current) {
-			if (current.root.contains(event.target)) return;
+			if (current.root.contains(event.target)) {
+				// A press on a row, the count or the padding must not take the
+				// focus from the filter box: the keys, Esc above all, would stop
+				// reaching it.
+				if (event.target !== current.input) event.preventDefault();
+				return;
+			}
 			const onOwner = event.target === current.select;
 			closePanel(false);
 			if (onOwner) {
