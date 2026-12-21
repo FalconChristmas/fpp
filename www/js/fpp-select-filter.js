@@ -40,9 +40,15 @@
 	// The kind of pointer that pressed last. Touch keeps the browser's own list.
 	let lastPointerType = "mouse";
 
+	// A single-choice drop-down with enough options that has not opted out: a
+	// "multiple" select or one with a size above 1 is drawn as a list box, which
+	// has no list to open.
 	function qualifies(select) {
 		return (
-			select.dataset.fppFilter !== "off" && select.options.length >= MIN_OPTIONS
+			select.dataset.fppFilter !== "off" &&
+			!select.multiple &&
+			select.size <= 1 &&
+			select.options.length >= MIN_OPTIONS
 		);
 	}
 
@@ -372,13 +378,22 @@
 		return event.key === "ArrowDown" && event.altKey;
 	}
 
-	// Open the panel for the dropdown the event is on, if the event is one that
-	// opens it for a dropdown that qualifies. Only the default action is
-	// cancelled (the browser's own list): the page's own handlers on the
-	// dropdown still see the press. Anything wrong leaves no half-built panel
+	// The focused dropdown a key should open a panel for, or null.
+	function keyedSelect(event) {
+		if (!opensList(event)) return null;
+		const select =
+			event.target instanceof HTMLSelectElement ? event.target : null;
+		return select && !select.disabled && qualifies(select) ? select : null;
+	}
+
+	// Open the panel for the dropdown that find(event) returns, if it returns
+	// one. Only the default action is cancelled (the browser's own list): the
+	// page's own handlers on the dropdown still see the event. Anything wrong,
+	// even in judging whether the dropdown qualifies, leaves no half-built panel
 	// and the browser's own list.
-	function openFrom(event, select) {
+	function openFrom(event, find) {
 		try {
+			const select = find(event);
 			if (!select) return;
 			openPanel(select);
 			event.preventDefault();
@@ -404,7 +419,7 @@
 				return;
 			}
 		}
-		openFrom(event, pressedSelect(event));
+		openFrom(event, pressedSelect);
 	}
 
 	// All keys come through here, on the window in the capture phase so that
@@ -415,13 +430,7 @@
 			if (current.root.contains(event.target)) onPanelKey(event);
 			return;
 		}
-		if (!opensList(event)) return;
-		const select =
-			event.target instanceof HTMLSelectElement ? event.target : null;
-		openFrom(
-			event,
-			select && !select.disabled && qualifies(select) ? select : null,
-		);
+		openFrom(event, keyedSelect);
 	}
 
 	// The panel's own scrolling is its business; anything else moving
