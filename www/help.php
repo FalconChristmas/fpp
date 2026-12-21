@@ -90,6 +90,9 @@
                                 <li><a href='javascript:void(0);'
                                         onClick="helpPage='help/channeloutputs.php'; DisplayHelp();">Channel
                                         Outputs</a></li>
+                                <li><a href='javascript:void(0);'
+                                        onClick="helpPage='help/dropdown-filter.php'; DisplayHelp();">Filtering Long
+                                        Dropdowns</a></li>
                                 <li><a href='javascript:void(0);' onClick="helpPage='help/gpio.php'; DisplayHelp();">GPIO
                                         Input Triggers</a></li>
                                 <li><a href='javascript:void(0);' onClick="helpPage='help/mqtt.php'; DisplayHelp();">MQTT
