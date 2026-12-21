@@ -5210,3 +5210,17 @@ pre.release-notes-body {
 	max-width: 900px;
 	max-height: calc(100vh - 82px);
 }
+
+/* Filter box for long dropdowns (js/fpp-select-filter.js): a Bootstrap dropdown
+   menu that script opens at the dropdown, so it needs its own stacking and
+   scrolling. z-index is Bootstrap's popover level, above its modals (1055). */
+.fpp-select-filter {
+	position: fixed;
+	z-index: 1070;
+}
+
+.fpp-select-filter-list {
+	max-height: 50vh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}

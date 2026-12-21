@@ -137,6 +137,7 @@ if (isset($themeInfo["postFPPStyleSheet"])) {
 <? } ?>
 <script type="text/javascript" src="js/fpp.js?ref=<?php echo filemtime('js/fpp.js'); ?>"></script>
 <script type="text/javascript" src="js/fpp-update.js?ref=<?php echo filemtime('js/fpp-update.js'); ?>"></script>
+<script type="text/javascript" src="js/fpp-select-filter.js?ref=<?php echo filemtime('js/fpp-select-filter.js'); ?>"></script>
 <script type="text/javascript">fppShowPinGpioNumbers = <?php echo GPIOPlatformHasStablePinNumbers() ? 'true' : 'false'; ?>;</script>
 <?php
 // Pre-populate lastStatusJSON from the local API so the header renders
