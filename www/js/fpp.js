@@ -15803,6 +15803,13 @@ function ShowCommandEditor (
 		closeOnEscape: false
 	});
 
+	// The dialog may still hold the editor it showed last (a command list's
+	// Add Command opens this one over the editor it is in).  Until the new
+	// one has loaded, that editor stayed on screen and worked, still wired to
+	// its own callback: a command picked in it went to the wrong list.
+	$('#commandEditorDiv').html(
+		'<div class="p-3"><span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span> Loading...</div>'
+	);
 	$('#commandEditorDiv').load('commandEditor.php', function () {
 		CommandEditorSetup(target, data, callback, cancelCallback, args);
 		commandEditorOnReady = onReady;
