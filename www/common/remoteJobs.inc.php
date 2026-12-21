@@ -255,6 +255,12 @@ class RemoteJobRunner
         // which IsRemotePeerHost() keeps out of the URL itself.
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, $step->connectTimeoutMs);
+        // A remote that reboots or loses power without closing the connection
+        // would leave the job waiting forever.  A busy one that is only quiet
+        // still answers these, however long its build takes.
+        curl_setopt($ch, CURLOPT_TCP_KEEPALIVE, 1);
+        curl_setopt($ch, CURLOPT_TCP_KEEPIDLE, 30);
+        curl_setopt($ch, CURLOPT_TCP_KEEPINTVL, 10);
         if ($step->timeout > 0) {
             curl_setopt($ch, CURLOPT_TIMEOUT, $step->timeout);
         }
