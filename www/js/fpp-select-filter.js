@@ -30,7 +30,8 @@
 	// panel wide enough to type in.
 	const MIN_PANEL_WIDTH = 160;
 
-	// The open panel: { select, root, input, count, list, highlight }, or null.
+	// The open panel, or null: its dropdown, its elements, the position in the
+	// dropdown of the highlighted option (-1 for none) and that option's row.
 	let current = null;
 
 	// The kind of pointer that pressed last. Touch keeps the browser's own list.
@@ -70,6 +71,7 @@
 		const words = wordsOf(current.input.value);
 		const shown = rows.filter((row) => matches(row.label, words));
 		const fragment = document.createDocumentFragment();
+		current.active = null;
 		for (const row of shown) {
 			const item = document.createElement("button");
 			item.type = "button";
@@ -77,11 +79,73 @@
 			item.dataset.index = row.index;
 			// A blank label still gets a full-height row.
 			item.textContent = row.label === "" ? "\u00a0" : row.label;
-			if (row.index === current.highlight) item.classList.add("active");
+			if (row.index === current.highlight) {
+				item.classList.add("active");
+				current.active = item;
+			}
 			fragment.append(item);
 		}
 		current.list.replaceChildren(fragment);
 		current.count.textContent = shown.length + " of " + rows.length;
+		return shown;
+	}
+
+	// Make the option at this index (a position in the select, -1 for none) the
+	// highlighted row, and bring it into view.
+	function setHighlight(index) {
+		current.highlight = index;
+		current.active?.classList.remove("active");
+		current.active = current.list.querySelector(`[data-index="${index}"]`);
+		current.active?.classList.add("active");
+		reveal(current.active);
+	}
+
+	// Scroll the list just far enough to show the row, without moving the page.
+	function reveal(row) {
+		if (!row) return;
+		const list = current.list.getBoundingClientRect();
+		const box = row.getBoundingClientRect();
+		if (box.top < list.top) current.list.scrollTop -= list.top - box.top;
+		else if (box.bottom > list.bottom)
+			current.list.scrollTop += box.bottom - list.bottom;
+	}
+
+	// to: the position of an option in the select, or "next", "prev", "pageDown",
+	// "pageUp", "first" or "last" among the rows shown.
+	function moveHighlight(to) {
+		const items = Array.from(current.list.children);
+		if (!items.length) return;
+		const at = items.indexOf(current.active);
+		const page = Math.max(
+			1,
+			Math.floor(current.list.clientHeight / items[0].offsetHeight) - 1,
+		);
+		let target = -1;
+		if (typeof to === "number")
+			target = items.findIndex((item) => Number(item.dataset.index) === to);
+		else if (to === "first") target = 0;
+		else if (to === "last") target = items.length - 1;
+		else if (to === "next") target = Math.min(at + 1, items.length - 1);
+		else if (to === "prev")
+			target = at < 0 ? items.length - 1 : Math.max(at - 1, 0);
+		else if (to === "pageDown")
+			target = Math.min(Math.max(at, 0) + page, items.length - 1);
+		else if (to === "pageUp") target = Math.max(Math.max(at, 0) - page, 0);
+		if (target >= 0) setHighlight(Number(items[target].dataset.index));
+	}
+
+	// Typing narrows the list and puts the highlight on the first match; with
+	// the box empty again it goes back to the current choice.
+	function onInput() {
+		const shown = render();
+		const typed = wordsOf(current.input.value).length > 0;
+		setHighlight(
+			typed ?
+				shown.length ?
+					shown[0].index
+				:	-1
+			:	current.select.selectedIndex,
+		);
 	}
 
 	// Below the dropdown, above it when there is no room below.
@@ -131,8 +195,9 @@
 			count,
 			list,
 			highlight: select.selectedIndex,
+			active: null,
 		};
-		input.addEventListener("input", render);
+		input.addEventListener("input", onInput);
 		input.addEventListener("keydown", onKeyDown);
 		list.addEventListener("click", onListClick);
 		document.body.append(root);
@@ -167,10 +232,53 @@
 		pick(select, Number(item.dataset.index));
 	}
 
+	// Enter picks the highlighted row; with none highlighted it does nothing.
+	function chooseHighlighted() {
+		const { select, highlight } = current;
+		if (highlight < 0) return;
+		closePanel(true);
+		pick(select, highlight);
+	}
+
+	// In the filter box. Keys that move the highlight or choose are kept from
+	// moving the caret or submitting a form; Tab is left to move focus on.
 	function onKeyDown(event) {
-		if (event.key === "Escape") {
-			event.preventDefault();
-			closePanel(true);
+		switch (event.key) {
+			case "Escape":
+				event.preventDefault();
+				closePanel(true);
+				break;
+			case "ArrowDown":
+				event.preventDefault();
+				moveHighlight("next");
+				break;
+			case "ArrowUp":
+				event.preventDefault();
+				moveHighlight("prev");
+				break;
+			case "PageDown":
+				event.preventDefault();
+				moveHighlight("pageDown");
+				break;
+			case "PageUp":
+				event.preventDefault();
+				moveHighlight("pageUp");
+				break;
+			case "Home":
+				event.preventDefault();
+				moveHighlight("first");
+				break;
+			case "End":
+				event.preventDefault();
+				moveHighlight("last");
+				break;
+			case "Enter":
+				event.preventDefault();
+				chooseHighlighted();
+				break;
+			case "Tab":
+				closePanel(true);
+				break;
 		}
 	}
 
@@ -211,6 +319,29 @@
 		return select && !select.disabled && qualifies(select) ? select : null;
 	}
 
+	// The keys that open the browser's own list on a focused dropdown.
+	function opensList(event) {
+		if (event.ctrlKey || event.metaKey || event.shiftKey) return false;
+		if (event.key === " " || event.key === "F4") return !event.altKey;
+		return event.key === "ArrowDown" && event.altKey;
+	}
+
+	// Open the panel for the dropdown the event is on, if the event is one that
+	// opens it for a dropdown that qualifies. Only the default action is
+	// cancelled (the browser's own list): the page's own handlers on the
+	// dropdown still see the press. Anything wrong leaves no half-built panel
+	// and the browser's own list.
+	function openFrom(event, select) {
+		try {
+			if (!select) return;
+			openPanel(select);
+			event.preventDefault();
+		} catch (error) {
+			closePanel(false);
+			console.error("fpp-select-filter:", error);
+		}
+	}
+
 	function onMouseDown(event) {
 		if (current) {
 			if (current.root.contains(event.target)) return;
@@ -227,18 +358,17 @@
 				return;
 			}
 		}
-		try {
-			const select = pressedSelect(event);
-			if (!select) return;
-			openPanel(select);
-			// Only the default action is cancelled (the browser's own list):
-			// the page's own handlers on the dropdown still see the press.
-			event.preventDefault();
-		} catch (error) {
-			// Anything wrong: no half-built panel, and the browser's own list.
-			closePanel(false);
-			console.error("fpp-select-filter:", error);
-		}
+		openFrom(event, pressedSelect(event));
+	}
+
+	function onDocumentKeyDown(event) {
+		if (current || !opensList(event)) return;
+		const select =
+			event.target instanceof HTMLSelectElement ? event.target : null;
+		openFrom(
+			event,
+			select && !select.disabled && qualifies(select) ? select : null,
+		);
 	}
 
 	// The panel's own scrolling is its business; anything else moving
@@ -255,6 +385,7 @@
 		true,
 	);
 	document.addEventListener("mousedown", onMouseDown, true);
+	document.addEventListener("keydown", onDocumentKeyDown, true);
 	document.addEventListener("scroll", onScroll, true);
 	window.addEventListener("resize", () => closePanel(false));
 })();
