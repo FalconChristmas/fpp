@@ -109,13 +109,30 @@ ubsan: all
 
 local: $(TARGETS)
 
-fppversion.c: fppversion.sh
+# The version comes from git, which make can't see: the script runs on every
+# build and rewrites a file only when its contents change, so a new commit
+# rebuilds what shows the version and nothing else.  (Tied to fppversion.sh
+# alone, a pull and make kept reporting the old version.)
+.PHONY: FORCE
+FORCE:
+
+fppversion.c: fppversion.sh FORCE
 	sh $(SRCDIR)fppversion.sh $(PWD)
 	# -d short_open_tag=1: the generator is written with <?, and a PHP command
 	# line with short tags off (macOS's Homebrew php) prints it unrun.
-	php -d short_open_tag=1 fppdefines.php > ../www/fppdefines.php
+	php -d short_open_tag=1 fppdefines.php > ../www/fppdefines.php.new
+	if cmp -s ../www/fppdefines.php.new ../www/fppdefines.php; then rm -f ../www/fppdefines.php.new; else mv -f ../www/fppdefines.php.new ../www/fppdefines.php; fi
 	chmod 664 ../www/fppdefines.php
 
+# Objects are compiled as $(SRCDIR)$<, so their .d files name fppversion.c by
+# that path: without this, a deleted fppversion.c (with its .d left behind)
+# was "No rule to make target".
+ifneq '$(SRCDIR)' ''
+$(SRCDIR)fppversion.c: fppversion.c ;
+endif
+
+# Order-only below: FPP's objects don't include it (plugins do), so a new
+# version must not rebuild them; it only has to exist first.
 fppversion_defines.h: fppversion.c
 
 # non-clang == g++ (incl. target-triplet g++ names); see note in setup.mk
@@ -169,13 +186,13 @@ fpp-pch.h.gch: fpp-pch.h Makefile makefiles/*.mk makefiles/platform/*.mk $(wildc
 	shasum $(PCH_FILE) > $(PCH_FILE).sum
 endif
 
-%.o: %.cpp %.h $(PCH_FILE) fppversion_defines.h Makefile makefiles/*.mk makefiles/platform/*.mk
+%.o: %.cpp %.h $(PCH_FILE) Makefile makefiles/*.mk makefiles/platform/*.mk | fppversion_defines.h
 	$(CCACHE) $(CXXCOMPILER) $(CFLAGS) $(DEPFLAGS) $(CXXFLAGS) $(CXXFLAGS_$@) -c $(SRCDIR)$< -o $@
 
-%.o: %.cpp $(PCH_FILE) fppversion_defines.h Makefile makefiles/*.mk makefiles/platform/*.mk
+%.o: %.cpp $(PCH_FILE) Makefile makefiles/*.mk makefiles/platform/*.mk | fppversion_defines.h
 	$(CCACHE) $(CXXCOMPILER) $(CFLAGS) $(DEPFLAGS) $(CXXFLAGS) $(CXXFLAGS_$@) -c $(SRCDIR)$< -o $@
 
-%.o: %.c $(PCH_FILE) fppversion_defines.h Makefile makefiles/*.mk makefiles/platform/*.mk
+%.o: %.c $(PCH_FILE) Makefile makefiles/*.mk makefiles/platform/*.mk | fppversion_defines.h
 	$(CCACHE) $(CCOMPILER) $(CFLAGS) $(DEPFLAGS) $(CFLAGS_$@) -c $(SRCDIR)$< -o $@
 
 

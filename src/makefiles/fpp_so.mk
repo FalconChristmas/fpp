@@ -180,7 +180,7 @@ LIBS_fpp_so += \
 LIBS_fpp_so += $(GSTREAMER_LIBS) $(LIBDRM_LIBS) $(SAMPLERATE_LIBS) $(PIPEWIRE_LIBS)
 
 
-util/tinyexpr.o: util/tinyexpr.c fppversion_defines.h Makefile makefiles/*.mk makefiles/platform/*.mk $(PCH_FILE)
+util/tinyexpr.o: util/tinyexpr.c Makefile makefiles/*.mk makefiles/platform/*.mk $(PCH_FILE) | fppversion_defines.h
 	$(CCACHE) $(CCOMPILER) $(CFLAGS) $(DEPFLAGS) $(CFLAGS_$@) -c $(SRCDIR)$< -o $@
 
 TARGETS += libfpp.$(SHLIB_EXT)

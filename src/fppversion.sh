@@ -102,13 +102,20 @@ void printVersionInfo(void) {
 
 EOF
 
-# check if the version strings are changed and update version.pro if necessary
-if ! cmp -s fppversion.c.new fppversion.c; then
-   mv -f fppversion.c.new fppversion.c
-fi
-rm -f fppversion.c.new
+# Each file is replaced only when its contents change: make runs this script
+# on every build (so the version follows the checkout), and a file rewritten
+# with the same text would rebuild everything that depends on it.
+replace_if_changed() {
+    if cmp -s "$1.new" "$1"; then
+        rm -f "$1.new"
+    else
+        mv -f "$1.new" "$1"
+    fi
+}
 
-cat > ../www/fppversion.php <<EOF
+replace_if_changed fppversion.c
+
+cat > ../www/fppversion.php.new <<EOF
 <?
 function getFPPVersion() {
 	return "${SOURCE_VERSION}";
@@ -182,8 +189,9 @@ function getFPPBranch() {
 }
 ?>
 EOF
+replace_if_changed ../www/fppversion.php
 
-cat > ./fppversion_defines.h <<EOF
+cat > ./fppversion_defines.h.new <<EOF
 #pragma once
 #define FPP_VERSION_DEFINES
 #define FPP_MAJOR_VERSION ${MAJOR_VERSION}
@@ -196,3 +204,4 @@ cat > ./fppversion_defines.h <<EOF
 #define FPP_BRANCH ${BRANCH}
 #define FPP_BRANCH_STR "${BRANCH}"
 EOF
+replace_if_changed ./fppversion_defines.h

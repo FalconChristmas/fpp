@@ -27,7 +27,7 @@ fppcapedetect: $(OBJECTS_fppcapedetect) libfpp_capeutils.so
 CapeUtils.o: CapeUtils.cpp CapeUtils.h Makefile makefiles/*.mk makefiles/platform/*.mk
 	$(CCACHE) $(CXXCOMPILER) $(CFLAGS) $(DEPFLAGS) $(CXXFLAGS) $(CXXFLAGS_$@) -c $(SRCDIR)$< -o $@
 
-fppcapedetect.o: fppcapedetect.cpp fppversion_defines.h Makefile makefiles/*.mk makefiles/platform/*.mk
+fppcapedetect.o: fppcapedetect.cpp Makefile makefiles/*.mk makefiles/platform/*.mk | fppversion_defines.h
 	$(CCACHE) $(CXXCOMPILER) $(CFLAGS) $(DEPFLAGS) $(CXXFLAGS) $(CXXFLAGS_$@) -c $(SRCDIR)$< -o $@
 
 endif

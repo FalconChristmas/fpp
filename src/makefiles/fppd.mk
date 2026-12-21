@@ -19,7 +19,7 @@ ifneq '$(ARCH)' 'OSX'
 LIBS_fpp_so+=-Wl,-rpath=$(SRCDIR):$(SRCDIR)/../external/RF24/:. -lavahi-client -lavahi-common
 endif
 
-fppd.o: fppd.cpp fppd.h $(PCH_FILE) fppversion_defines.h Makefile makefiles/*.mk makefiles/platform/*.mk
+fppd.o: fppd.cpp fppd.h $(PCH_FILE) Makefile makefiles/*.mk makefiles/platform/*.mk | fppversion_defines.h
 	$(CCACHE) $(CXXCOMPILER) $(CFLAGS) $(DEPFLAGS) $(CXXFLAGS) $(CXXFLAGS_$@) -DGPIOD_CHIPS=$(GPIOD_CHIPS) -c $(SRCDIR)$< -o $@
 
 fppd: $(OBJECTS_fppd) libfpp.$(SHLIB_EXT) $(DEPENDENCIES_GPIO_ADDITIONS)
