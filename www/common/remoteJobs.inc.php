@@ -700,6 +700,16 @@ function RemoteJobPushFiles(array $job, callable $out)
     return $ok;
 }
 
+/** A field of the remote's /api/system/info, '' if it can't be read. */
+function RemoteJobSystemInfo($host, $field)
+{
+    $r = new RemoteJobHttp(RemoteJobURL($host, '/api/system/info'));
+    $r->stream = false;
+    $r = yield $r;
+    $info = json_decode($r->body, true);
+    return is_array($info) && isset($info[$field]) && is_string($info[$field]) ? $info[$field] : '';
+}
+
 /** Switch the remote to another git branch, then wait for its fppd to come back. */
 function RemoteJobChangeBranch(array $job, callable $out)
 {
@@ -720,19 +730,55 @@ function RemoteJobChangeBranch(array $job, callable $out)
 
     $out("Changing branch @$ip to $branch (remote: $remote)\n");
 
-    yield from RemoteJobAction($ip, '/api/system/fppd/stop');
+    // FPP before 10.1 stops fppd for the switch in a way systemd undoes, which
+    // can leave the old fppd running: stop it properly first.  A later one is
+    // left to stop its own once it has accepted the switch, and so is one whose
+    // version can't be read.  Master had the fix (d7f7ea0c2) from
+    // 10.x-master-1412, the count being git describe's past that tag.
+    $version = yield from RemoteJobSystemInfo($ip, 'Version');
+    $stopped = preg_match('/^v?(\d+)\.(\d+)/', $version, $m)
+        ? $m[1] < 10 || ($m[1] == 10 && $m[2] == 0)
+        : preg_match('/^(\d+)\.x(-master-(\d+))?/', $version, $m) && ($m[1] < 10 || ($m[1] == 10 && isset($m[3]) && $m[3] < 1412));
+    if ($stopped) {
+        yield from RemoteJobAction($ip, '/api/system/fppd/stop');
+    }
 
     $r = new RemoteJobHttp(RemoteJobURL($ip, '/changebranch.php?branch=' . urlencode($branch) . '&remote=' . urlencode($remote)));
     $r->postFields = '';
+    // The page answers 200 whatever happens, so a failure shows only in the end
+    // of its text.  An older FPP reports only an unknown branch and, from 10.3,
+    // a failed build; 9.5 also puts a <script> in front of each line.
+    $tail = '';
+    $r->onData = function ($data) use (&$tail) {
+        $tail = substr($tail . $data, -8192);
+    };
     $r = yield $r;
     if ($r->httpCode == 0) {
         $out("ERROR: no response from $ip: {$r->error}\n");
+        if ($stopped) {
+            yield from RemoteJobAction($ip, '/api/system/fppd/restart', 10);
+        }
         return false;
     }
     $ok = true;
     if ($r->httpCode >= 400) {
-        $out("\nRemote returned HTTP {$r->httpCode} - check branch name\n");
+        $out($r->httpCode == 409
+            ? "\nFAILED on $ip: it is busy with another update.  Wait for it to finish, then try again.\n"
+            : "\nFAILED on $ip: it did not accept the change (HTTP {$r->httpCode}).  Check the branch name, then try again.\n");
         $ok = false;
+    } elseif (preg_match('/^(?:<script>[^<]*<\/script>)?(Branch change FAILED\b|Invalid Branch Name:|ERROR: build failed\b)/m', $tail, $m)) {
+        $out("\nFAILED on $ip, see above\n");
+        $ok = false;
+    }
+    if ($r->httpCode >= 400 || (!$ok && $m[1] === 'Invalid Branch Name:')) {
+        if (!$stopped) {
+            return false; // refused, with its fppd left running
+        }
+        yield from RemoteJobAction($ip, '/api/system/fppd/restart', 10);
+    }
+    $dropped = ($r->errno != 0);
+    if ($dropped) {
+        $out("\nLost the connection to $ip before it finished ({$r->error}).  It may still be working.\n");
     }
 
     $out("Waiting for fppd to come back up:\n");
@@ -741,7 +787,8 @@ function RemoteJobChangeBranch(array $job, callable $out)
     $count = 0;
     while (time() < $endTime) {
         $out('.');
-        if (++$count == 15) {
+        // Not after a dropped connection: the remote may still be building.
+        if (++$count == 15 && !$dropped) {
             yield from RemoteJobAction($ip, '/api/system/fppd/restart');
             $count = 1;
         }
@@ -750,11 +797,22 @@ function RemoteJobChangeBranch(array $job, callable $out)
         $status = yield $status;
         if ($status->errno == 0 && $status->httpCode >= 200 && $status->httpCode < 400) {
             $out("\nFPPD Restarted\n");
+            // An FPP that doesn't report a failed git fetch stays on its old branch.
+            $now = $ok ? yield from RemoteJobSystemInfo($ip, 'Branch') : $branch;
+            if ($now !== $branch) {
+                $out("FAILED on $ip: " . ($now === ''
+                    ? "could not check which branch it is on.  Open its web page to check.\n"
+                    : "it is still on branch $now, not $branch.  "
+                        . ($dropped ? "It may still be switching.  Check it again in a few minutes.\n" : "See the messages above, then try again.\n")));
+                $ok = false;
+            }
             return $ok;
         }
         yield new RemoteJobSleep(1);
     }
-    $out("\nError, timed out waiting for fppd to restart  Waited 60 seconds.\n");
+    $out($dropped
+        ? "\nFAILED on $ip: FPP has not started again yet.  It may still be switching.  Check it again in a few minutes.\n"
+        : "\nFAILED on $ip: FPP did not start within 60 seconds.  It may still be starting.  Check it in a few minutes.\n");
     return false;
 }
 

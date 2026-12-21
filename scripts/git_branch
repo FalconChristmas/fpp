@@ -99,24 +99,40 @@ echo "Switching git branch to $1 from remote $REMOTE"
 # Serialize the whole switch under the shared git repo lock so a background
 # git_fetch can't race on FETCH_HEAD / ref locks mid-switch. rebase onto the
 # tracking ref rather than a bare pull -- see runGitLocked in scripts/functions.
+# A failed switch doesn't stop here: the binaries are already removed, so the
+# rebuild below still has to run. It is reported at the end, as upgrade_FPP does.
+# The tags and submodules don't decide it, as in git_pull and upgrade_FPP: a
+# submodule the build needs fails the build.
+GITSWITCHOK=1
 if [ -n "$PR_LOCAL" ]; then
 	PR_NUM=$(echo "$PR_LOCAL" | sed 's/^pr-//')
 	setPullRefspec "$PR_NUM"
 	if [ "x${FPPDIR}" = "x/opt/fpp" ]; then
-		runGitLocked "cd \"${FPPDIR}\" && git clean -df && git reset --hard && git submodule foreach git reset --hard && git fetch \"${REMOTE}\" \"+pull/${PR_NUM}/head:refs/remotes/${REMOTE}/pull/${PR_NUM}/head\" 2>&1 | head -20; git checkout -B \"${PR_LOCAL}\" \"${REMOTE}/pull/${PR_NUM}/head\" && git fetch --tags -f && git submodule sync && git submodule update --init"
+		runGitLocked "cd \"${FPPDIR}\" && git clean -df && git reset --hard && git submodule foreach git reset --hard && git fetch \"${REMOTE}\" \"+pull/${PR_NUM}/head:refs/remotes/${REMOTE}/pull/${PR_NUM}/head\" 2>&1 | head -20; git checkout -B \"${PR_LOCAL}\" \"${REMOTE}/pull/${PR_NUM}/head\" && { git fetch --tags -f; git submodule sync && git submodule update --init; true; }" || GITSWITCHOK=0
 	else
-		runGitLocked "cd \"${FPPDIR}\" && sudo -u \"${FPPUSER}\" git clean -df && sudo -u \"${FPPUSER}\" git reset --hard && sudo -u \"${FPPUSER}\" git submodule foreach git reset --hard && sudo -u \"${FPPUSER}\" git fetch \"${REMOTE}\" \"+pull/${PR_NUM}/head:refs/remotes/${REMOTE}/pull/${PR_NUM}/head\" 2>&1 | head -20; sudo -u \"${FPPUSER}\" git checkout -B \"${PR_LOCAL}\" \"${REMOTE}/pull/${PR_NUM}/head\" && sudo -u \"${FPPUSER}\" git fetch --tags -f && sudo -u \"${FPPUSER}\" git submodule sync && sudo -u \"${FPPUSER}\" git submodule update --init"
+		runGitLocked "cd \"${FPPDIR}\" && sudo -u \"${FPPUSER}\" git clean -df && sudo -u \"${FPPUSER}\" git reset --hard && sudo -u \"${FPPUSER}\" git submodule foreach git reset --hard && sudo -u \"${FPPUSER}\" git fetch \"${REMOTE}\" \"+pull/${PR_NUM}/head:refs/remotes/${REMOTE}/pull/${PR_NUM}/head\" 2>&1 | head -20; sudo -u \"${FPPUSER}\" git checkout -B \"${PR_LOCAL}\" \"${REMOTE}/pull/${PR_NUM}/head\" && { sudo -u \"${FPPUSER}\" git fetch --tags -f; sudo -u \"${FPPUSER}\" git submodule sync && sudo -u \"${FPPUSER}\" git submodule update --init; true; }" || GITSWITCHOK=0
 	fi
 elif [ "x${FPPDIR}" = "x/opt/fpp" ]
 then
 	setPullRefspec ""
-	runGitLocked "cd \"${FPPDIR}\" && git clean -df && git reset --hard && git submodule foreach git reset --hard && git fetch \"${REMOTE}\" && git checkout -B \"$1\" \"${REMOTE}/$1\" && git rebase \"${REMOTE}/$1\" && git fetch --tags -f && git submodule sync && git submodule update --init"
+	runGitLocked "cd \"${FPPDIR}\" && git clean -df && git reset --hard && git submodule foreach git reset --hard && git fetch \"${REMOTE}\" && git checkout -B \"$1\" \"${REMOTE}/$1\" && git rebase \"${REMOTE}/$1\" && { git fetch --tags -f; git submodule sync && git submodule update --init; true; }" || GITSWITCHOK=0
 else
 	setPullRefspec ""
-	runGitLocked "cd \"${FPPDIR}\" && sudo -u \"${FPPUSER}\" git clean -df && sudo -u \"${FPPUSER}\" git reset --hard && sudo -u \"${FPPUSER}\" git submodule foreach git reset --hard && sudo -u \"${FPPUSER}\" git fetch \"${REMOTE}\" && sudo -u \"${FPPUSER}\" git checkout -B \"$1\" \"${REMOTE}/$1\" && sudo -u \"${FPPUSER}\" git rebase \"${REMOTE}/$1\" && sudo -u \"${FPPUSER}\" git submodule sync && sudo -u \"${FPPUSER}\" git submodule update --init"
+	runGitLocked "cd \"${FPPDIR}\" && sudo -u \"${FPPUSER}\" git clean -df && sudo -u \"${FPPUSER}\" git reset --hard && sudo -u \"${FPPUSER}\" git submodule foreach git reset --hard && sudo -u \"${FPPUSER}\" git fetch \"${REMOTE}\" && sudo -u \"${FPPUSER}\" git checkout -B \"$1\" \"${REMOTE}/$1\" && sudo -u \"${FPPUSER}\" git rebase \"${REMOTE}/$1\" && { sudo -u \"${FPPUSER}\" git submodule sync && sudo -u \"${FPPUSER}\" git submodule update --init; true; }" || GITSWITCHOK=0
+fi
+
+if [ "${GITSWITCHOK}" != "1" ]; then
+    # A refspec left for a PR that doesn't exist would fail every later fetch.
+    # Keep one only for a PR branch still checked out.
+    NOWON=$(cd "${FPPDIR}" && { git symbolic-ref --short -q HEAD || git rev-parse --short HEAD; })
+    NOWON_REMOTE=$(cd "${FPPDIR}" && git config --get "branch.${NOWON}.remote") || NOWON_REMOTE=origin
+    REMOTE="${NOWON_REMOTE}" setPullRefspec "$(echo "${NOWON}" | sed -n 's/^pr-\([0-9][0-9]*\)$/\1/p')"
+    echo "ERROR: could not switch to '$1' from remote ${REMOTE}."
+    echo "Rebuilding the current version so FPP keeps working."
 fi
 
 ${SUDO} "${SCRIPTDIR}/upgrade_config"
+CONFIG_RC=$?
 
 echo "Compiling Binaries"
 compileBinaries
@@ -136,11 +152,26 @@ fi
 echo "Restarting fppd"
 ${SUDO} "${FPPDIR}/scripts/fppd_start"
 
+# Said before the exits below, as it may be why the build failed.
+if [ "${CONFIG_RC:-0}" != "0" ]; then
+    echo "ERROR: a configuration step failed (see '>>FAILED' above).  FPP will try it again at the next update."
+fi
+
+if [ "${GITSWITCHOK}" != "1" ]; then
+    echo "ERROR: could not switch to '$1'.  FPP is now on ${NOWON}.  See the errors above."
+    exit 1
+fi
+
 # A failed build must fail the run (FINISH rc) instead of reporting success
 # with no fppd binary. fppd is restarted above regardless so the device keeps
-# whatever binaries it has.
+# whatever binaries it has. Exit 3, as git_pull does.
 if [ "${BUILD_RC:-0}" != "0" ]; then
     echo "ERROR: build failed (rc=${BUILD_RC}) -- branch was switched but binaries were NOT rebuilt."
-    exit ${BUILD_RC}
+    exit 3
+fi
+
+# So must a failed config upgrade; exit 5, as git_pull does.
+if [ "${CONFIG_RC:-0}" != "0" ]; then
+    exit 5
 fi
 

@@ -293,8 +293,16 @@ while (!feof($handle)) {
 		ob_flush();
 	}
 }
-pclose($handle);
+$switchStatus = pclose($handle);
 echo "\n";
+// MultiSync's change branch job looks for "Branch change FAILED" (RemoteJobChangeBranch).
+if ($switchStatus === 5) {
+	echo "Branch change FAILED at a configuration step.  The branch was changed, but some features or fixes may not work.  FPP will try it again at the next update.  If it keeps happening, please report it and include a Diagnostic Report.\n";
+} else if ($switchStatus === 3) {
+	echo "Branch change FAILED.  The branch was changed, but FPP could not be built, so it may not run.  See the errors above.\n";
+} else if ($switchStatus !== 0) {
+	echo "Branch change FAILED.  FPP may not be on the branch you chose.  See the errors above, then try again.\n";
+}
 ?>
 
 ==========================================================================
