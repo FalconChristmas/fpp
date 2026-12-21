@@ -6,7 +6,7 @@
 
 <h4>Opening and closing it</h4>
 <ul>
-    <li><b>Click the dropdown</b> — The panel opens under it (or above it when there is more room there), with the cursor in the text box and the current choice highlighted.</li>
+    <li><b>Click the dropdown</b> — The panel opens under it (or above it when there is little room below), with the cursor in the text box and the current choice highlighted.</li>
     <li><b>From the keyboard</b> — Move to the dropdown with <kbd>Tab</kbd> and press <kbd>Space</kbd>, <kbd>F4</kbd> or <kbd>Alt</kbd>+<kbd>&darr;</kbd>.</li>
     <li><b>Close it</b> — Press <kbd>Esc</kbd> or click anywhere else. Nothing changes unless you pick an entry.</li>
     <li><b>The browser's own list</b> — Dropdowns with fewer than 15 entries, lists where you can pick several entries, and touch screens (phones and tablets) keep the browser's own list. To get it on a long dropdown, hold <kbd>Shift</kbd> while you click.</li>
