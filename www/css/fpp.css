@@ -5224,3 +5224,8 @@ pre.release-notes-body {
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
+
+.fpp-select-filter-option {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}

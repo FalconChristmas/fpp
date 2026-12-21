@@ -30,6 +30,9 @@
 	// panel wide enough to type in.
 	const MIN_PANEL_WIDTH = 160;
 
+	// The panel keeps this far from the edges of the window.
+	const MARGIN = 8;
+
 	// The open panel, or null: its dropdown, its elements, the position in the
 	// dropdown of the highlighted option (-1 for none) and that option's row.
 	let current = null;
@@ -134,9 +137,11 @@
 		if (target >= 0) setHighlight(Number(items[target].dataset.index));
 	}
 
-	// Typing narrows the list and puts the highlight on the first match; with
-	// the box empty again it goes back to the current choice.
-	function onInput() {
+	// Show the dropdown's options as they are now, narrowed to what is typed, and
+	// put the highlight on the first match; with the box empty it goes to the
+	// current choice. Typing calls this, and so does a change to the options
+	// while the panel is open.
+	function refresh() {
 		const shown = render();
 		const typed = wordsOf(current.input.value).length > 0;
 		setHighlight(
@@ -148,17 +153,36 @@
 		);
 	}
 
-	// Below the dropdown, above it when there is no room below.
+	// Below the dropdown, or above it when there is more room there. The panel
+	// stays inside the window: it slides left when the dropdown is near the right
+	// edge, wraps a long label, and shortens its list to the room there is.
 	function place() {
-		const { select, root } = current;
+		const { select, root, list } = current;
 		const box = select.getBoundingClientRect();
-		root.style.minWidth = Math.max(box.width, MIN_PANEL_WIDTH) + "px";
-		root.style.left = box.left + "px";
-		const height = root.offsetHeight;
-		const below = window.innerHeight - box.bottom;
-		root.style.top =
-			(below >= height || below >= box.top ? box.bottom : box.top - height) +
-			"px";
+		const room = document.documentElement.clientWidth - 2 * MARGIN;
+		// Its natural width first, at the left edge where there is the most room.
+		root.style.left = MARGIN + "px";
+		root.style.maxWidth = room + "px";
+		root.style.minWidth =
+			Math.min(Math.max(box.width, MIN_PANEL_WIDTH), room) + "px";
+		const width = root.offsetWidth;
+		root.style.width = width + "px";
+		root.style.left =
+			Math.min(Math.max(box.left, MARGIN), MARGIN + room - width) + "px";
+
+		const viewHeight = document.documentElement.clientHeight;
+		const below = viewHeight - box.bottom - MARGIN;
+		const above = box.top - MARGIN;
+		const underneath = below >= root.offsetHeight || below >= above;
+		const space = underneath ? below : above;
+		if (root.offsetHeight > space) {
+			const chrome = root.offsetHeight - list.offsetHeight;
+			list.style.maxHeight = Math.max(space - chrome, 0) + "px";
+		}
+		// Fixed to the edge nearest the dropdown, so that a shorter list stays
+		// against it.
+		root.style.top = underneath ? box.bottom + "px" : "auto";
+		root.style.bottom = underneath ? "auto" : viewHeight - box.top + "px";
 	}
 
 	// Centre the highlighted row in the list, without moving the page.
@@ -196,23 +220,46 @@
 			list,
 			highlight: select.selectedIndex,
 			active: null,
+			observer: null,
 		};
-		input.addEventListener("input", onInput);
-		input.addEventListener("keydown", onKeyDown);
+		input.addEventListener("input", refresh);
 		list.addEventListener("click", onListClick);
-		document.body.append(root);
+		// In a dialog the panel belongs inside it: the dialog keeps focus to
+		// itself, and would take it from a box outside.
+		(select.closest(".modal") || document.body).append(root);
 		render();
 		place();
 		scrollToHighlight();
+		// Watching the page costs something, so only while the panel is open.
+		current.observer = new MutationObserver(onMutations);
+		current.observer.observe(document.documentElement, {
+			childList: true,
+			subtree: true,
+			characterData: true,
+		});
 		input.focus({ preventScroll: true });
 	}
 
 	function closePanel(returnFocus) {
 		if (!current) return;
-		const { select, root } = current;
+		const { select, root, observer } = current;
 		current = null;
+		observer?.disconnect();
 		root.remove();
 		if (returnFocus) select.focus({ preventScroll: true });
+	}
+
+	// A dropdown that left the page takes its panel with it; one whose options
+	// changed (FPP refills lists, and the command editor's own filter bar
+	// rewrites the model list) is shown again.
+	function onMutations(records) {
+		if (!current) return;
+		if (!current.select.isConnected) {
+			closePanel(false);
+			return;
+		}
+		if (records.some((record) => current.select.contains(record.target)))
+			refresh();
 	}
 
 	// The browser's own list sets the choice by position, because two options
@@ -240,46 +287,45 @@
 		pick(select, highlight);
 	}
 
-	// In the filter box. Keys that move the highlight or choose are kept from
-	// moving the caret or submitting a form; Tab is left to move focus on.
-	function onKeyDown(event) {
+	// A key pressed in the filter box. The keys that move the highlight or choose
+	// are kept from moving the caret or submitting a form, and from everything
+	// else on the page: Esc must close only the panel, and not the dialog it is
+	// in or a Bootstrap dropdown (its handler takes Esc in any .dropdown-menu
+	// for its own). Tab is left to move focus on.
+	function onPanelKey(event) {
 		switch (event.key) {
 			case "Escape":
-				event.preventDefault();
 				closePanel(true);
 				break;
 			case "ArrowDown":
-				event.preventDefault();
 				moveHighlight("next");
 				break;
 			case "ArrowUp":
-				event.preventDefault();
 				moveHighlight("prev");
 				break;
 			case "PageDown":
-				event.preventDefault();
 				moveHighlight("pageDown");
 				break;
 			case "PageUp":
-				event.preventDefault();
 				moveHighlight("pageUp");
 				break;
 			case "Home":
-				event.preventDefault();
 				moveHighlight("first");
 				break;
 			case "End":
-				event.preventDefault();
 				moveHighlight("last");
 				break;
 			case "Enter":
-				event.preventDefault();
 				chooseHighlighted();
 				break;
 			case "Tab":
 				closePanel(true);
-				break;
+				return;
+			default:
+				return;
 		}
+		event.preventDefault();
+		event.stopPropagation();
 	}
 
 	// The click that ends a press which only closed the panel must not also
@@ -361,8 +407,15 @@
 		openFrom(event, pressedSelect(event));
 	}
 
-	function onDocumentKeyDown(event) {
-		if (current || !opensList(event)) return;
+	// All keys come through here, on the window in the capture phase so that
+	// this is the first listener to see them: those in the open panel's filter
+	// box, and the ones that open the panel on a focused dropdown.
+	function onKeyDown(event) {
+		if (current) {
+			if (current.root.contains(event.target)) onPanelKey(event);
+			return;
+		}
+		if (!opensList(event)) return;
 		const select =
 			event.target instanceof HTMLSelectElement ? event.target : null;
 		openFrom(
@@ -385,7 +438,7 @@
 		true,
 	);
 	document.addEventListener("mousedown", onMouseDown, true);
-	document.addEventListener("keydown", onDocumentKeyDown, true);
+	window.addEventListener("keydown", onKeyDown, true);
 	document.addEventListener("scroll", onScroll, true);
 	window.addEventListener("resize", () => closePanel(false));
 })();
