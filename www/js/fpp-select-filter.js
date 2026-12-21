@@ -38,6 +38,10 @@
 	// The panel keeps this far from the edges of the window.
 	const MARGIN = 8;
 
+	// Room below its dropdown, in pixels, that is enough for the panel to open
+	// there (about five rows) even when there is more above.
+	const MIN_ROOM_BELOW = 200;
+
 	// The open panel, or null: its dropdown, its elements, the position in the
 	// dropdown of the highlighted option (-1 for none) and that option's row.
 	let current = null;
@@ -235,9 +239,10 @@
 		);
 	}
 
-	// Below the dropdown, or above it when there is more room there. The panel
-	// stays inside the window: it slides left when the dropdown is near the right
-	// edge, wraps a long label, and shortens its list to the room there is.
+	// Below the dropdown, or above it when there is little room below and more
+	// above. The panel stays inside the window: it slides left when the dropdown
+	// is near the right edge, wraps a long label, and shortens its list to the
+	// room there is.
 	function place() {
 		const { select, root, list } = current;
 		const box = select.getBoundingClientRect();
@@ -255,7 +260,8 @@
 		const viewHeight = document.documentElement.clientHeight;
 		const below = viewHeight - box.bottom - MARGIN;
 		const above = box.top - MARGIN;
-		const underneath = below >= root.offsetHeight || below >= above;
+		const underneath =
+			below >= root.offsetHeight || below >= MIN_ROOM_BELOW || below >= above;
 		const space = underneath ? below : above;
 		if (root.offsetHeight > space) {
 			const chrome = root.offsetHeight - list.offsetHeight;
