@@ -123,6 +123,7 @@ if curl --silent --head "${HTTPURL}" | grep -i "Content-Type: text/html; charset
         fi
     fi
     $SUDO ${SCRIPTDIR}/upgrade_config
+    PULL_CONFIG_RC=$?
     logStage "Building FPP (longest step, please wait)"
     compileBinaries
     PULL_BUILD_RC=$?
@@ -138,6 +139,11 @@ else
     fi
 fi
 
+# Said before the exits below, as it may be why the build failed.
+if [ "${PULL_CONFIG_RC:-0}" != "0" ]; then
+    echo "ERROR: a configuration step failed (see '>>FAILED' above).  FPP will try it again at the next update."
+fi
+
 # A failed build exits 3, distinct from the pull failures above (exit 1):
 # the tree has already moved to the new code (or, offline, was rebuilt in
 # place), so manualUpdate.php must still restart fppd and refresh the Apache
@@ -146,6 +152,12 @@ fi
 if [ "${PULL_BUILD_RC:-0}" != "0" ]; then
     echo "ERROR: build failed (rc=${PULL_BUILD_RC}) -- binaries were NOT rebuilt."
     exit 3
+fi
+
+# A failed config upgrade exits 5: the new code is pulled and built, so
+# manualUpdate.php still restarts fppd, but the run is reported as failed.
+if [ "${PULL_CONFIG_RC:-0}" != "0" ]; then
+    exit 5
 fi
 
 # An unreachable update source is a failed update, not a successful no-op:

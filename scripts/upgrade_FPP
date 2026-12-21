@@ -78,6 +78,7 @@ then
     fi
 
     $SUDO "${SCRIPTDIR}/upgrade_config"
+    CONFIG_RC=$?
 else
 	runGitLocked "cd \"${FPPDIR}\" && sudo -u \"${FPPUSER}\" git submodule foreach git reset --hard && sudo -u \"${FPPUSER}\" git fetch && sudo -u \"${FPPUSER}\" git checkout \"$1\" && { sudo -u \"${FPPUSER}\" git rebase @{u} || { sudo -u \"${FPPUSER}\" git rebase --abort 2>/dev/null; false; }; }" || GITSWITCHOK=0
     if  [ "${FPPPLATFORM}" = "Raspberry Pi" ]; then
@@ -85,6 +86,7 @@ else
     fi
 
     sudo -u "${FPPUSER}" "${SCRIPTDIR}/upgrade_config"
+    CONFIG_RC=$?
 fi
 
 if [ "${GITSWITCHOK}" != "1" ]; then
@@ -122,6 +124,11 @@ rm -f /tmp/cache_local_git_version.cache /tmp/cache_local_git_commit_date.cache 
 # nothing needs to see the outcome here, so this is fire-and-forget.
 /usr/bin/curl -s -o /dev/null "$(localWebURL /api/system/updateStatus)" &
 
+# Said before the exits below, as it may be why the build failed.
+if [ "${CONFIG_RC:-0}" != "0" ]; then
+    echo "ERROR: a configuration step failed (see '>>FAILED' above).  FPP will try it again at the next update."
+fi
+
 if [ "${GITSWITCHOK}" != "1" ]; then
     echo "ERROR: upgrade to '$1' FAILED -- still on branch $(cd "${FPPDIR}" && git rev-parse --abbrev-ref HEAD 2>/dev/null)"
     exit 1
@@ -132,5 +139,12 @@ fi
 if [ "${BUILD_RC:-0}" != "0" ]; then
     echo "ERROR: build failed (rc=${BUILD_RC}) -- binaries were NOT rebuilt."
     exit ${BUILD_RC}
+fi
+
+# So must a failed config upgrade; exit 5, as git_pull does. The new version is
+# installed, so the reboot upgradefpp.php asks for on success is needed here too.
+if [ "${CONFIG_RC:-0}" != "0" ]; then
+    echo "Please reboot to start the new version."
+    exit 5
 fi
 

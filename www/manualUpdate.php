@@ -92,11 +92,14 @@ UpgradeLog('fpp-update', $upgradeTarget, $elapsed . " (git_pull rc=" . $return_v
 // be rebuilt (fppd was missing): same handling, and reported as a completed
 // rebuild, since fppd works again -- what the "Rebuild" buttons shown for a
 // missing fppd ask for.  Nothing was updated, and the output says so.
+// It exits 5 when the pull and build succeeded but a config upgrade step
+// failed: same handling, and reported as failed.
 // Any other nonzero status is a failed pull that left the old tree in place.
 $buildFailed = ($return_val === 3);
 $unreachableRebuilt = ($return_val === 4);
+$configFailed = ($return_val === 5);
 
-if ($return_val === 0 || $buildFailed || $unreachableRebuilt) {
+if ($return_val === 0 || $buildFailed || $unreachableRebuilt || $configFailed) {
   logStage("Restarting FPP");
 
   // Compare and copy apache config if needed
@@ -136,6 +139,10 @@ if ($return_val === 0 || $buildFailed || $unreachableRebuilt) {
     UpgradeLog('fpp-update', $upgradeTarget, "Update source unreachable; rebuilt the existing code only (git_pull rc=4).");
     logStage("Rebuild Complete");
     print ("FPP was rebuilt from the code already installed.  The update source could not be reached, so no updates were pulled.\n");
+  } else if ($configFailed && file_exists($fppDir . "/src/fppd")) {
+    UpgradeLog('fpp-update', $upgradeTarget, "ERROR: updates were pulled and built but a config upgrade step failed (git_pull rc=5).");
+    logStage("Upgrade Failed");
+    print ("Upgrade FAILED.  FPP was updated and restarted, but one configuration step did not complete, so some features or fixes may not work.\nFPP will try it again at the next update.  If it keeps happening, please report it and include a Diagnostic Report.\n");
   } else {
     // The build failed, the source was unreachable, or git_pull returned 0
     // but produced no fppd binary. Record the reason: the banner below only
