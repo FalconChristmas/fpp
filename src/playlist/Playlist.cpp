@@ -1344,7 +1344,11 @@ void Playlist::Pause() {
     if (IsPlaying()) {
         PlaylistEntryBase* entry = CurrentEntry();
         if (entry && entry->IsPlaying()) {
-            entry->Pause();
+            // Once only: the entry works out where it is from a clock, or an
+            // output, that is no longer its own while it is paused.
+            if (!entry->IsPaused()) {
+                entry->Pause();
+            }
             if (entry->IsPaused() && m_status != FPP_STATUS_PLAYLIST_PAUSED) {
                 m_statusBeforePause = m_status;
                 m_status = FPP_STATUS_PLAYLIST_PAUSED;
