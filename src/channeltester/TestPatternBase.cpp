@@ -71,7 +71,7 @@ int TestPatternBase::Init(Json::Value config) {
     int cycleMS = JsonInt(config, "cycleMS");
     if (m_cycleMS != cycleMS) {
         m_cycleMS = cycleMS;
-        m_nextCycleTime = GetMonotonicTimeMicros() + (m_cycleMS * 1000);
+        m_nextCycleTime = GetMonotonicTimeMicros() + (m_cycleMS * 1000LL);
     }
 
     if (config.isMember("channelSet")) {
@@ -214,7 +214,7 @@ int TestPatternBase::SetChannelSet(std::string channelSetStr) {
  *
  */
 int TestPatternBase::SetupTest(void) {
-    m_nextCycleTime = GetMonotonicTimeMicros() + (m_cycleMS * 1000);
+    m_nextCycleTime = GetMonotonicTimeMicros() + (m_cycleMS * 1000LL);
 
     return 1;
 }
@@ -265,7 +265,7 @@ int TestPatternBase::OverlayTestData(char* channelData) {
     // underflow).
     if (m_channelCount > 0 && GetMonotonicTimeMicros() >= m_nextCycleTime) {
         CycleData();
-        m_nextCycleTime = GetMonotonicTimeMicros() + (m_cycleMS * 1000);
+        m_nextCycleTime = GetMonotonicTimeMicros() + (m_cycleMS * 1000LL);
     }
 
     return 1;
