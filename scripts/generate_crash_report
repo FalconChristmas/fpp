@@ -193,6 +193,8 @@ fi
 # still redacted to its end.
 redact_stream() {
     LC_ALL=C sed -E \
+        `# fppd's own log lines about a setting that changed: "Setting KEY:  from A to B"` \
+        -e "s/([Ss]etting (${CRASH_KEY_RE})(:| changed)?[[:space:]]+(from|with value) ).*\$/\1**REDACTED**/" \
         `# var_dump: ["key"]=> on its own line, the value on the next` \
         -e "/^[[:space:]]*${CRASH_ARROW_KEY}\$/{n; s/^([[:space:]]*string\([0-9]+\) ).*/\1\"**REDACTED**\"/; s/^([[:space:]]*(int|float)\().*/\1**REDACTED**)/;}" \
         `# 0. PHP's key => value.  One per line (print_r, php -i): the rest of the` \

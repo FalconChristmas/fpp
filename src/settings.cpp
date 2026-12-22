@@ -143,6 +143,7 @@ private:
     bool persistSetting(const std::string& key, const std::string& value);
     void notifyListeners(const std::map<std::string, std::string>& changed);
     void LoadSettingsInfo();
+    const char* forLog(const std::string& key, const std::string& value) const;
 
     Json::Value settingsInfo;
     Json::Value settings;
@@ -455,11 +456,25 @@ void SettingsConfig::notifyListeners(const std::map<std::string, std::string>& c
         const auto& [listener, key] = toCall[next];
         const std::string& value = changed.at(*key);
         LogDebug(VB_SETTING, "Notifying listener %s for setting %s with value '%s'\n",
-                 listener.id.c_str(), key->c_str(), value.c_str());
+                 listener.id.c_str(), key->c_str(), forLog(*key, value));
         listener.callback(value);
         retireListenerCalls(toCall, next, next + 1);
         ++next;
     }
+}
+// A setting's value as the log may have it: not a password or personal data.
+// The log goes into crash reports, whose redactor should not be the only thing
+// in the way.
+const char* SettingsConfig::forLog(const std::string& key, const std::string& value) const {
+    // Not changed once loaded, so read without a lock
+    const Json::Value& all = settingsInfo;
+    if (!value.empty() && all.isObject() && all["settings"].isObject()) {
+        const Json::Value& info = all["settings"][key];
+        if (info.isObject() && (info["type"] == "password" || (info["pii"].isBool() && info["pii"].asBool()))) {
+            return "**REDACTED**";
+        }
+    }
+    return value.c_str();
 }
 bool SettingsConfig::setSettingLocked(const std::string& key, const std::string& value, bool logInfo) {
     std::string val = settings[key].asString();
@@ -467,12 +482,12 @@ bool SettingsConfig::setSettingLocked(const std::string& key, const std::string&
         if (logInfo) {
             std::shared_lock<std::shared_mutex> listenersLock(settingsListenersMutex);
             if (settingsListeners.find(key) != settingsListeners.end()) {
-                LogInfo(VB_SETTING, "Setting %s changed from %s to %s\n", key.c_str(), val.c_str(), value.c_str());
+                LogInfo(VB_SETTING, "Setting %s changed from %s to %s\n", key.c_str(), forLog(key, val), forLog(key, value));
             } else {
-                LogDebug(VB_SETTING, "Setting %s:  from %s to %s\n", key.c_str(), val.c_str(), value.c_str());
+                LogDebug(VB_SETTING, "Setting %s:  from %s to %s\n", key.c_str(), forLog(key, val), forLog(key, value));
             }
         } else {
-            LogDebug(VB_SETTING, "Setting %s:  from %s to %s\n", key.c_str(), val.c_str(), value.c_str());
+            LogDebug(VB_SETTING, "Setting %s:  from %s to %s\n", key.c_str(), forLog(key, val), forLog(key, value));
         }
         settings[key] = value;
         if (key == "fppMode") {
@@ -511,7 +526,7 @@ std::string SettingsConfig::getSetting(const std::string& setting, const std::st
     if (settings.isMember(setting)) {
         result = settings[setting].asString();
     }
-    LogExcess(VB_SETTING, "getSetting(%s) returning '%s'\n", setting.c_str(), result.c_str());
+    LogExcess(VB_SETTING, "getSetting(%s) returning '%s'\n", setting.c_str(), forLog(setting, result));
     return result;
 }
 int SettingsConfig::getSettingInt(const std::string& setting, int defaultVal) {
