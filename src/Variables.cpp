@@ -106,7 +106,12 @@ static std::string JsonToStr(const Json::Value& v) {
 static std::map<std::string, std::string> ComputeFppStatusVariables() {
     std::map<std::string, std::string> vars;
 
-    int status = (int)Player::INSTANCE.GetStatus();
+    // The status comes from the same locked read as the playlist fields below:
+    // read apart, an insert handing back in between gave "playing" with no
+    // playlist.
+    Json::Value pl;
+    Player::INSTANCE.GetCurrentStatus(pl);
+    int status = pl["status"].asInt();
     vars["fpp_status"] = std::to_string(status);
     vars["fpp_status_name"] = PlaylistStatusName(status);
     vars["fpp_mode_name"] = toStdStringAndFree(modeToString(getFPPmode()));
@@ -147,8 +152,6 @@ static std::map<std::string, std::string> ComputeFppStatusVariables() {
         vars["fpp_next_playlist_start"] = "";
     }
 
-    Json::Value pl;
-    Player::INSTANCE.GetCurrentStatus(pl);
     vars["fpp_current_playlist"] = JsonToStr(pl["current_playlist"]["playlist"]);
     vars["fpp_current_playlist_count"] = JsonToStr(pl["current_playlist"]["count"]);
     vars["fpp_current_playlist_index"] = JsonToStr(pl["current_playlist"]["index"]);
