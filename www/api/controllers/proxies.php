@@ -57,6 +57,8 @@ function remoteAction()
         curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false);
         curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($curl, CURLOPT_CONNECTTIMEOUT_MS, 2000);
+        // listUpgrades has the remote ask GitHub, which can take a while.
+        curl_setopt($curl, CURLOPT_TIMEOUT, 60);
         $request_content = curl_exec($curl);
         $http_code = curl_getinfo($curl, CURLINFO_HTTP_CODE);
         curl_close($curl);

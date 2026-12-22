@@ -53,6 +53,7 @@ while ((time() < $endTime) && ($request_content === false)) {
     curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false); // a redirect could point back at loopback
     curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($curl, CURLOPT_CONNECTTIMEOUT_MS, 200);
+    curl_setopt($curl, CURLOPT_TIMEOUT, 10); // one that took the connection, then went quiet
     $request_content = curl_exec($curl);
     curl_close($curl);
 
