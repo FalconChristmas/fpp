@@ -1267,11 +1267,39 @@ void Playlist::StopNowAllLevelsImpl(int forceStop) {
     PlaylistTransitionGuard guard;
     bool wasStopping = tl_stoppingAllLevels;
     tl_stoppingAllLevels = true;
-    std::shared_ptr<Playlist> cur = Player::INSTANCE.PlaylistSnapshot();
-    int levels = cur ? cur->GetLevelCount() : 0;
-    for (int i = 0; i < levels && cur && cur->getPlaylistStatus() != FPP_STATUS_IDLE; i++) {
+    // Every level is locked before the first is stopped, so the stack counted
+    // here is the one that is stopped.  Read without the locks, a playlist
+    // being inserted at that moment was missed: only the one it interrupted
+    // was stopped, and the insert played on.  One ending read as idle, and
+    // the playlist it handed back to played on.  Child before parent, the
+    // order SetIdle() takes them in.
+    std::vector<std::shared_ptr<Playlist>> levels;
+    std::vector<std::unique_lock<std::recursive_mutex>> locks; // after levels: let go first
+    while (levels.empty()) {
+        std::shared_ptr<Playlist> top = Player::INSTANCE.PlaylistSnapshot();
+        if (!top) {
+            break;
+        }
+        std::unique_lock<std::recursive_mutex> lck(top->m_playlistMutex);
+        if (!top->CurrentIfNotThis()) {
+            levels.push_back(std::move(top));
+            locks.push_back(std::move(lck));
+        }
+    }
+    while (!levels.empty()) {
+        std::shared_ptr<Playlist> par = levels.back()->m_parent.load();
+        if (!par) {
+            break;
+        }
+        locks.emplace_back(par->m_playlistMutex);
+        levels.push_back(std::move(par));
+    }
+    for (size_t i = 0; i < levels.size(); i++) {
+        std::shared_ptr<Playlist> cur = Player::INSTANCE.PlaylistSnapshot();
+        if (cur->getPlaylistStatus() == FPP_STATUS_IDLE) {
+            break;
+        }
         cur->StopNowImpl(forceStop);
-        cur = Player::INSTANCE.PlaylistSnapshot();
     }
     tl_stoppingAllLevels = wasStopping;
 }
