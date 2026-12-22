@@ -1368,6 +1368,8 @@ void Playlist::Resume() {
         // paused entry forever, never finishing the stop.
         PlaylistEntryBase* entry = CurrentEntry();
         bool statusPaused = (m_status == FPP_STATUS_PLAYLIST_PAUSED);
+        // Whatever still waits to be inserted now waits for this entry to end.
+        m_insertedPlaylistImmediate = false;
         if (statusPaused || (entry && entry->IsPaused())) {
             if (entry) {
                 entry->Resume();
@@ -2363,7 +2365,11 @@ void Playlist::InsertPlaylistImmediate(const std::string& filename, const int po
         m_insertedPlaylist = filename;
         m_insertedPlaylistPosition = position;
         m_insertedPlaylistEndPosition = endPosition;
-        m_insertedPlaylistImmediate = true;
+        // Nothing pauses in the gap between items, or on an entry that can't
+        // pause (a command, say).  The insert then waits for the current entry
+        // to end, and a later Pause from the user must not start it.
+        PlaylistEntryBase* entry = CurrentEntry();
+        m_insertedPlaylistImmediate = entry && entry->IsPaused();
     }
 }
 
