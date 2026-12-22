@@ -2087,13 +2087,18 @@ Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
         // alive across the start attempt below, before it is published.
         std::shared_ptr<Playlist> plRef = Player::INSTANCE.CreatePlaylist(newParent);
         Playlist* pl = plRef.get();
+        // Taken before the start: a command in the first entry runs inside
+        // PlayImpl(), while we are still the current playlist, so an insert it
+        // makes lands in these members.
         std::string plname = m_insertedPlaylist;
+        int plStart = m_insertedPlaylistPosition;
+        int plEnd = m_insertedPlaylistEndPosition;
+        m_insertedPlaylist = "";
+        m_insertedPlaylistImmediate = false;
         // PlayImpl, not Play: this runs inside the parent's transition
         // (depth > 1) and the child MUST start inline as part of the switch —
         // the public Play() would defer it.
-        pl->PlayImpl(m_insertedPlaylist.c_str(), m_insertedPlaylistPosition, 0, m_scheduleEntry, m_insertedPlaylistEndPosition);
-        m_insertedPlaylist = "";
-        m_insertedPlaylistImmediate = false;
+        pl->PlayImpl(plname, plStart, 0, m_scheduleEntry, plEnd);
         // An instance is condemned to PL_CLEANUPS only once it is no longer
         // the current playlist — the drain drops the owning reference
         // unconditionally, so condemning the instance the player is still
@@ -2101,6 +2106,15 @@ Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
         // `this` waits until the replacement is known to be playing.
         if (pl->IsPlaying()) {
             LogDebug(VB_PLAYLIST, "Switching to inserted playlist '%s'\n", plname.c_str());
+            if (!m_insertedPlaylist.empty()) {
+                // Inserted by pl's own first entry, so it goes after that
+                // entry, not after ours.  No lock: pl isn't published yet.
+                pl->m_insertedPlaylist = m_insertedPlaylist;
+                pl->m_insertedPlaylistPosition = m_insertedPlaylistPosition;
+                pl->m_insertedPlaylistEndPosition = m_insertedPlaylistEndPosition;
+                m_insertedPlaylist = "";
+                m_insertedPlaylistImmediate = false;
+            }
             Player::INSTANCE.SetCurrentPlaylist(pl);
             if (replaceSelf) {
                 m_parent = nullptr;
