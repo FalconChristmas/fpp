@@ -13520,6 +13520,7 @@ function OnMultisyncChanged (mscheck, tblCommand) {
 		SetMultisyncHosts(tblCommand, '');
 		OnMultisyncHostsChanged($('#' + tblCommand + '_multisyncHosts'), tblCommand);
 	}
+	UpdateAdvancedBackendArgs(tblCommand);
 }
 // Repopulate one command argument's content list from the remote host(s).
 // "datalist" args (e.g. the Preset Name field on "Trigger Command Preset")
@@ -14469,6 +14470,9 @@ function PrintArgInputs (tblCommand, configAdjustable, args, startCount = 1) {
 							"'";
 					}
 				}
+				if (val['advancedBackend']) {
+					line += " data-advancedbackend='true'";
+				}
 
 				if (typeof val['children'] === 'object') {
 					if (tblCommand == 'playlistEntryCommandOptions')
@@ -14860,6 +14864,7 @@ function PrintArgInputs (tblCommand, configAdjustable, args, startCount = 1) {
 	}
 
 	if (tblCommand == 'playlistEntryCommandOptions') UpdateChildVisibility();
+	UpdateAdvancedBackendArgs(tblCommand);
 
 	// Build the checkbox overlay for every multistring select now that their
 	// options (including any synchronously fetched content lists) are in place.
@@ -14872,6 +14877,19 @@ function PrintArgInputs (tblCommand, configAdjustable, args, startCount = 1) {
 			window[initFuncs[i]]();
 		}
 	}
+}
+
+// Args rarely needed outside the Advanced (Full PipeWire) media backend, such as
+// Volume Set's Target: in Simple mode their rows are hidden, but not one with a
+// saved value, nor those of a command for other players, which may be Advanced.
+function UpdateAdvancedBackendArgs (tblCommand) {
+	if (String(settings['MediaBackend']).toLowerCase() == 'pipewire') {
+		return;
+	}
+	var multisync = $('#' + tblCommand + '_multisync').is(':checked');
+	$('#' + tblCommand + ' select[data-advancedbackend]').each(function () {
+		$(this).closest('tr').toggle(multisync || !!$(this).val());
+	});
 }
 
 // Mirror a multistring <select multiple> (the source of truth for save/load and
@@ -15270,6 +15288,7 @@ function PopulateExistingCommand (
 				count = count + 1;
 			});
 		}
+		UpdateAdvancedBackendArgs(tblCommand);
 	}
 }
 

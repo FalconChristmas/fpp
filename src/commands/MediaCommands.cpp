@@ -352,13 +352,20 @@ static std::unique_ptr<Command::Result> setTargetedVolume(const std::string& tar
     return std::make_unique<CURLResult>(curlArgs);
 }
 
+static const char* const VOLUME_TARGET_HELP =
+    "Leave as Master Volume to change everything. A stream slot has its own volume, on top of the master, "
+    "and keeps it for whatever plays on that slot next.";
+
 SetVolumeCommand::SetVolumeCommand() :
     Command("Volume Set", "Sets the volume to the specific value. (0 - 100)") {
     args.push_back(CommandArg("volume", "int", "Volume").setRange(0, 100).setDefaultValue("70").setGetAdjustableValueURL("api/fppd/volume?simple=true"));
     // Optional and trailing: every existing caller passes only the volume and
     // must keep hitting the global-master path below untouched.
     args.push_back(CommandArg("target", "string", "Target", true)
-                       .setContentListUrl("api/pipewire/audio/targets", true));
+                       .setContentListUrl("api/pipewire/audio/targets", true)
+                       .setBlankLabel("-- Master Volume --")
+                       .setHelp(VOLUME_TARGET_HELP)
+                       .setAdvancedBackend());
 }
 std::unique_ptr<Command::Result> SetVolumeCommand::run(const std::vector<std::string>& args) {
     if (args.empty()) {
@@ -377,7 +384,10 @@ AdjustVolumeCommand::AdjustVolumeCommand() :
     Command("Volume Adjust", "Adjust volume either up or down by the given amount. (-100 - 100)") {
     args.push_back(CommandArg("volume", "int", "Volume").setRange(-100, 100).setDefaultValue("0"));
     args.push_back(CommandArg("target", "string", "Target", true)
-                       .setContentListUrl("api/pipewire/audio/targets", true));
+                       .setContentListUrl("api/pipewire/audio/targets", true)
+                       .setBlankLabel("-- Master Volume --")
+                       .setHelp(VOLUME_TARGET_HELP)
+                       .setAdvancedBackend());
 }
 std::unique_ptr<Command::Result> AdjustVolumeCommand::run(const std::vector<std::string>& args) {
     if (args.empty()) {

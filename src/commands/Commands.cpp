@@ -62,6 +62,8 @@ struct Command::CommandArg::Ext {
     std::map<std::string, std::vector<std::string>> children;
     bool toggleStyle = false;
     std::string toggleLabel;
+    std::string blankLabel;
+    bool advancedBackend = false;
 };
 
 Command::Command(const std::string& n) :
@@ -167,6 +169,23 @@ const std::string& Command::CommandArg::getToggleLabel() const {
     return ext ? ext->toggleLabel : EMPTY;
 }
 
+Command::CommandArg& Command::CommandArg::setBlankLabel(const std::string& l) {
+    mutableExt().blankLabel = l;
+    return *this;
+}
+const std::string& Command::CommandArg::getBlankLabel() const {
+    static const std::string EMPTY;
+    return ext ? ext->blankLabel : EMPTY;
+}
+
+Command::CommandArg& Command::CommandArg::setAdvancedBackend(bool a) {
+    mutableExt().advancedBackend = a;
+    return *this;
+}
+bool Command::CommandArg::isAdvancedBackend() const {
+    return ext && ext->advancedBackend;
+}
+
 Json::Value Command::getDescription() {
     Json::Value cmd;
     cmd["name"] = name;
@@ -215,6 +234,12 @@ Json::Value Command::getDescription() {
         }
         if (!ar.getToggleLabel().empty()) {
             a["toggleLabel"] = ar.getToggleLabel();
+        }
+        if (!ar.getBlankLabel().empty()) {
+            a["blankLabel"] = ar.getBlankLabel();
+        }
+        if (ar.isAdvancedBackend()) {
+            a["advancedBackend"] = true;
         }
         if (!ar.getChildren().empty()) {
             for (auto& kv : ar.getChildren()) {

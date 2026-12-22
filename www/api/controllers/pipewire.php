@@ -3444,7 +3444,7 @@ function GetPipeWireVolumeTargets()
     $targets = array();
 
     for ($slot = 1; $slot <= 5; $slot++) {
-        $targets["slot:$slot"] = "Media Stream Slot $slot";
+        $targets["slot:$slot"] = "Stream Slot $slot";
     }
 
     $groupsFile = $settings['mediaDirectory'] . "/config/pipewire-audio-groups.json";

@@ -780,6 +780,9 @@
 			"description": "Media Backend",
 			"tip": "Select how FPP handles audio and video playback. Simple Mode gives automatic single-card / single-display selection (recommended for most users). Advanced (Full PipeWire) exposes the full PipeWire stack with multi-device audio groups, video fan-out, AES67, and routing matrix.",
 			"gatherStats": true,
+			"exposedAsJSToPages": [
+				"all"
+			],
 			"restart": 0,
 			"reboot": 1,
 			"default": "pipewire-simple",

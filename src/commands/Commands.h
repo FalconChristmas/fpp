@@ -196,6 +196,16 @@ public:
         // here too would just repeat the same text twice.
         CommandArg& setToggleLabel(const std::string& l);
         const std::string& getToggleLabel() const;
+        // Names what the blank option of a setContentListUrl(url, true) list
+        // means (e.g. "-- Master Volume --"); without it the option is empty.
+        CommandArg& setBlankLabel(const std::string& l);
+        const std::string& getBlankLabel() const;
+        // For a setContentListUrl() arg (no other kind) that is rarely needed
+        // outside the Advanced (Full PipeWire) media backend: in Simple mode
+        // the frontend hides its row unless it has a value or the command goes
+        // to other players. It still works there, so don't reject its values.
+        CommandArg& setAdvancedBackend(bool a = true);
+        bool isAdvancedBackend() const;
 
         // ---- FROZEN AT API VERSION 5 - see the LAYOUT RULE above ----------
         // This is exactly the plugin API version 3 member set, the last one that
