@@ -480,12 +480,14 @@ function RemoteJobIsFailureLine($line)
 /**
  * Stream a remote "wrapped" page (manualUpdate.php, upgradeOS.php) into the
  * job's output, failing the job if the page reports a failure.  A connection
- * that drops after the page started answering is not a failure: an upgrade
- * can restart the remote's web server, and an older FPP's OS upgrade
- * reboots before it closes the response.
+ * that drops after the page started answering is not itself a failure: an
+ * upgrade can restart the remote's web server, and an older FPP's OS upgrade
+ * reboots before it closes the response.  After one, an FPP upgrade
+ * ($isUpgrade) passes only if the remote says it finished.
  */
-function RemoteJobStreamPage($host, $path, callable $out)
+function RemoteJobStreamPage($host, $path, callable $out, $isUpgrade)
 {
+    $before = $isUpgrade ? (yield from RemoteJobUpdateActivity($host)) : array();
     $failed = false;
     $partial = '';
     $req = new RemoteJobHttp(RemoteJobURL($host, $path));
@@ -512,18 +514,72 @@ function RemoteJobStreamPage($host, $path, callable $out)
         return REMOTE_JOB_FAILED;
     }
     if ($r->errno != 0) {
-        $out("\n(The connection to $host closed before it finished reporting: {$r->error})\n");
+        $out("\nLost the connection to $host before it finished ({$r->error}).\n");
     }
     if ($failed) {
         $out("\nFAILED on $host, see above\n");
         return REMOTE_JOB_FAILED;
     }
+    if ($r->errno != 0) {
+        if (!$isUpgrade) {
+            $out("It may be rebooting.  Check that it comes back on the new version.\n");
+        } elseif (!(yield from RemoteJobUpgradeFinished($host, $before, $out))) {
+            return REMOTE_JOB_FAILED;
+        }
+    }
     $out("\nDone\n");
     return REMOTE_JOB_OK;
 }
 
+/** The remote's /api/system/updateActivity (FPP 10.3 on), array() without one. */
+function RemoteJobUpdateActivity($host)
+{
+    $r = new RemoteJobHttp(RemoteJobURL($host, '/api/system/updateActivity'));
+    $r->timeout = 10;
+    $r->stream = false;
+    $r = yield $r;
+    $activity = json_decode($r->body, true);
+    return is_array($activity) && isset($activity['runId']) ? $activity : array();
+}
+
+/**
+ * After a lost connection: wait for the remote's upgrade to end, and return
+ * whether it worked.  $before is what the remote said before this one, its
+ * last run being all it still knows of if it lost power before logging this one.
+ */
+function RemoteJobUpgradeFinished($host, array $before, callable $out)
+{
+    $out("Checking whether the upgrade finished:\n");
+    $endTime = time() + 60;
+    $giveUp = time() + 3 * 3600; // a hung fetch must not hold up the systems waiting on this one
+    while (time() < $endTime) {
+        if (time() >= $giveUp) {
+            $out("\nFAILED on $host: it was still upgrading after 3 hours.  Open its FPP page to check it.\n");
+            return false;
+        }
+        $out('.');
+        $activity = yield from RemoteJobUpdateActivity($host);
+        if (!empty($activity['inProgress'])) {
+            $endTime = time() + 60; // 60 s without an answer, not 60 s in total
+        } elseif (count($activity)) {
+            // A run cut off without a reboot gives the next one its runId.
+            $newRun = $activity['runId'] !== ($before['runId'] ?? '')
+                || !empty($before['stale']) || !empty($before['inProgress']);
+            if ($activity['runId'] !== '' && $newRun && empty($activity['stale'])
+                && empty($activity['failed']) && !empty($activity['fppdBinaryExists'])) {
+                return true;
+            }
+            $out("\nFAILED on $host: the upgrade failed or did not finish.  Open its FPP page to see why, then try again.\n");
+            return false;
+        }
+        yield new RemoteJobSleep(5);
+    }
+    $out("\nFAILED on $host: could not check whether the upgrade finished.  It may still be working.  Check it in a few minutes.\n");
+    return false;
+}
+
 /** Try the page on each of the job's hosts until one answers. */
-function RemoteJobStreamPageAnyHost(array $job, $label, $path, callable $out)
+function RemoteJobStreamPageAnyHost(array $job, $label, $path, callable $out, $isUpgrade = false)
 {
     $hosts = RemoteJobHosts($job);
     if (!count($hosts)) {
@@ -532,7 +588,7 @@ function RemoteJobStreamPageAnyHost(array $job, $label, $path, callable $out)
     }
     foreach ($hosts as $host) {
         $out("$label @ $host\n");
-        $rc = yield from RemoteJobStreamPage($host, $path, $out);
+        $rc = yield from RemoteJobStreamPage($host, $path, $out, $isUpgrade);
         if ($rc != REMOTE_JOB_NO_RESPONSE) {
             return $rc == REMOTE_JOB_OK;
         }
@@ -542,7 +598,7 @@ function RemoteJobStreamPageAnyHost(array $job, $label, $path, callable $out)
 
 function RemoteJobUpgrade(array $job, callable $out)
 {
-    return yield from RemoteJobStreamPageAnyHost($job, 'Upgrading FPP', '/manualUpdate.php?wrapped=1', $out);
+    return yield from RemoteJobStreamPageAnyHost($job, 'Upgrading FPP', '/manualUpdate.php?wrapped=1', $out, true);
 }
 
 function RemoteJobUpgradeOS(array $job, callable $out)
@@ -710,6 +766,7 @@ function RemoteJobPushFiles(array $job, callable $out)
 function RemoteJobSystemInfo($host, $field)
 {
     $r = new RemoteJobHttp(RemoteJobURL($host, '/api/system/info'));
+    $r->timeout = 30;
     $r->stream = false;
     $r = yield $r;
     $info = json_decode($r->body, true);
@@ -799,6 +856,7 @@ function RemoteJobChangeBranch(array $job, callable $out)
             $count = 1;
         }
         $status = new RemoteJobHttp(RemoteJobURL($ip, '/api/fppd/status'));
+        $status->timeout = 10;
         $status->stream = false;
         $status = yield $status;
         if ($status->errno == 0 && $status->httpCode >= 200 && $status->httpCode < 400) {
