@@ -404,7 +404,10 @@ uint64_t PlaylistEntryMedia::GetLengthInMS() {
         std::lock_guard<std::mutex> lock(MediaOutputStatus::FieldsLock());
         status = *m_slotStatus;
     }
-    if (status.minutesTotal > 0 || status.secondsTotal > 0) {
+    // Only while our output is open: once it closes, the slot's status is that
+    // of whatever plays there next, and a longer song in an inserted playlist
+    // became the length of the one it interrupted.
+    if (m_hasMediaOutput.load() && (status.minutesTotal > 0 || status.secondsTotal > 0)) {
         uint64_t d = ((uint64_t)status.minutesTotal * 60 + status.secondsTotal) * 1000;
         if (d > duration) {
             duration = d;
