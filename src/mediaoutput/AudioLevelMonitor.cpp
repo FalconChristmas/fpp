@@ -140,6 +140,7 @@ void AudioLevelMonitor::Subscribe(const std::vector<Target>& nodes, int ttlMs) {
     std::vector<std::pair<std::string, bool>> toStart;
     {
         std::lock_guard<std::mutex> lk(m_lock);
+        m_wanted = wanted;
         for (auto it = m_meters.begin(); it != m_meters.end();) {
             auto w = wanted.find(it->first);
             // A node whose kind changed has to be rebuilt: the capture mode is
@@ -152,11 +153,18 @@ void AudioLevelMonitor::Subscribe(const std::vector<Target>& nodes, int ttlMs) {
             }
         }
         // Already-running nodes are left as they are: a keepalive must not
-        // restart a pipeline and blank the meter every few seconds.
+        // restart a pipeline and blank the meter every few seconds.  Nor may
+        // it start one that an earlier call is still building: on a slow board
+        // a build outlasts the keepalive interval, so every keepalive added
+        // another set of pipelines, and the load of those slowed the next.
         for (const auto& kv : wanted) {
-            if (m_meters.find(kv.first) == m_meters.end()) {
+            if (m_meters.find(kv.first) == m_meters.end() && m_building.insert(kv.first).second) {
                 toStart.push_back(kv);
             }
+        }
+        // The subscription is renewed now, not when the builds are done.
+        if (!m_meters.empty()) {
+            m_expiresMS = GetMonotonicTimeMS() + std::max(1000, ttlMs);
         }
     }
     for (auto& kv : dead) {
@@ -175,9 +183,14 @@ void AudioLevelMonitor::Subscribe(const std::vector<Target>& nodes, int ttlMs) {
     bool needThread;
     {
         std::lock_guard<std::mutex> lk(m_lock);
+        for (const auto& n : toStart) {
+            m_building.erase(n.first);
+        }
         for (auto& kv : built) {
-            if (m_meters.find(kv.first) != m_meters.end()) {
-                // Another subscribe started the same node meanwhile.
+            auto w = m_wanted.find(kv.first);
+            if (w == m_wanted.end() || w->second != kv.second.isSink) {
+                // Unsubscribed, or wanted as the other kind, meanwhile.  The
+                // next keepalive builds the right one.
                 dead[kv.first] = kv.second;
             } else {
                 m_meters[kv.first] = kv.second;
@@ -319,6 +332,7 @@ void AudioLevelMonitor::Shutdown() {
     {
         std::lock_guard<std::mutex> lk(m_lock);
         all.swap(m_meters);
+        m_wanted.clear(); // a build still running drops its meter
         m_active.store(false);
     }
     for (auto& kv : all) {

@@ -95,6 +95,10 @@ private:
     // m_lock on every pass.
     std::mutex m_threadLock;
     std::map<std::string, Meter> m_meters;
+    // What the latest Subscribe() asked for (node -> isSink), and the nodes a
+    // Subscribe() is building a pipeline for right now, outside m_lock.
+    std::map<std::string, bool> m_wanted;
+    std::set<std::string> m_building;
     long long m_expiresMS = 0;
     std::atomic<bool> m_active{ false };
     std::atomic<bool> m_running{ false };
