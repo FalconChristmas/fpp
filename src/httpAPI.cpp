@@ -208,6 +208,25 @@ static void MergeStatus(Json::Value& result, const Json::Value& from) {
     }
 }
 
+static const char* StatusName(int status) {
+    switch (status) {
+    case FPP_STATUS_IDLE:
+        return "idle";
+    case FPP_STATUS_PLAYLIST_PLAYING:
+        return "playing";
+    case FPP_STATUS_STOPPING_GRACEFULLY:
+        return "stopping gracefully";
+    case FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP:
+        return "stopping gracefully after loop";
+    case FPP_STATUS_STOPPING_NOW:
+        return "stopping now";
+    case FPP_STATUS_PLAYLIST_PAUSED:
+        return "paused";
+    default:
+        return "unknown";
+    }
+}
+
 /*
  Build a Status JSON String
 */
@@ -260,7 +279,8 @@ void GetCurrentFPPDStatus(Json::Value& result) {
     result["bridging"] = HasBridgeData();
     result["powerBad"] = piPowerBad.load();
 
-    if (ChannelTester::INSTANCE.Testing()) {
+    const bool testing = ChannelTester::INSTANCE.Testing();
+    if (testing) {
         result["status_name"] = "testing";
         // Which test is running (same shape as GET api/testmode, minus any
         // per-output "config" blob; a pixel test's "ports" list is kept).
@@ -270,28 +290,7 @@ void GetCurrentFPPDStatus(Json::Value& result) {
         if (!tm.isNull())
             result["testMode"] = tm;
     } else {
-        switch (result["status"].asInt()) {
-        case FPP_STATUS_IDLE:
-            result["status_name"] = "idle";
-            break;
-        case FPP_STATUS_PLAYLIST_PLAYING:
-            result["status_name"] = "playing";
-            break;
-        case FPP_STATUS_STOPPING_GRACEFULLY:
-            result["status_name"] = "stopping gracefully";
-            break;
-        case FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP:
-            result["status_name"] = "stopping gracefully after loop";
-            break;
-        case FPP_STATUS_STOPPING_NOW:
-            result["status_name"] = "stopping now";
-            break;
-        case FPP_STATUS_PLAYLIST_PAUSED:
-            result["status_name"] = "paused";
-            break;
-        default:
-            result["status_name"] = "unknown";
-        }
+        result["status_name"] = StatusName(result["status"].asInt());
     }
 
     result["volume"] = getVolume();
@@ -362,6 +361,14 @@ void GetCurrentFPPDStatus(Json::Value& result) {
         result["next_playlist"]["start_time"] = schedInfo["nextPlaylist"]["scheduledStartTimeStr"];
 
         Player::INSTANCE.GetCurrentStatus(result);
+        // "status" above was read without the playlist's lock, a moment
+        // before the playlist fields.  When an inserted playlist ends between
+        // the two, it said "playing" (or "idle") beside the fields of an
+        // ended playlist with no name.  GetCurrentStatus() set it again from
+        // the playlist it described, under that playlist's lock; name that.
+        if (!testing) {
+            result["status_name"] = StatusName(result["status"].asInt());
+        }
         result["scheduler"] = std::move(schedInfo);
 
         // Add multi-stream slot status
