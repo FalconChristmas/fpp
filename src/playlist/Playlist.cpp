@@ -1621,7 +1621,7 @@ int Playlist::Process(void) {
     }
 
     Playlist* pl = nullptr;
-    if (m_currentSection->at(m_sectionPosition)->IsPaused() && !m_insertedPlaylist.empty() && m_insertedPlaylistImmediate) {
+    if (m_currentSection->at(m_sectionPosition)->IsPaused() && !m_immediatePlaylist.empty() && m_insertedPlaylistImmediate) {
         if ((pl = SwitchToInsertedPlaylist()) == nullptr) {
             // The insert was refused (nesting limit) or failed to start.  A
             // failed start already resumed us from the child's SetIdle; a
@@ -1894,7 +1894,7 @@ void Playlist::PrepareNextIfDue() {
     }
     m_preparedAfter = cur;
     bool ends = false;
-    if (!m_insertedPlaylist.empty()) {
+    if (!m_immediatePlaylist.empty() || !m_insertedPlaylist.empty()) {
         PrepareInsertedPlaylist();
     } else if (PlaylistEntryBase* next = PeekNextEntry(&ends)) {
         next->PrepareAhead();
@@ -1930,7 +1930,10 @@ void Playlist::PrepareNextOnResume() {
         return;
     }
     bool ends = false;
-    if (PlaylistEntryBase* next = PeekNextEntry(&ends)) {
+    if (!m_immediatePlaylist.empty() || !m_insertedPlaylist.empty()) {
+        // Still waiting here while an immediate insert plays.
+        PrepareInsertedPlaylist();
+    } else if (PlaylistEntryBase* next = PeekNextEntry(&ends)) {
         next->PrepareAhead();
     } else if (ends) {
         PrepareParentsNext();
@@ -1942,15 +1945,19 @@ void Playlist::PrepareNextOnResume() {
 // read from its file -- where that is certain: from the top, unshuffled, a
 // plain media entry first.
 void Playlist::PrepareInsertedPlaylist() {
-    if (m_insertedPlaylistPosition > 0 || m_status == FPP_STATUS_STOPPING_GRACEFULLY ||
+    // The one SwitchToInsertedPlaylist() takes first.
+    const bool immediate = !m_immediatePlaylist.empty();
+    const std::string& plname = immediate ? m_immediatePlaylist : m_insertedPlaylist;
+    if ((immediate ? m_immediatePlaylistPosition : m_insertedPlaylistPosition) > 0 ||
+        m_status == FPP_STATUS_STOPPING_GRACEFULLY ||
         m_status == FPP_STATUS_STOPPING_NOW) {
         return;
     }
     // A bare sequence or media name plays a playlist made on the fly (see
     // Load()); there is no playlist file to read for it.
     Json::Value root;
-    if (!GeneratedPlaylistJSON(m_insertedPlaylist, root, nullptr, false)) {
-        root = LoadJSON(FPP_DIR_PLAYLIST("/" + m_insertedPlaylist + ".json"));
+    if (!GeneratedPlaylistJSON(plname, root, nullptr, false)) {
+        root = LoadJSON(FPP_DIR_PLAYLIST("/" + plname + ".json"));
     }
     if (!root.isObject() || PlaylistRandomSetting(root.get("random", 0)) > 0) {
         return;
@@ -1978,7 +1985,7 @@ void Playlist::PrepareInsertedPlaylist() {
         media = e.get("mediaName", "").asString();
         videoOut = e.get("videoOut", "").asString();
     } catch (const std::exception& ex) {
-        LogWarn(VB_PLAYLIST, "Not preparing inserted playlist %s: %s\n", m_insertedPlaylist.c_str(), ex.what());
+        LogWarn(VB_PLAYLIST, "Not preparing inserted playlist %s: %s\n", plname.c_str(), ex.what());
         return;
     }
     PrepareMediaOutput(media, ResolveVideoOutput(videoOut), slot);
@@ -1995,7 +2002,7 @@ PlaylistEntryBase* Playlist::PeekNextEntry(bool* ends) {
         ends = &endsHere;
     }
     *ends = false;
-    if (!m_insertedPlaylist.empty() || m_globalPauseBetweenSequencesMS > 0 ||
+    if (!m_immediatePlaylist.empty() || !m_insertedPlaylist.empty() || m_globalPauseBetweenSequencesMS > 0 ||
         m_status == FPP_STATUS_STOPPING_GRACEFULLY || m_status == FPP_STATUS_STOPPING_NOW) {
         return nullptr;
     }
@@ -2076,20 +2083,48 @@ bool Playlist::WillStopAfterCurrent() {
 }
 
 Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
-    if (m_insertedPlaylist != "") {
+    const bool immediate = !m_immediatePlaylist.empty();
+    if (immediate || !m_insertedPlaylist.empty()) {
+        // Taken before the start: a command in the first entry runs inside
+        // PlayImpl(), while we are still the current playlist, so an insert it
+        // makes lands in these members.
+        const std::string plname = immediate ? m_immediatePlaylist : m_insertedPlaylist;
+        const int plStart = immediate ? m_immediatePlaylistPosition : m_insertedPlaylistPosition;
+        const int plEnd = immediate ? m_immediatePlaylistEndPosition : m_insertedPlaylistEndPosition;
+        // An insert still waiting for our current entry to end stays ours.
+        const std::string waiting = immediate ? m_insertedPlaylist : "";
+        const int waitingStart = m_insertedPlaylistPosition;
+        const int waitingEnd = m_insertedPlaylistEndPosition;
+        m_immediatePlaylist = "";
+        m_insertedPlaylistImmediate = false;
+        m_insertedPlaylist = "";
+        // Every way of not starting plname ends here, so that none of them
+        // loses the insert waiting behind it.
+        auto playWaiting = [&]() -> Playlist* {
+            if (waiting.empty() || !m_insertedPlaylist.empty() || m_status == FPP_STATUS_IDLE) {
+                return nullptr;
+            }
+            m_insertedPlaylist = waiting;
+            m_insertedPlaylistPosition = waitingStart;
+            m_insertedPlaylistEndPosition = waitingEnd;
+            if (m_currentSection->at(m_sectionPosition)->IsFinished()) {
+                // The entry it waits for has ended, so it is due now.
+                return SwitchToInsertedPlaylist(isStopping);
+            }
+            return nullptr;
+        };
+
         // We are exiting, so there is no point wasting our memory on the stack
         // of playlists: the new playlist takes our place by inheriting our
         // parent, and we clean ourselves up once it is known to be running.
-        bool replaceSelf = isStopping && (m_parent.load() != nullptr);
+        bool replaceSelf = isStopping && waiting.empty() && (m_parent.load() != nullptr);
         // The new playlist's parent: ours if it replaces us, else us.
         std::shared_ptr<Playlist> newParent = replaceSelf ? m_parent.load() : weak_from_this().lock();
         if (!newParent) {
             // Only an instance the player owns is processed, so this can't
             // happen; without an owning reference to link to, don't insert.
             LogErr(VB_PLAYLIST, "Not inserting playlist '%s': the playlist it interrupts is not owned by the player\n",
-                   m_insertedPlaylist.c_str());
-            m_insertedPlaylist = "";
-            m_insertedPlaylistImmediate = false;
+                   plname.c_str());
             return nullptr;
         }
 
@@ -2104,25 +2139,15 @@ Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
         }
         if (depth > MAX_INSERTED_PLAYLIST_DEPTH) {
             LogErr(VB_PLAYLIST, "Not inserting playlist '%s': inserted playlists are already nested %d deep (does a playlist insert or branch to itself?)\n",
-                   m_insertedPlaylist.c_str(), depth - 1);
-            WarningHolder::AddWarningTimeout(60, 24, "Recursive playlist: too many nested inserts trying to start '" + m_insertedPlaylist + "'");
-            m_insertedPlaylist = "";
-            m_insertedPlaylistImmediate = false;
-            return nullptr;
+                   plname.c_str(), depth - 1);
+            WarningHolder::AddWarningTimeout(60, 24, "Recursive playlist: too many nested inserts trying to start '" + plname + "'");
+            return playWaiting();
         }
 
         // The player owns the new instance from birth; plRef only keeps it
         // alive across the start attempt below, before it is published.
         std::shared_ptr<Playlist> plRef = Player::INSTANCE.CreatePlaylist(newParent);
         Playlist* pl = plRef.get();
-        // Taken before the start: a command in the first entry runs inside
-        // PlayImpl(), while we are still the current playlist, so an insert it
-        // makes lands in these members.
-        std::string plname = m_insertedPlaylist;
-        int plStart = m_insertedPlaylistPosition;
-        int plEnd = m_insertedPlaylistEndPosition;
-        m_insertedPlaylist = "";
-        m_insertedPlaylistImmediate = false;
         // PlayImpl, not Play: this runs inside the parent's transition
         // (depth > 1) and the child MUST start inline as part of the switch —
         // the public Play() would defer it.
@@ -2134,15 +2159,19 @@ Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
         // `this` waits until the replacement is known to be playing.
         if (pl->IsPlaying()) {
             LogDebug(VB_PLAYLIST, "Switching to inserted playlist '%s'\n", plname.c_str());
-            if (!m_insertedPlaylist.empty()) {
-                // Inserted by pl's own first entry, so it goes after that
-                // entry, not after ours.  No lock: pl isn't published yet.
-                pl->m_insertedPlaylist = m_insertedPlaylist;
-                pl->m_insertedPlaylistPosition = m_insertedPlaylistPosition;
-                pl->m_insertedPlaylistEndPosition = m_insertedPlaylistEndPosition;
-                m_insertedPlaylist = "";
-                m_insertedPlaylistImmediate = false;
-            }
+            // Inserted by pl's own first entry, so it goes after that
+            // entry, not after ours.  No lock: pl isn't published yet.
+            pl->m_immediatePlaylist = m_immediatePlaylist;
+            pl->m_immediatePlaylistPosition = m_immediatePlaylistPosition;
+            pl->m_immediatePlaylistEndPosition = m_immediatePlaylistEndPosition;
+            pl->m_insertedPlaylist = m_insertedPlaylist;
+            pl->m_insertedPlaylistPosition = m_insertedPlaylistPosition;
+            pl->m_insertedPlaylistEndPosition = m_insertedPlaylistEndPosition;
+            m_immediatePlaylist = "";
+            m_insertedPlaylistImmediate = false;
+            m_insertedPlaylist = waiting;
+            m_insertedPlaylistPosition = waitingStart;
+            m_insertedPlaylistEndPosition = waitingEnd;
             Player::INSTANCE.SetCurrentPlaylist(pl);
             if (replaceSelf) {
                 m_parent = nullptr;
@@ -2162,6 +2191,7 @@ Playlist* Playlist::SwitchToInsertedPlaylist(bool isStopping) {
             std::lock_guard<std::mutex> lk(PL_CLEANUPS_LOCK);
             PL_CLEANUPS.push_back(this);
         }
+        return playWaiting();
     }
     return nullptr;
 }
@@ -2200,6 +2230,7 @@ void Playlist::SetIdle(bool exit) {
     // An insert still waiting for the current item to end goes with the
     // playlist it was for.  Not in Cleanup(), which a reload also runs.
     m_insertedPlaylist = "";
+    m_immediatePlaylist = "";
     m_insertedPlaylistImmediate = false;
 
     bool publishIdle = true;
@@ -2408,14 +2439,21 @@ void Playlist::InsertPlaylistImmediate(const std::string& filename, const int po
         Play(filename, position, 0, m_scheduleEntry, endPosition);
     } else {
         Pause();
-        m_insertedPlaylist = filename;
-        m_insertedPlaylistPosition = position;
-        m_insertedPlaylistEndPosition = endPosition;
-        // Nothing pauses in the gap between items, or on an entry that can't
-        // pause (a command, say).  The insert then waits for the current entry
-        // to end, and a later Pause from the user must not start it.
         PlaylistEntryBase* entry = CurrentEntry();
-        m_insertedPlaylistImmediate = entry && entry->IsPaused();
+        if (entry && entry->IsPaused()) {
+            m_immediatePlaylist = filename;
+            m_immediatePlaylistPosition = position;
+            m_immediatePlaylistEndPosition = endPosition;
+            m_insertedPlaylistImmediate = true;
+        } else {
+            // Nothing pauses in the gap between items, or on an entry that
+            // can't pause (a command, say).  The insert then waits for the
+            // current entry to end, like an Insert Playlist After Current, and
+            // a later Pause from the user must not start it.
+            m_insertedPlaylist = filename;
+            m_insertedPlaylistPosition = position;
+            m_insertedPlaylistEndPosition = endPosition;
+        }
     }
 }
 
