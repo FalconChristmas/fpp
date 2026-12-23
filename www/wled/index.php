@@ -260,9 +260,9 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
     <div id="runningBlock" class="empty">None</div>
     <div class="label">Links</div>
     <div class="row" style="flex-direction:column;align-items:stretch;gap:6px;">
-      <a class="btn" href="/pixeloverlaymodels.php">Configure overlay models</a>
-      <a class="btn" href="/effects.php">Sequence effects (legacy)</a>
-      <a class="btn" href="/">Full FPP UI</a>
+      <a class="btn" href="../pixeloverlaymodels.php">Configure overlay models</a>
+      <a class="btn" href="../effects.php">Sequence effects (legacy)</a>
+      <a class="btn" href="../">Full FPP UI</a>
     </div>
   </div>
 </div>
@@ -279,6 +279,9 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 (function(){
   const $ = s => document.querySelector(s);
   const $$ = s => document.querySelectorAll(s);
+
+  // URLs are relative to /wled/, never "/api/...": through /proxy/<host>/ a
+  // root URL reaches the player in between, not the one this page came from.
 
   // ---------- shared client state ----------
   // colors is a sparse-but-extensible array — index N corresponds to
@@ -480,7 +483,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 
   // ---------- API helpers ----------
   async function runCommand(cmdName, args){
-    return await fetchJSON('/api/command', {
+    return await fetchJSON('../api/command', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({
@@ -494,7 +497,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 
   // ---------- models ----------
   async function loadModels(){
-    state.models = await fetchJSON('/api/overlays/models');
+    state.models = await fetchJSON('../api/overlays/models');
     const opts = state.models.length
       ? state.models.map(m => {
           const n = m.Name || m.name;
@@ -527,7 +530,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 
   // ---------- effects ----------
   async function loadEffects(){
-    state.effects = await fetchJSON('/api/overlays/effects?full=true');
+    state.effects = await fetchJSON('../api/overlays/effects?full=true');
 
     // Pull the palette catalog from any effect that has one (they all share the same list).
     for (const e of state.effects){
@@ -761,7 +764,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
       runEffect();
     } else {
       try {
-        await fetch('/api/overlays/model/' + encodeURIComponent(state.selectedModel) + '/state',
+        await fetch('../api/overlays/model/' + encodeURIComponent(state.selectedModel) + '/state',
           {method:'PUT', headers:{'Content-Type':'application/json'},
            body: JSON.stringify({State: 1})});
         toast('Enabled');
@@ -774,10 +777,10 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
     if (!state.selectedModel) return toast('Pick a model', true);
     const c = state.colors[0];
     try {
-      await fetch('/api/overlays/model/' + encodeURIComponent(state.selectedModel) + '/state',
+      await fetch('../api/overlays/model/' + encodeURIComponent(state.selectedModel) + '/state',
         {method:'PUT', headers:{'Content-Type':'application/json'},
          body: JSON.stringify({State: 1})});
-      await fetch('/api/overlays/model/' + encodeURIComponent(state.selectedModel) + '/fill',
+      await fetch('../api/overlays/model/' + encodeURIComponent(state.selectedModel) + '/fill',
         {method:'PUT', headers:{'Content-Type':'application/json'},
          body: JSON.stringify({RGB: [c.r, c.g, c.b]})});
       toast('Filled');
@@ -798,9 +801,9 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 
   async function refresh(){
     try {
-      state.models = await fetchJSON('/api/overlays/models');
+      state.models = await fetchJSON('../api/overlays/models');
       updateModelSummary();
-      const r = await fetchJSON('/api/overlays/running');
+      const r = await fetchJSON('../api/overlays/running');
       const block = $('#runningBlock');
       if (!r.length) {
         block.className = 'empty';
@@ -830,7 +833,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 
   async function loadInfo(){
     try {
-      const i = await fetchJSON('/json/info');
+      const i = await fetchJSON('../json/info');
       const block = $('#infoBlock');
       block.className = '';
       block.innerHTML =
@@ -878,7 +881,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
   // Save and delete write the whole file back, so a failed read must never
   // pass for an empty one: only a 404 means there are no presets yet.
   async function readPresets(){
-    const r = await fetch('/api/configfile/commandPresets.json', { cache: 'no-cache' });
+    const r = await fetch('../api/configfile/commandPresets.json', { cache: 'no-cache' });
     if (r.status === 404) return { commands: [] };
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
@@ -891,7 +894,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
   async function updatePresets(change){
     const d = await readPresets();
     d.commands = change(d.commands);
-    const r = await fetchJSON('/api/configfile/commandPresets.json', {
+    const r = await fetchJSON('../api/configfile/commandPresets.json', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(d, null, 2),
