@@ -4023,7 +4023,7 @@ function GetPlaylistEntry (row) {
 function AddPlaylist (filter, callback) {
 	var name = $('#txtAddPlaylistName').val();
 	if (name == '') {
-		DialogError('Playlist name cannot be empty');
+		DialogError('No name given', 'The playlist name cannot be empty.');
 		return;
 	}
 
@@ -4032,7 +4032,7 @@ function AddPlaylist (filter, callback) {
 function SavePlaylist (filter, callback) {
 	var name = $('#txtPlaylistName').val();
 	if (name == '') {
-		DialogError('Playlist name cannot be empty');
+		DialogError('No name given', 'The playlist name cannot be empty.');
 		return;
 	}
 
