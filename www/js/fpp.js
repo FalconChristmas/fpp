@@ -3110,8 +3110,12 @@ function GetPlaylistRowHTML (ID, entry, editMode, entryIssues = []) {
 		warningClass = ' playlistRowWarning';
 	}
 
+	var disabled = Number(entry.enabled) === 0;
+
 	if (editMode) {
-		HTML += "<tr class='playlistRow" + warningClass + "'>";
+		// The editor has no control for this, so the row carries it to the save.
+		HTML +=
+			"<tr class='playlistRow" + warningClass + "'" + (disabled ? " data-enabled='0'" : '') + '>';
 		HTML +=
 			"<td class='playlistRowCheckCell'><input type='checkbox' class='playlistEntryCheckbox' onchange='UpdatePlaylistSelectCount()' /></td>";
 		HTML +=
@@ -3144,6 +3148,8 @@ function GetPlaylistRowHTML (ID, entry, editMode, entryIssues = []) {
 	HTML +=
 		"<td><div class='psi'><div class='psiHeader' >" +
 		PlaylistEntryTypeToString(entry.type) +
+		// fppd plays a sub-playlist whatever its flag says
+		(disabled && entry.type != 'playlist' ? ' (disabled)' : '') +
 		':' +
 		deprecated +
 		(entryIssues.length
@@ -3804,7 +3810,17 @@ function AddPlaylistEntry (mode) {
 
 	var pe = {};
 	pe.type = type;
-	pe.enabled = 1; // no way to disable currently, so force this
+	pe.enabled = 1;
+	if (mode == 1) {
+		// replace: keep what the edited entry had, unless it was a sub-playlist
+		// made into something else: fppd played that whatever its flag said.
+		var old = $('#tblPlaylistDetails .playlistSelectedEntry');
+		if (
+			old.attr('data-enabled') === '0' &&
+			(type == 'playlist' || old.find('.entryType').html() != 'playlist')
+		)
+			pe.enabled = 0;
+	}
 	pe.playOnce = 0; // Not currently used by player
 
 	var keys = Object.keys(pet.args);
@@ -3938,7 +3954,7 @@ function AddPlaylistEntry (mode) {
 function GetPlaylistEntry (row) {
 	var e = {};
 	e.type = $(row).find('.entryType').html();
-	e.enabled = 1; // no way to disable currently, so force this
+	e.enabled = $(row).attr('data-enabled') === '0' ? 0 : 1;
 	e.playOnce = 0; // Not currently used by player
 
 	var pet = playlistEntryTypes[e.type];
