@@ -875,18 +875,39 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
   // left untouched on save (we round-trip the full file).
   let presetCache = { commands: [] };
 
+  // Save and delete write the whole file back, so a failed read must never
+  // pass for an empty one: only a 404 means there are no presets yet.
+  async function readPresets(){
+    const r = await fetch('/api/configfile/commandPresets.json', { cache: 'no-cache' });
+    if (r.status === 404) return { commands: [] };
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (!d || typeof d !== 'object') throw new Error('unexpected contents');
+    // Not set on d itself: saved as [], it would drop the property again.
+    return { ...d, commands: Array.isArray(d.commands) ? d.commands : [] };
+  }
+
+  // Re-reads the file, applies change() to its commands and saves it.
+  async function updatePresets(change){
+    const d = await readPresets();
+    d.commands = change(d.commands);
+    const r = await fetchJSON('/api/configfile/commandPresets.json', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(d, null, 2),
+    });
+    if (!r || r.Status !== 'OK') throw new Error('not saved');
+    presetCache = d;
+    renderPresets();
+  }
+
   async function loadPresets(){
     try {
-      // Always ask the server: save round-trips this whole file, so a stale
-      // cached copy here would overwrite presets added since.
-      presetCache = await fetchJSON('/api/configfile/commandPresets.json', { cache: 'no-cache' });
-      if (!presetCache || typeof presetCache !== 'object' || !Array.isArray(presetCache.commands)) {
-        presetCache = { commands: [] };
-      }
+      presetCache = await readPresets();
+      renderPresets();
     } catch(e){
-      presetCache = { commands: [] };
+      $('#presetList').innerHTML = '<div class="empty">Could not read the presets.</div>';
     }
-    renderPresets();
   }
 
   function renderPresets(){
@@ -1001,27 +1022,16 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 
     // Replace by name if it exists, otherwise append. Other-command
     // presets are passed through untouched.
-    const existing = presetCache.commands.findIndex(
-      p => p.command === 'Overlay Model Effect' && p.name === name);
-    if (existing >= 0) {
-      presetCache.commands[existing] = newPreset;
-    } else {
-      presetCache.commands.push(newPreset);
-    }
-
     try {
-      const r = await fetchJSON('/api/configfile/commandPresets.json', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(presetCache, null, 2),
+      await updatePresets(list => {
+        const existing = list.findIndex(
+          p => p.command === 'Overlay Model Effect' && p.name === name);
+        if (existing >= 0) list[existing] = newPreset;
+        else list.push(newPreset);
+        return list;
       });
-      if (r && r.Status === 'OK') {
-        toast('Saved: ' + name);
-        $('#presetName').value = '';
-        renderPresets();
-      } else {
-        toast('Save failed', true);
-      }
+      toast('Saved: ' + name);
+      $('#presetName').value = '';
     } catch(e) {
       toast('Save failed', true);
     }
@@ -1029,16 +1039,10 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 
   async function deletePreset(name){
     if (!confirm('Delete preset "' + name + '"?')) return;
-    presetCache.commands = presetCache.commands.filter(
-      p => !(p.command === 'Overlay Model Effect' && p.name === name));
     try {
-      await fetchJSON('/api/configfile/commandPresets.json', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(presetCache, null, 2),
-      });
+      await updatePresets(list => list.filter(
+        p => !(p.command === 'Overlay Model Effect' && p.name === name)));
       toast('Deleted: ' + name);
-      renderPresets();
     } catch(e) {
       toast('Delete failed', true);
     }
