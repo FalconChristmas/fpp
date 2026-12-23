@@ -20,7 +20,7 @@
                     "description": "",
                     "cmd": "for interface in $(ifconfig | grep -oP \"^\\w+(?=:)\" | egrep \"eth|enx\"); do echo \" \"; ethtool \"$interface\"; done;",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "Wireless": {
@@ -28,7 +28,7 @@
                     "description": "",
                     "cmd": "iw dev; cat /proc/net/wireless",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ],
                     "pii": true
                 },
@@ -38,7 +38,7 @@
                     "cmd": "sudo bash /opt/fpp/scripts/wifi_scan.sh 2>/dev/null",
                     "manualCrashReportCmd": "bash /opt/fpp/scripts/wifi_scan.sh --summary 2>/dev/null",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ],
                     "pii": true
                 },
@@ -64,7 +64,7 @@
                     "description": "",
                     "cmd": "for gateway in $(netstat -rn | grep \"^0.0.0.0\" | tr -s \" \" | cut -d \" \" -f 2); do ping -c 1 \"$gateway\"; done;",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "InternetAccess": {
@@ -89,7 +89,7 @@
                     "description": "",
                     "cmd": "lsblk -l",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "Partitions": {
@@ -97,7 +97,7 @@
                     "description": "",
                     "cmd": "fdisk -l",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "Filesystems": {
@@ -113,7 +113,7 @@
                     "description": "Media Directory Usage ordered largest to smallest",
                     "cmd": "du -sh /home/fpp/media/*/ | sort -rh",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "Mounts": {
@@ -129,7 +129,7 @@
                     "description": "",
                     "cmd": "for smartdevice in $(lsblk -nd --output NAME|grep -v zram|grep -v mmcblk); do smartctl -A /dev/$smartdevice; done;",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 }
             }
@@ -154,7 +154,7 @@
                     "description": "",
                     "cmd": "pgrep -x chronyd > /dev/null && chronyc sources -v && echo && chronyc tracking",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "RTC": {
@@ -162,7 +162,7 @@
                     "description": "",
                     "cmd": "hwclock -v -r -f [[rtcDevice]]",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 }
             }
@@ -179,7 +179,7 @@
                     "description": "",
                     "cmd": "free",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "Uptime": {
@@ -195,7 +195,7 @@
                     "description": "",
                     "cmd": "top -bn1 | head -20",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "CPUInfo": {
@@ -203,7 +203,7 @@
                     "description": "",
                     "cmd": "cat /proc/cpuinfo",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 }
             }
@@ -212,7 +212,7 @@
             "grpDisplayTitle": "PCI",
             "grpDescription": "Set of tools for PCI / PCIe troubleshooting",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "PCIDeviceList": {
@@ -269,7 +269,7 @@
             "grpDisplayTitle": "USB",
             "grpDescription": "Set of tools for USB troubleshooting",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "USBDeviceList": {
@@ -302,7 +302,7 @@
             "grpDisplayTitle": "Audio",
             "grpDescription": "Set of tools for Audio troubleshooting",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "RegisteredCards": {
@@ -335,7 +335,7 @@
             "grpDisplayTitle": "Media Health Checks",
             "grpDescription": "Pass / fail checks across the PipeWire, WirePlumber and GStreamer media stack. Each check answers a question rather than printing state: every line is marked [PASS], [WARN], [FAIL], [INFO] or [SKIP], and every failure says what breaks and what to do about it. Start here, then use the Media Backend tab for the raw output behind an answer.",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "PWCheckServices": {
@@ -425,7 +425,7 @@
                     "description": "Status of the FPP PipeWire, PipeWire-Pulse, and WirePlumber systemd services",
                     "cmd": "systemctl status fpp-pipewire fpp-pipewire-pulse fpp-wireplumber --no-pager",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "PipeWireServiceLogs": {
@@ -433,7 +433,7 @@
                     "description": "Recent journal logs for the FPP PipeWire stack services",
                     "cmd": "journalctl -u fpp-pipewire -u fpp-wireplumber -u fpp-pipewire-pulse --no-pager | tail -50",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "WirePlumberStatus": {
@@ -441,7 +441,7 @@
                     "description": "Full PipeWire graph showing all nodes, sinks, sources, and connected clients",
                     "cmd": "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp wpctl status",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "PipeWireSinks": {
@@ -449,7 +449,7 @@
                     "description": "Detailed sink information including current volume, sample format, and active port",
                     "cmd": "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp PULSE_RUNTIME_PATH=/run/pipewire-fpp/pulse pactl list sinks",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "PipeWireCards": {
@@ -457,7 +457,7 @@
                     "description": "All audio hardware cards as enumerated by PipeWire and WirePlumber",
                     "cmd": "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp PULSE_RUNTIME_PATH=/run/pipewire-fpp/pulse pactl list cards",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "PipeWireNodes": {
@@ -465,7 +465,7 @@
                     "description": "Raw PipeWire node list, useful for diagnosing FX filter chain node IDs",
                     "cmd": "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp timeout 3 pw-cli ls Node 2>/dev/null",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "GStreamerVersion": {
@@ -481,7 +481,7 @@
                     "description": "Verifies the pipewiresink GStreamer plugin is present and shows its properties",
                     "cmd": "gst-inspect-1.0 pipewiresink 2>&1",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "FPPMediaSettings": {
@@ -489,7 +489,7 @@
                     "description": "Active FPP settings for media backend, audio output, and video output",
                     "cmd": "grep -E \"MediaBackend|AudioOutput|VideoOutput\" /home/fpp/media/settings 2>/dev/null || echo \"No media settings found\"",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 }
             }
@@ -518,7 +518,7 @@
             "grpDisplayTitle": "Midi",
             "grpDescription": "Set of tools for Midi troubleshooting",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "MidiDevices": {
@@ -535,7 +535,7 @@
             "grpDisplayTitle": "Video",
             "grpDescription": "Set of tools for Video troubleshooting",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "Video": {
@@ -618,7 +618,7 @@
                     "description": "",
                     "cmd": "test -e /etc/os-release && cat /etc/os-release",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "KernelVersion": {
@@ -634,7 +634,7 @@
                     "description": "",
                     "cmd": "lsmod",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "ImageVersion": {
@@ -642,7 +642,7 @@
                     "description": "",
                     "cmd": "cat /etc/fpp/rfs_version",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "ImagePlatform": {
@@ -650,7 +650,7 @@
                     "description": "",
                     "cmd": "cat /etc/fpp/platform",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 },
                 "ImageConfigVersion": {
@@ -658,7 +658,7 @@
                     "description": "",
                     "cmd": "cat /etc/fpp/config_version",
                     "platforms": [
-                        "all"
+                        "Linux"
                     ]
                 }
             }
@@ -694,7 +694,7 @@
             "grpDisplayTitle": "i2c",
             "grpDescription": "Set of tools for I2C troubleshooting",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "i2cdetect": {
@@ -711,7 +711,7 @@
             "grpDisplayTitle": "Processes",
             "grpDescription": "Set of tools for examining running processes",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "Processes": {
@@ -730,7 +730,7 @@
             "grpDisplayTitle": "Boot",
             "grpDescription": "FPP Boot logs",
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "FPPRTCLog": {
@@ -842,7 +842,7 @@
             "grpDescription": "Tools for building and developing FPP on this device",
             "level": 3,
             "platforms": [
-                "all"
+                "Linux"
             ],
             "commands": {
                 "NOCCHelpers": {

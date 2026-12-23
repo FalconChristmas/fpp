@@ -99,7 +99,9 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 		}
 		$found = 0;
 		if ($ifaceE131 == "") {
-			$ifaceE131 = "eth0";
+			// Nothing saved yet: select the interface fppd itself would use,
+			// not a fixed "eth0" that a Mac or a Wi-Fi-only Pi doesn't have.
+			$ifaceE131 = DefaultOutputInterface($interfaces, @net_get_interfaces() ?: array());
 		}
 		foreach ($interfaces as $iface) {
 			$iface = preg_replace("/:$/", "", $iface);

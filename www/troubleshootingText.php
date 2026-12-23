@@ -37,7 +37,7 @@ if ($settings['BeaglePlatform']) {
 //LoadCommands
 $troubleshootingCommandsLoaded = 0;
 LoadTroubleShootingCommands();
-$target_platforms = array('all', $settings['Platform']);
+$target_platforms = TroubleshootingTargetPlatforms();
 
 // --manual-crash-report: output is going into a crash report.  A command's
 // "manualCrashReportCmd" in troubleshoot-commands.json runs instead where it has

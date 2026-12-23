@@ -82,6 +82,7 @@
 #include "command.h"
 #include "e131bridge.h"
 #include "effects.h"
+#include "fpp.h" // FPP_SOCKET_PATH
 #include "fppversion.h"
 #include "gpio.h"
 #include "httpAPI.h"
@@ -1625,13 +1626,17 @@ int main(int argc, char* argv[]) {
 
     // Align runtime audio library backend defaults with configured FPP backend.
     // This is a safety net in case the service env file is stale/missing.
-    std::string mediaBackend = toLowerCopy(getSetting("MediaBackend"));
-    if (mediaBackend == "pipewire" || mediaBackend == "pipewire-simple") {
+    // isPipeWireBackend(), not the MediaBackend setting: that defaults to a
+    // PipeWire mode everywhere, and on macOS there is neither PulseAudio nor
+    // ALSA -- SDL and OpenAL are left to pick the system's own (CoreAudio).
+    if (isPipeWireBackend()) {
         ensureEnvDefault("SDL_AUDIODRIVER", "pulse");
         ensureEnvDefault("ALSOFT_DRIVERS", "pulse");
     } else {
+#ifdef __linux__
         ensureEnvDefault("SDL_AUDIODRIVER", "alsa");
         ensureEnvDefault("ALSOFT_DRIVERS", "alsa");
+#endif
     }
     LogInfo(VB_MEDIAOUT, "Audio env: SDL_AUDIODRIVER=%s  ALSOFT_DRIVERS=%s\n",
             getenv("SDL_AUDIODRIVER") ? getenv("SDL_AUDIODRIVER") : "(unset)",
@@ -2078,11 +2083,14 @@ void ShutdownFPPDCallback(bool restart) {
 // the kernel.
 //
 // The show is restarted through the same resume path a wedge restart uses.
-// The snapshot lives in tmpfs so it can never resurrect a playlist after a
-// reboot, and it is taken by the main loop (never read out of Player from the
-// watchdog thread, which would race with whatever the stalled thread is doing).
+// The snapshot sits beside the command socket: tmpfs (/run/fppd) on Linux,
+// /var/tmp/fppd on macOS, which a reboot does not clear -- so it is used only
+// while it is fresh, and can never resurrect a playlist after a reboot.  It is
+// taken by the main loop (never read out of Player from the watchdog thread,
+// which would race with whatever the stalled thread is doing).
 // ──────────────────────────────────────────────────────────────────────────────
-static constexpr const char* STALL_RESUME_STATE_FILE = "/run/fppd/stall_resume";
+static constexpr const char* STALL_RESUME_STATE_FILE = FPP_SOCKET_PATH "/stall_resume";
+static constexpr int STALL_RESUME_MAX_AGE_S = 300;
 static std::atomic<long long> s_mainLoopHeartbeat{ 0 };
 static std::atomic<bool> s_mainLoopWatchdogRunning{ false };
 
@@ -2133,7 +2141,7 @@ static void WriteStallResumeState() {
     }
     std::ofstream out(STALL_RESUME_STATE_FILE, std::ios::trunc);
     if (!out) {
-        return; // no /run/fppd (macOS, docker) -- nothing to resume from
+        return; // no socket directory (docker) -- nothing to resume from
     }
     out << s_mainLoopShowPlaylist << "\n"
         << s_mainLoopShowPosition << "\n"
@@ -2144,7 +2152,14 @@ static void WriteStallResumeState() {
 // Startup counterpart: turn a stall-restart snapshot into the same settings a
 // self-restart would have passed on the command line, then consume the file.
 static void ApplyStallResumeState() {
-    if (!FileExists(STALL_RESUME_STATE_FILE)) {
+    struct stat st;
+    if (stat(STALL_RESUME_STATE_FILE, &st) != 0) {
+        return;
+    }
+    if (time(nullptr) - st.st_mtime > STALL_RESUME_MAX_AGE_S) {
+        // Left by an fppd that was not restarted right away (a reboot in
+        // between, where the directory is not tmpfs): not this show any more.
+        (void)remove(STALL_RESUME_STATE_FILE);
         return;
     }
     std::string playlist;

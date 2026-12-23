@@ -183,7 +183,8 @@ $id = 0;
                                     Audio/Video
                                 </a>
                             </li>
-                            <? if ((!$settings["IsDesktop"]) || ($settings['uiLevel'] > 2)) { ?>
+                            <? // Every platform: on a desktop the OS owns the clock, so the tab
+                               // shows only the regional settings there (settings-localization.php). ?>
                                                     <li class="nav-item">
                                                         <? $tabIDs["Localization"] = $id++; ?>
                                                         <a class="nav-link" id="settings-localization-tab" data-bs-toggle="tab"
@@ -192,7 +193,6 @@ $id = 0;
                                                             Localization
                                                         </a>
                                                     </li>
-                            <? } ?>
                             <li class="nav-item">
                                 <? $tabIDs["UI"] = $id++; ?>
                                 <a class="nav-link" id="settings-ui-tab" data-bs-toggle="tab"
@@ -257,7 +257,8 @@ $id = 0;
                                     Services
                                 </a>
                             </li>
-                            <? if ($uiLevel >= $storageUILevel || $tabId == "Storage") { ?>
+                            <? // Partitions, SD cards and USB drives (lsblk, findmnt): nothing a Mac's FPP manages
+                            if ($settings['Platform'] != "MacOS" && ($uiLevel >= $storageUILevel || $tabId == "Storage")) { ?>
                                                     <li class="nav-item">
                                                         <? $tabIDs["Storage"] = $id++; ?>
                                                         <a class="nav-link" id="settings-storage-tab" data-bs-toggle="tab"

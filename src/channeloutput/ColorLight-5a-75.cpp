@@ -222,8 +222,12 @@ int bindBPFSocket(const std::string iface) {
         return -1;
     }
     strcpy(bound_if.ifr_name, iface.c_str());
-    if (ioctl(m_fd, BIOCSETIF, &bound_if) > 0) {
-        LogErr(VB_CHANNELOUT, "Cannot bind bpf device to physical device %s, exiting\n", iface.c_str());
+    // ioctl() fails with -1; the old "> 0" never saw a failed bind, and the
+    // output then wrote to an unbound device that sends nothing.
+    if (ioctl(m_fd, BIOCSETIF, &bound_if) < 0) {
+        LogErr(VB_CHANNELOUT, "Cannot bind bpf device to physical device %s: %s\n", iface.c_str(), FPPstrerror(errno));
+        close(m_fd);
+        return -1;
     }
     int yes = 1;
     ioctl(m_fd, BIOCSHDRCMPLT, &yes);
@@ -539,6 +543,12 @@ int ColorLight5a75Output::Init(Json::Value config) {
 
 #else
     m_fd = bindBPFSocket(m_ifName);
+    if (m_fd < 0) {
+        // Comes down with the next output config load (AddOutputConfigWarning).
+        AddOutputConfigWarning(UNKNOWN_WARNING_ID, "ColorLight: could not send on " + m_ifName +
+                                                       ": opening and binding a /dev/bpf device needs read/write access to /dev/bpf*");
+        return 0;
+    }
 #endif
 
     unsigned int byteCount = 0;
@@ -1150,6 +1160,9 @@ void ColorLight5a75Output::GetReceiverInfo() {
     }
 #else
     sockfd = bindBPFSocket(m_ifName);
+    if (sockfd < 0) {
+        return;
+    }
 #endif
 
     LogInfo(VB_CHANNELOUT, "Searching for ColorLight receivers\n");

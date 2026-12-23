@@ -30,7 +30,8 @@ FPP Event Script
 
 if (isset($_GET['plugin']) && is_string($_GET['plugin'])) {
     $plugin = sanitizeFilename($_GET['plugin']);
-    $scriptDirectory = "/home/fpp/media/plugins/$plugin/scripts";
+    // The media folder's plugins, wherever it is: not /home/fpp on a Mac.
+    $scriptDirectory = rtrim($settings['pluginDirectory'], '/') . "/$plugin/scripts";
 }
 
 $script = "";

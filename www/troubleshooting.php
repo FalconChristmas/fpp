@@ -35,7 +35,7 @@
                     $troubleshootingCommandsLoaded = 0;
                     LoadTroubleShootingCommands();
                     $troubleshootingCommandGroups = FilterTroubleshootingCommandsByLevel($troubleshootingCommandGroups);
-                    $target_platforms = array('all', $settings['Platform']);
+                    $target_platforms = TroubleshootingTargetPlatforms();
 
                     //Display Nav Tabs - one per group
                     foreach (array_keys($troubleshootingCommandGroups) as $commandGrpID) {

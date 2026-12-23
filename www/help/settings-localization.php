@@ -2,6 +2,7 @@
 <p>Keep the clock accurate and tell FPP where you are so sunrise/sunset schedules work.</p>
 
 <h4>Time Config</h4>
+<p>On a desktop install (macOS, or FPP on a Linux desktop) the computer's own date, time, time zone and NTP settings are used, and this section is shown only at the Developer UI level. The regional settings below are shown everywhere.</p>
 <ul>
     <li><b>Current System Time</b> (read-only) — Live clock from the system. Updates every second when this tab is open. If wrong, set it below or fix NTP.</li>
     <li><b>Set Date</b> (date, YYYY-MM-DD) — Manually set the system date. Applied immediately. Prefer NTP (below) on internet-connected systems.</li>

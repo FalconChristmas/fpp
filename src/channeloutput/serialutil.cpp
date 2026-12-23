@@ -278,7 +278,10 @@ int SerialOpen(const char* device, int baud, const char* mode, bool output, bool
         LogInfo(VB_CHANNELOUT, "%s: Using custom baud rate of %d\n", device, baud);
 
 #ifdef PLATFORM_OSX
-        if (ioctl(fd, IOSSIOSPEED, &adjustedBaud) == -1) {
+        // The requested rate itself: on macOS B38400 is the number 38400,
+        // so passing adjustedBaud ran every non-table rate at 38400.
+        speed_t speed = baud;
+        if (ioctl(fd, IOSSIOSPEED, &speed) == -1) {
             LogErr(VB_CHANNELOUT, "Error %d calling ioctl( ..., IOSSIOSPEED, ... )\n", errno);
             close(fd);
             return -1;

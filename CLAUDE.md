@@ -166,6 +166,10 @@ changing one.
   variable (no `[[:space:]]`-style classes).
   A group or command for developers takes `"level"` with its `settings.json` meaning (3 =
   Developer): the page hides it below that UI level, and Diagnostic Reports still run it.
+  `"platforms"` selects where a group or command runs: `"all"`, a platform name, or `"Linux"`
+  for every Linux FPP but not macOS or Windows. **Use `"Linux"`, not `"all"`, for a command that
+  needs /proc, /sys, systemctl, journalctl, lsblk, PipeWire or GNU-only flags**, or it runs (and
+  fails) in a Mac's Diagnostic Report.
   A command that prints a web page (server-status, phpinfo) takes `"format": "html"`: the page
   renders it in a script-less sandboxed iframe instead of a `<pre>`, and the helper skips its
   `fold`. Diagnostic Reports still get the raw output.

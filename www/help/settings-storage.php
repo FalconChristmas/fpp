@@ -1,5 +1,5 @@
 <h3>Storage</h3>
-<p>Where your media lives and how to move FPP onto another drive or fix storage. Changes here can erase data — read the warnings in each dialog before confirming.</p>
+<p>Where your media lives and how to move FPP onto another drive or fix storage. Changes here can erase data — read the warnings in each dialog before confirming. A Mac has no Storage tab: FPP keeps its media in a folder there and leaves the disks to macOS.</p>
 
 <h4>SD Card Actions (when booted from SD/eMMC and unpartitioned space exists)</h4>
 <ul>

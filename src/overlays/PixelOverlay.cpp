@@ -888,11 +888,18 @@ void PixelOverlayManager::removeModelListener(const std::string& name, const std
     }
 }
 
-static bool isTTF(const std::string& mainStr) {
-    return (mainStr.size() >= 4) && (mainStr.compare(mainStr.size() - 4, 4, ".ttf") == 0);
-}
-static bool isPFB(const std::string& mainStr) {
-    return (mainStr.size() >= 4) && (mainStr.compare(mainStr.size() - 4, 4, ".pfb") == 0);
+// A font file GraphicsMagick (FreeType) can draw with: TrueType, OpenType, a
+// TrueType collection (its first face) or Type 1.  Any case: macOS has .TTF
+// and .OTF files, and most of its own fonts are .ttc collections.
+static bool isFontFile(const std::string& name) {
+    if (name.size() < 4) {
+        return false;
+    }
+    std::string ext = name.substr(name.size() - 4);
+    for (char& c : ext) {
+        c = (char)tolower((unsigned char)c);
+    }
+    return ext == ".ttf" || ext == ".otf" || ext == ".ttc" || ext == ".pfb";
 }
 // The newest thing asked of a model wins.  A fill or clear redraws the whole
 // model, so it ends whatever effect is running there -- the effect would
@@ -947,7 +954,7 @@ static void findFonts(const std::string& dir, std::map<std::string, std::string>
                 continue;
             } else if (S_ISDIR(statbuf.st_mode)) {
                 findFonts(dname + "/", fonts);
-            } else if (isTTF(ep->d_name) || isPFB(ep->d_name)) {
+            } else if (isFontFile(ep->d_name)) {
                 std::string fname = ep->d_name;
                 fname.resize(fname.size() - 4);
                 fonts[fname] = dname;
@@ -964,7 +971,14 @@ void PixelOverlayManager::loadFonts() {
         findFonts("/usr/share/fonts/X11/Type1/", fonts);
         findFonts("/usr/local/share/fonts/", fonts);
 #else
-        findFonts("/System/Library/fonts/", fonts);
+        // The system's, the ones installed for every user, and the user's own
+        // (a font installed by double-clicking it goes there).
+        findFonts("/System/Library/Fonts/", fonts);
+        findFonts("/Library/Fonts/", fonts);
+        const char* home = getenv("HOME");
+        if (home && *home) {
+            findFonts(std::string(home) + "/Library/Fonts/", fonts);
+        }
 #endif
         fontsLoaded = true;
     }

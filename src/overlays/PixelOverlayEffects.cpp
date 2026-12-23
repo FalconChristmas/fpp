@@ -1588,7 +1588,9 @@ public:
         std::string font = PixelOverlayManager::INSTANCE.mapFont(args[1]);
         if (font.empty()) {
             std::string warn = "Text Overlay Effect - Could not find font \'" + args[1] + "\'";
-            WarningHolder::AddWarning(warn);
+            // Timed: this is about one request, and nothing else would ever
+            // take it down -- a retry with a font that exists says nothing.
+            WarningHolder::AddWarningTimeout(warn, 60);
             return false;
         }
         int fontSize = std::atoi(args[2].c_str());

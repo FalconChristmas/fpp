@@ -1341,7 +1341,6 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
         $save_result = false;
         foreach ($system_config_areas['virtualEEPROM']['file'] as $fn => $finfo) {
             if (isset($restore_area_data[$fn])) {
-                file_put_contents("/home/fpp/media/tmp/here.$fn", json_encode($restore_area_data));
                 if (file_put_contents($finfo['location'], base64_decode($restore_area_data[$fn][0])) === false) {
                     $save_result = false;
                 } else {

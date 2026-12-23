@@ -372,14 +372,20 @@ function SetFppdSetting($key, $value)
 //   2. Restart pipewire -> wireplumber -> pipewire-pulse (pulse depends on the
 //      pipewire core socket).
 //   3. Restart fppd (full re-exec) to rebuild the media stack cleanly.
+/** The answer of an endpoint that changes the PipeWire graph, where there is none. */
+function PipeWireNotSupportedHere()
+{
+    http_response_code(400);
+    return json(array("status" => "ERROR", "message" => "Not supported on this platform"));
+}
+
 function RestartPipeWireServices()
 {
     global $settings;
 
     // The services only exist on real FPP platforms, not macOS dev boxes.
-    if (isset($settings['Platform']) && $settings['Platform'] == "MacOS") {
-        http_response_code(400);
-        return json(array("status" => "ERROR", "message" => "Not supported on this platform"));
+    if (PlatformHasNoPipeWire()) {
+        return PipeWireNotSupportedHere();
     }
 
     // 1. Stop playback so fppd releases its PipeWire client cleanly.
@@ -509,6 +515,12 @@ function pw_store_node_targets($configFile, $resolvedCardMap)
 function ApplyPipeWireAudioGroups($overrideData = null, $skipRestart = false)
 {
     global $settings, $SUDO;
+
+    // No graph to apply to: it would write config files, stop playback and
+    // restart fppd for nothing.
+    if (PlatformHasNoPipeWire()) {
+        return PipeWireNotSupportedHere();
+    }
 
     $configFile = $settings['mediaDirectory'] . "/config/pipewire-audio-groups.json";
     $useOverride = ($overrideData !== null);
@@ -2360,6 +2372,12 @@ function SavePipeWireInputGroups()
 function ApplyPipeWireInputGroups($skipRestart = false)
 {
     global $settings, $SUDO;
+
+    // No graph to apply to: it would write config files, stop playback and
+    // restart fppd for nothing.
+    if (PlatformHasNoPipeWire()) {
+        return PipeWireNotSupportedHere();
+    }
 
     $configFile = $settings['mediaDirectory'] . "/config/pipewire-input-groups.json";
     $confPath = "/etc/pipewire/pipewire.conf.d/96-fpp-input-groups.conf";
@@ -10309,6 +10327,12 @@ function BuildSimpleVideoGroupsData($videoOutput)
 function ApplyPipeWireSimpleConfig($skipRestart = false)
 {
     global $settings;
+
+    // No graph to apply to: it would write config files, stop playback and
+    // restart fppd for nothing.
+    if (PlatformHasNoPipeWire()) {
+        return PipeWireNotSupportedHere();
+    }
 
     // The card this boot actually plays on: routing Simple mode to a selected
     // HDMI card that had no display at boot would send the audio nowhere.

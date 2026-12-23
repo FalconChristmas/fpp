@@ -1292,7 +1292,8 @@ function stats_getInstallAge()
     // The identity file is written once, when the install first resolves a UUID,
     // and is preserved across OS upgrades -- so its birth time is the closest
     // thing to an install date that already exists.
-    $candidates = array("/etc/fpp/fpp_uuid", "/home/fpp/media/config/fpp_uuid");
+    global $settings;
+    $candidates = array("/etc/fpp/fpp_uuid", $settings['configDirectory'] . "/fpp_uuid");
     $oldest = 0;
     foreach ($candidates as $file) {
         if (file_exists($file)) {

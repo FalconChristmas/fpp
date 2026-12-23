@@ -8,18 +8,39 @@ BINDIR=$(cd $(dirname $0) && pwd)
 export MEDIADIR FPPDIR CFGDIR CFGFILE SETTINGSFILE LOGDIR
 EXT=$(basename $1 | sed -e "s/.*\.\([^\.]*\)/\1/")
 
+# The interpreter for a script type.  /usr/bin on Linux.  macOS has no
+# /usr/bin/php (removed in macOS 12) and its /usr/bin/python3 is a stub that
+# offers to install the developer tools, so there it is looked up on PATH and
+# in Homebrew's folders, as FPP's own php and python are.
+interp() {
+	if [ "$(uname -s)" = "Darwin" ]; then
+		local d
+		local IFS=:
+		for d in ${PATH} /opt/homebrew/bin /usr/local/bin; do
+			if [ "$1" = "python3" ] && [ "$d" = "/usr/bin" ]; then
+				continue
+			fi
+			if [ -x "$d/$1" ]; then
+				echo "$d/$1"
+				return
+			fi
+		done
+	fi
+	echo "/usr/bin/$1"
+}
+
 if [ "x${EXT}" = "xsh" ]
 then
 	exec /bin/bash "$@"
 elif [ "x${EXT}" = "xpl" ]
 then
-	exec /usr/bin/perl "$@"
+	exec "$(interp perl)" "$@"
 elif [ "x${EXT}" = "xphp" ]
 then
-	exec /usr/bin/php "$@"
+	exec "$(interp php)" "$@"
 elif [ "x${EXT}" = "xpy" ]
 then
-	exec /usr/bin/python3 "$@"
+	exec "$(interp python3)" "$@"
 elif [ -x $1 ]
 then
 	EXECUTABLE=$1

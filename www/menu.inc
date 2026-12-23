@@ -510,7 +510,7 @@ function list_plugin_entries($menu)
                                 <? } ?>
                                 <a class="dropdown-item" href="plugins.php"><i class="fas fa-puzzle-piece"></i> Plugin
                                     Manager</a>
-                                <? if ($uiLevel >= 1) { ?>
+                                <? if ($uiLevel >= 1 && $settings['Platform'] != "MacOS") { // apt packages ?>
                                     <a class="dropdown-item" href="packages.php"><i class="fas fa-box"></i> Packages </a>
                                 <? } ?>
                                 <? if ($uiLevel >= 1) { ?>
@@ -596,8 +596,10 @@ function list_plugin_entries($menu)
                                     $baseLink = $_SERVER['HTTP_X_FORWARDED_HOST'] . '/proxy/' . $_SERVER['SERVER_ADDR'];
                                 }
                                 ?>
+                                <? if ($settings['Platform'] != "MacOS") { // no web shell on port 4200 on a Mac ?>
                                 <a class="<?= $externalLinkClass ?>" href="http://<?= $baseLink ?>:4200" target="_blank"
                                     rel="noopener noreferrer"><i class="fas fa-terminal"></i> SSH Shell</a>
+                                <? } ?>
                                 <?php list_plugin_entries("help"); ?>
                             </div>
                         </li>

@@ -657,8 +657,14 @@ static void applyVolume(int vol) {
     // Don't also set the GStreamer volume element or we get double attenuation.
     // The GStreamer volume element is still used for per-track volumeAdjust
     // (dB offset).  In ALSA mode, propagate to GStreamer as before.
+#ifdef PLATFORM_OSX
+    // MacOSSetVolume() set the output device's volume above; the element
+    // too would attenuate twice.
+    (void)usePipeWireBackend;
+#else
     if (mediaOutput && !usePipeWireBackend)
         mediaOutput->SetVolume(vol);
+#endif
 }
 
 

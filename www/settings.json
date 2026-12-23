@@ -704,6 +704,10 @@
 		},
 		"AudioFormat": {
 			"name": "AudioFormat",
+			"platforms": [
+				"!MacOS",
+				"!Windows"
+			],
 			"description": "Audio Sample Rate",
 			"tip": "The sample rate PipeWire's audio graph runs at.  Default lets FPP use 44100 unless the selected sound card clocks at something else.  Only the rates the selected card actually runs at are listed.  The sample format (bit depth) is not set here; FPP probes the card and uses the widest format it can hold the rate in.  In Advanced (Full PipeWire) mode, per-card rates are configured in the PipeWire Audio Groups settings instead.",
 			"gatherStats": true,
@@ -716,6 +720,10 @@
 		},
 		"AudioPeriodSize": {
 			"name": "AudioPeriodSize",
+			"platforms": [
+				"!MacOS",
+				"!Windows"
+			],
 			"description": "Audio Period Size",
 			"tip": "The number of samples PipeWire hands to the sound card at a time (the graph quantum).  Smaller values lower latency, larger values are less likely to glitch on a busy player.  In Advanced (Full PipeWire) mode, per-card period sizes are configured in the PipeWire Audio Groups settings instead.",
 			"gatherStats": true,
@@ -1293,6 +1301,10 @@
 		},
 		"ClockDate": {
 			"name": "ClockDate",
+			"platforms": [
+				"!MacOS",
+				"!Windows"
+			],
 			"description": "Set Date",
 			"tip": "Current Date to use to set the system date.",
 			"suffix": "(YYYY-MM-DD)",
@@ -1301,6 +1313,10 @@
 		},
 		"ClockTime": {
 			"name": "ClockTime",
+			"platforms": [
+				"!MacOS",
+				"!Windows"
+			],
 			"description": "Set Time",
 			"tip": "Current Time to use to set the system time.  Time must be in 24-hour format.",
 			"suffix": "(HH:MM:SS)",
@@ -2057,6 +2073,10 @@
 		},
 		"LEDDisplayType": {
 			"name": "LEDDisplayType",
+			"platforms": [
+				"!MacOS",
+				"!Windows"
+			],
 			"description": "Status Display",
 			"tip": "Status Display type.  There are several OLED/LCD displays which can be attached to the i2c bus on the Pi and BeagleBone.  This setting is used to configure the size and type of display installed.",
 			"gatherStats": true,
@@ -2780,6 +2800,10 @@
 		},
 		"ntpServer": {
 			"name": "ntpServer",
+			"platforms": [
+				"!MacOS",
+				"!Windows"
+			],
 			"pii": true,
 			"description": "Override default NTP Server",
 			"tip": "NTP server to sync time from. Leave blank to use falconplayer.pool.ntp.org. Every FPP also runs its own NTP server, so you can enter the IP of another FPP (or any NTP server) here to sync all controllers to one on the local network - useful when the internet path blocks NTP or one controller has a real-time clock.",
@@ -2790,6 +2814,10 @@
 		},
 		"UseNTPFromDHCP": {
 			"name": "UseNTPFromDHCP",
+			"platforms": [
+				"!MacOS",
+				"!Windows"
+			],
 			"description": "Use NTP Server from DHCP",
 			"tip": "When enabled, allows DHCP to provide NTP server information which will override the configured NTP server above. When disabled (default), only the configured NTP server will be used.",
 			"level": 1,
@@ -2915,6 +2943,10 @@
 		},
 		"piRTC": {
 			"name": "piRTC",
+			"platforms": [
+				"!MacOS",
+				"!Windows"
+			],
 			"description": "Real Time Clock",
 			"gatherStats": true,
 			"tip": "The Real Time Clock (RTC) is a hardware clock used by FPP to track time when the Pi or BeagleBone is powered off.  At boot time, the operating system reads the RTC to set the system time.",

@@ -923,9 +923,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['restoreFile'])) {
 
         // An SSH public key box is noise for a basic user and the first thing an
         // advanced one goes looking for.  Keyed off the level chosen on step 2.
+        // Not on a Mac: these are /root's and fpp's keys on an FPP device.
         function updateSSHKeysVisibility() {
             var level = parseInt($('#uiLevel').val() || settings['uiLevel'] || '0', 10);
-            $('#sshKeysBlock').toggleClass('d-none', !(level >= 1));
+            $('#sshKeysBlock').toggleClass('d-none', !(level >= 1) || settings['Platform'] == 'MacOS');
         }
 
         // Which of the settings on this page declare that they need a reboot.
@@ -1683,7 +1684,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['restoreFile'])) {
                                 <b>SSH Keys</b> (root and fpp users)
                                 <img id="setupssh_img" title="Add optional SSH key(s) for passwordless SSH authentication." src="images/redesign/help-icon.svg" width=22 height=22>
                                 <span id="setupssh_tip" class="tooltip d-none">Add optional SSH key(s) for passwordless SSH authentication.</span><br>
-                                <textarea id='setupSSHKeys' class='w-100' rows='8'><? echo htmlspecialchars(shell_exec('sudo cat /root/.ssh/authorized_keys 2>/dev/null') ?? ''); ?></textarea>
+                                <textarea id='setupSSHKeys' class='w-100' rows='8'><? if ($settings['Platform'] != 'MacOS') { echo htmlspecialchars(shell_exec('sudo cat /root/.ssh/authorized_keys 2>/dev/null') ?? ''); } ?></textarea>
                                 <div class="smallText">Saved when setup is finished.</div>
                             </div>
                         </div>

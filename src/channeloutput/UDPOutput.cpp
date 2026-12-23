@@ -2241,14 +2241,22 @@ int UDPOutput::setupSendSocket(int sendSocket, int port, bool broadCast, bool mu
             close(sendSocket);
             return -1;
         }
-#ifndef PLATFORM_OSX
     } else if (multiCast) {
+#ifndef PLATFORM_OSX
         static struct sockaddr_in address;
         memcpy(&address, &localAddress, sizeof(localAddress));
         address.sin_port = ntohs(port);
 
         if (setsockopt(sendSocket, IPPROTO_IP, IP_MULTICAST_IF, (char*)&address, sizeof(address)) < 0) {
             LogErr(VB_CHANNELOUT, "Error setting IP_MULTICAST_IF error\n");
+        }
+#else
+        // macOS takes the interface's address as a bare in_addr.  Without it
+        // multicast (E1.31 data and sync) leaves by the default route -- on a
+        // laptop, Wi-Fi rather than the Ethernet port the show is on.
+        struct in_addr ifAddr = localAddress.sin_addr;
+        if (setsockopt(sendSocket, IPPROTO_IP, IP_MULTICAST_IF, &ifAddr, sizeof(ifAddr)) < 0) {
+            LogErr(VB_CHANNELOUT, "Error setting IP_MULTICAST_IF: %s\n", FPPstrerror(errno));
         }
 #endif
     }

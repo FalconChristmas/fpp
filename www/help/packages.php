@@ -1,5 +1,5 @@
 <h3>Packages</h3>
-<p>The Package Manager lets you add, reinstall or remove extra software packages on the FPP operating system (the underlying Debian/Raspberry Pi OS or BeagleBone image). Most shows do not need to touch this page — only use it when a plugin’s instructions or a specific need tells you to install a system package such as a font, codec, library or utility.</p>
+<p>The Package Manager lets you add, reinstall or remove extra software packages on the FPP operating system (the underlying Debian/Raspberry Pi OS or BeagleBone image). Most shows do not need to touch this page — only use it when a plugin’s instructions or a specific need tells you to install a system package such as a font, codec, library or utility. It is not in the menu on a Mac, which has no FPP operating system packages to manage.</p>
 
 <div class="callout callout-warning"><b>Installing or reinstalling packages can break your FPP installation requiring complete reinstallation of FPP. Continue at your own risk.</b> Packages are managed by the OS package manager; a bad package, wrong architecture or interrupted install can leave the system in a state that requires reflashing.</div>
 

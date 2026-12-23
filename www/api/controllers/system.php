@@ -11,6 +11,7 @@ require_once '../commandsocket.php';
  * @route POST /api/system/reboot
  * @route GET /api/system/reboot deprecated
  * @response 200 Reboot initiated
+ * @response 400 Not on macOS, where FPP is an app and doesn't own the computer
  * ```json
  * {"status": "OK"}
  * ```
@@ -19,6 +20,14 @@ function RebootDevice()
 {
     global $settings;
     global $SUDO;
+
+    // FPP doesn't own the computer it runs on as an app: answering OK here
+    // reported a reboot that never happened (or, with a working sudo, rebooted
+    // the user's Mac).  fppd's Reboot command refuses the same way.
+    if (isset($settings['Platform']) && $settings['Platform'] == "MacOS") {
+        http_response_code(400);
+        return json(array("status" => "ERROR", "message" => "FPP does not reboot this computer"));
+    }
 
     if (file_exists("/etc/fpp/container")) {
         // apache is container's long-running process, send it a SIGTERM
@@ -39,6 +48,7 @@ function RebootDevice()
  * @route POST /api/system/shutdown
  * @route GET /api/system/shutdown deprecated
  * @response 200 Shutdown initiated
+ * @response 400 Not on macOS, where FPP is an app and doesn't own the computer
  * ```json
  * {"status": "OK"}
  * ```
@@ -46,6 +56,15 @@ function RebootDevice()
 function SystemShutdownOS()
 {
     global $SUDO;
+    global $settings;
+
+    // FPP doesn't own the computer it runs on as an app: answering OK here
+    // reported a shutdown that never happened (or, with a working sudo, shut down
+    // the user's Mac).  fppd's Shutdown command refuses the same way.
+    if (isset($settings['Platform']) && $settings['Platform'] == "MacOS") {
+        http_response_code(400);
+        return json(array("status" => "ERROR", "message" => "FPP does not shut down this computer"));
+    }
 
     if (file_exists("/etc/fpp/container")) {
         // apache is container's long-running process, send it a SIGTERM

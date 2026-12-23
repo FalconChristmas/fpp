@@ -125,6 +125,15 @@ function ScrubFile($filename, $taboo = array("emailpass", "emailgpass", "MQTTPas
     return $dataStr;
 }
 
+// True where FPP runs without PipeWire (the macOS build), so every PipeWire
+// path -- pw-dump, pactl, the generated audio-group configs and the service
+// restarts that apply them -- has nothing to talk to.
+function PlatformHasNoPipeWire()
+{
+    global $settings;
+    return isset($settings['Platform']) && $settings['Platform'] == "MacOS";
+}
+
 /////////////////////////////////////////////////////////////////////////////
 // Returns true if the active MediaBackend uses the PipeWire/GStreamer stack
 // (either the simple or advanced mode).  Both modes share the same runtime
@@ -134,6 +143,11 @@ function IsPipeWireBackend($settingsArray = null)
     global $settings;
     if ($settingsArray === null) {
         $settingsArray = $settings;
+    }
+    // No PipeWire on macOS, whatever MediaBackend says: its default is a
+    // PipeWire mode on every platform.  fppd's isPipeWireBackend() says the same.
+    if (PlatformHasNoPipeWire()) {
+        return false;
     }
     $mb = isset($settingsArray['MediaBackend']) ? strtolower($settingsArray['MediaBackend']) : '';
     return ($mb === 'pipewire' || $mb === 'pipewire-simple');
@@ -148,6 +162,11 @@ function IsSimplePipeWireBackend($settingsArray = null)
     global $settings;
     if ($settingsArray === null) {
         $settingsArray = $settings;
+    }
+    // No PipeWire on macOS, whatever MediaBackend says: its default is a
+    // PipeWire mode on every platform.  fppd's isPipeWireBackend() says the same.
+    if (PlatformHasNoPipeWire()) {
+        return false;
     }
     $mb = isset($settingsArray['MediaBackend']) ? strtolower($settingsArray['MediaBackend']) : '';
     return ($mb === 'pipewire-simple');
@@ -1366,6 +1385,22 @@ function filterForPlatformControls($data)
     //var_dump($filtered_result);
     return $filtered_result;
 
+}
+
+/**
+ * The "platforms" values in troubleshoot-commands.json that select a command
+ * here: "all", this platform's name, and "Linux" on every Linux FPP (any
+ * platform but MacOS and Windows), for the commands that need Linux's tools
+ * and files (/proc, /sys, systemctl, journalctl, lsblk, PipeWire).
+ */
+function TroubleshootingTargetPlatforms()
+{
+    global $settings;
+    $targets = array('all', $settings['Platform']);
+    if ($settings['Platform'] != 'MacOS' && $settings['Platform'] != 'Windows') {
+        $targets[] = 'Linux';
+    }
+    return $targets;
 }
 
 function LoadTroubleShootingCommands()
@@ -4408,6 +4443,36 @@ function network_list_interfaces_array()
 }
 
 /**
+ * The interface the UDP outputs (E1.31/Art-Net/DDP) use when none is set, for
+ * the Output Interface select to show before anything is saved.  The same rule
+ * as fppd's UDPOutput: in getifaddrs order, the first interface with an IPv4
+ * address whose name starts with "e", else the first with an IPv4 address.
+ * $interfaces is network_list_interfaces_array(); $addrs is net_get_interfaces(),
+ * which lists in getifaddrs order.  Falls back to the first listed interface.
+ */
+function DefaultOutputInterface($interfaces, $addrs)
+{
+    $withV4 = array();
+    foreach ($addrs as $name => $info) {
+        if (!in_array($name, $interfaces, true)) {
+            continue;
+        }
+        foreach ($info['unicast'] ?? array() as $u) {
+            if (($u['family'] ?? 0) == 2) { // AF_INET; the constant needs the sockets extension
+                $withV4[] = $name;
+                break;
+            }
+        }
+    }
+    foreach ($withV4 as $name) {
+        if ($name[0] == 'e') {
+            return $name;
+        }
+    }
+    return $withV4[0] ?? ($interfaces[0] ?? "");
+}
+
+/**
  * True when $interface is backed by real hardware that is plugged in right now.
  *
  * A "device" symlink under /sys/class/net exists only for a hardware-backed
@@ -6418,6 +6483,19 @@ function SerialStableName($tty, $byId, $byPath, $usbSerial)
     return $tty;
 }
 
+/**
+ * True for a name under /dev that is a serial port FPP can drive: the
+ * Linux UARTs and USB adapters (ttyS, ttySC, ttyACM, ttyO, ttyAMA, ttyUSB),
+ * Windows' COM ports, and on macOS the call-out side of a USB serial adapter
+ * (cu.usbserial-*, cu.usbmodem*, and the names the SiLabs, WCH and Prolific
+ * drivers use).  macOS's other cu.* devices (Bluetooth, the debug console)
+ * are not channel outputs.
+ */
+function IsSerialPortName($name)
+{
+    return preg_match('/^tty(SC?[0-9]+|ACM[0-9]+|O[0-9]+|AMA[0-9]+|USB[0-9]+)$|^COM[0-9]+$|^cu\.(usbserial|usbmodem|SLAB_USBtoUART|wchusbserial|PL2303)/', $name) === 1;
+}
+
 function GetSerialDevices()
 {
     $links = array("by-id" => array(), "by-path" => array());
@@ -6440,7 +6518,7 @@ function GetSerialDevices()
 
     $devices = array();
     foreach (scandir("/dev/") as $tty) {
-        if (!preg_match("/^tty(SC?[0-9]+|ACM[0-9]+|O[0-9]+|AMA[0-9]+|USB[0-9]+)$/", $tty)) {
+        if (!IsSerialPortName($tty)) {
             continue;
         }
         $usbSerial = "";
