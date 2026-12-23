@@ -1311,7 +1311,9 @@
         var config = new Object();
         config.value = 1;
         config.preset = "";
-        container.innerHTML += CreatePesetRow(config);
+        // Not innerHTML +=, which rebuilds the rows already there and drops
+        // what has been typed or picked in them.
+        container.insertAdjacentHTML('beforeend', CreatePesetRow(config));
     }
     function RemovePresetRow(button) {
         var row = button.parentElement.parentElement;
