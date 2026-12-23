@@ -247,11 +247,14 @@ int StartEffect(FSEQFile* fseq, const std::string& effectName, int loop, bool bg
 
     StartChannelOutputThread();
 
+    // No sequence running: output at the rate of the fastest effect, so none of
+    // them has frames dropped, but no slower than 20 fps (or the bridging
+    // interval, if longer): a slower rate would hold up overlays, bridge input
+    // and tests, even after the effect stops. Each plays at its own rate either
+    // way (see OverlayEffect()); this only sets how often they're sampled.
+    frameTime = std::min(frameTime, std::max(50, getSettingInt("E131BridgingInterval", 50)));
     if (!sequence->IsSequenceRunning() &&
         (tmpec == 1 || frameTime < 1000.0f / GetChannelOutputRefreshRate())) {
-        // No sequence running: output at the rate of the fastest effect, so
-        // none of them has frames dropped. Each plays at its own rate either
-        // way (see OverlayEffect()); this only sets how often they're sampled.
         SetChannelOutputRefreshRate(1000.0f / frameTime);
     }
 
