@@ -1683,7 +1683,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['restoreFile'])) {
                                 <b>SSH Keys</b> (root and fpp users)
                                 <img id="setupssh_img" title="Add optional SSH key(s) for passwordless SSH authentication." src="images/redesign/help-icon.svg" width=22 height=22>
                                 <span id="setupssh_tip" class="tooltip d-none">Add optional SSH key(s) for passwordless SSH authentication.</span><br>
-                                <textarea id='setupSSHKeys' class='w-100' rows='8'><? echo htmlspecialchars(shell_exec('sudo cat /root/.ssh/authorized_keys 2>/dev/null')); ?></textarea>
+                                <textarea id='setupSSHKeys' class='w-100' rows='8'><? echo htmlspecialchars(shell_exec('sudo cat /root/.ssh/authorized_keys 2>/dev/null') ?? ''); ?></textarea>
                                 <div class="smallText">Saved when setup is finished.</div>
                             </div>
                         </div>

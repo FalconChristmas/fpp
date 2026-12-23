@@ -3554,102 +3554,107 @@ function get_remote_git_version()
         $origin = $settings['UpgradeSource'];
     }
 
-    if (!empty($git_branch) || strtolower($git_branch) != "unknown") {
-        $cachefile_name = "git_" . $git_branch;
-        // A check is a TLS connection to the upgrade source -- about a second
-        // of CPU on a BeagleBone -- and every full status poll from every open
-        // page lands here.  Its main consumer, the MultiSync page's per-host
-        // update marker, doesn't need it fresher than this.
-        $cache_age = 900;
-        $git_remote_version = "Unknown";
+    // Only a branch has a remote version: not a detached HEAD (whose "branch"
+    // is git's "(HEAD detached at ...)", which also broke the shell commands
+    // below), nor a tree with no git repository (FPP.app, an exported tree).
+    if (!preg_match('#^[A-Za-z0-9][A-Za-z0-9._/-]*$#', $git_branch) || strtolower($git_branch) == "unknown" ||
+        !file_exists($settings["fppDir"] . "/.git")) {
+        return "Unknown";
+    }
+    $cachefile_name = "git_" . $git_branch;
+    // A check is a TLS connection to the upgrade source -- about a second
+    // of CPU on a BeagleBone -- and every full status poll from every open
+    // page lands here.  Its main consumer, the MultiSync page's per-host
+    // update marker, doesn't need it fresher than this.
+    $cache_age = 900;
+    $git_remote_version = "Unknown";
 
-        // A failed check is not cached (see below), so without this every
-        // status poll would pay for it again -- up to the whole timeout of an
-        // unreachable source, or of a ping that gets no reply.  Hold off
-        // re-checking for a minute after one fails.
-        $fail_marker = "/tmp/cache_" . $cachefile_name . ".failed";
-        if (file_exists($fail_marker) && time() - filemtime($fail_marker) < 60) {
-            $cached = @file_get_contents("/tmp/cache_" . $cachefile_name . ".cache");
-            return ($cached !== false && trim($cached) !== "") ? trim($cached) : "Unknown";
+    // A failed check is not cached (see below), so without this every
+    // status poll would pay for it again -- up to the whole timeout of an
+    // unreachable source, or of a ping that gets no reply.  Hold off
+    // re-checking for a minute after one fails.
+    $fail_marker = "/tmp/cache_" . $cachefile_name . ".failed";
+    if (file_exists($fail_marker) && time() - filemtime($fail_marker) < 60) {
+        $cached = @file_get_contents("/tmp/cache_" . $cachefile_name . ".cache");
+        return ($cached !== false && trim($cached) !== "") ? trim($cached) : "Unknown";
+    }
+
+    //Check the cache for git_<branch>, if null is returned no cache file exists or it's expired, so then off to github
+    $git_remote_version = file_cache($cachefile_name, function () use ($origin, $fail_marker) {
+        global $settings;
+
+        $git_branch = getFPPBranch();
+
+        //if for some reason name resolution fails ping will take roughly 10 seconds to return (Default DNS Timeout 5 seconds x 2 retries)
+        //to try work around this ping the google public DNS @ 8.8.8.8 (to skip DNS) waiting for a reply for max 1 second, if that's ok we have a route to the internet, then it's highly likely DNS will also work
+        $return_val = 0;
+        if ($origin == 'github.com') {
+            $google_dns_ping = exec("ping -q -c 1 -W 1 8.8.8.8 > /dev/null", $output, $return_val);
+            unset($output);
         }
+        if ($return_val == 0) {
+            //Google DNS Ping success
 
-        //Check the cache for git_<branch>, if null is returned no cache file exists or it's expired, so then off to github
-        $git_remote_version = file_cache($cachefile_name, function () use ($origin, $fail_marker) {
-            global $settings;
+            // First, try to get the upstream tracking branch
+            $upstream = exec("git --git-dir=" . $settings["fppDir"] . "/.git/ rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null", $output, $return_val);
+            unset($output);
 
-            $git_branch = getFPPBranch();
+            $remote_name = "origin";
+            $remote_branch = $git_branch;
 
-            //if for some reason name resolution fails ping will take roughly 10 seconds to return (Default DNS Timeout 5 seconds x 2 retries)
-            //to try work around this ping the google public DNS @ 8.8.8.8 (to skip DNS) waiting for a reply for max 1 second, if that's ok we have a route to the internet, then it's highly likely DNS will also work
-            $return_val = 0;
-            if ($origin == 'github.com') {
-                $google_dns_ping = exec("ping -q -c 1 -W 1 8.8.8.8 > /dev/null", $output, $return_val);
-                unset($output);
+            // If we have an upstream tracking branch, parse it (format: remote/branch)
+            if ($return_val == 0 && !empty($upstream) && strpos($upstream, '/') !== false) {
+                list($remote_name, $remote_branch) = explode('/', $upstream, 2);
             }
-            if ($return_val == 0) {
-                //Google DNS Ping success
 
-                // First, try to get the upstream tracking branch
-                $upstream = exec("git --git-dir=" . $settings["fppDir"] . "/.git/ rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null", $output, $return_val);
-                unset($output);
-
-                $remote_name = "origin";
-                $remote_branch = $git_branch;
-
-                // If we have an upstream tracking branch, parse it (format: remote/branch)
-                if ($return_val == 0 && !empty($upstream) && strpos($upstream, '/') !== false) {
-                    list($remote_name, $remote_branch) = explode('/', $upstream, 2);
+            // Try to get remote version from the tracking branch
+            $git_remote_version = exec("git --git-dir=" . $settings["fppDir"] . "/.git/ ls-remote -q -h " . escapeshellarg($remote_name) . " " . escapeshellarg($remote_branch) . " 2>/dev/null | awk '$1 > 0 { print substr(\$1,1,9)}'", $output, $return_val);
+            // PR branches track pull/<n>/head which is not under refs/heads/* – retry without -h
+            if ((empty($git_remote_version) || $return_val != 0) && (preg_match('/^(pr-\d+|pull\/\d+\/head)$/', $git_branch) || preg_match('/^pull\/\d+\/head$/', $remote_branch))) {
+                $prRef = $remote_branch;
+                if (preg_match('/^pr-(\d+)$/', $git_branch, $m)) {
+                    $prRef = "pull/" . $m[1] . "/head";
                 }
-
-                // Try to get remote version from the tracking branch
-                $git_remote_version = exec("git --git-dir=" . $settings["fppDir"] . "/.git/ ls-remote -q -h $remote_name $remote_branch 2>/dev/null | awk '$1 > 0 { print substr(\$1,1,9)}'", $output, $return_val);
-                // PR branches track pull/<n>/head which is not under refs/heads/* – retry without -h
-                if ((empty($git_remote_version) || $return_val != 0) && (preg_match('/^(pr-\d+|pull\/\d+\/head)$/', $git_branch) || preg_match('/^pull\/\d+\/head$/', $remote_branch))) {
-                    $prRef = $remote_branch;
-                    if (preg_match('/^pr-(\d+)$/', $git_branch, $m)) {
-                        $prRef = "pull/" . $m[1] . "/head";
-                    }
-                    $git_remote_version = exec("git --git-dir=" . $settings["fppDir"] . "/.git/ ls-remote -q " . escapeshellarg($remote_name) . " " . escapeshellarg($prRef) . " 2>/dev/null | awk '$1 > 0 { print substr(\$1,1,9)}'", $output, $return_val);
+                $git_remote_version = exec("git --git-dir=" . $settings["fppDir"] . "/.git/ ls-remote -q " . escapeshellarg($remote_name) . " " . escapeshellarg($prRef) . " 2>/dev/null | awk '$1 > 0 { print substr(\$1,1,9)}'", $output, $return_val);
+            }
+            if ($return_val != 0 || empty($git_remote_version)) {
+                // Fallback to origin
+                $git_remote_version = exec("git --git-dir=" . $settings["fppDir"] . "/.git/ ls-remote -q -h origin " . escapeshellarg($git_branch) . " 2>/dev/null | awk '$1 > 0 { print substr(\$1,1,9)}'", $output, $return_val);
+                if ($return_val != 0) {
+                    $git_remote_version = "Unknown";
                 }
-                if ($return_val != 0 || empty($git_remote_version)) {
-                    // Fallback to origin
-                    $git_remote_version = exec("git --git-dir=" . $settings["fppDir"] . "/.git/ ls-remote -q -h origin $git_branch 2>/dev/null | awk '$1 > 0 { print substr(\$1,1,9)}'", $output, $return_val);
-                    if ($return_val != 0) {
-                        $git_remote_version = "Unknown";
-                    }
+            }
+
+            unset($output);
+
+            // If we get back a blank version, this clone may be setup to
+            // use ssh to access github, so fallback and check for a
+            // 'github' origin which can be setup to use https://
+            if ($git_remote_version == "") {
+                $git_remote_version = exec("ping -q -c 1 -W 1 github.com > /dev/null && (git --git-dir=" . $settings["fppDir"] . "/.git/ ls-remote -q -h github " . escapeshellarg($git_branch) . " 2>/dev/null | awk '$1 > 0 { print substr(\$1,1,9)}')", $output, $return_val);
+                if ($return_val != 0) {
+                    $git_remote_version = "Unknown";
                 }
 
                 unset($output);
-
-                // If we get back a blank version, this clone may be setup to
-                // use ssh to access github, so fallback and check for a
-                // 'github' origin which can be setup to use https://
-                if ($git_remote_version == "") {
-                    $git_remote_version = exec("ping -q -c 1 -W 1 github.com > /dev/null && (git --git-dir=" . $settings["fppDir"] . "/.git/ ls-remote -q -h github $git_branch 2>/dev/null | awk '$1 > 0 { print substr(\$1,1,9)}')", $output, $return_val);
-                    if ($return_val != 0) {
-                        $git_remote_version = "Unknown";
-                    }
-
-                    unset($output);
-                }
-            } else {
-                //Google DNS Ping fail - return unknown
-                $git_remote_version = "Unknown";
             }
-            // A failed lookup returns null so file_cache() keeps the previous
-            // cached value rather than persisting the failure for the cache
-            // window.  The "Unknown" default is re-applied below when no cached
-            // value exists yet.
-            if ($git_remote_version === "Unknown" || $git_remote_version === "") {
-                @touch($fail_marker);
-                return null;
-            }
-            @unlink($fail_marker);
-            return $git_remote_version;
-        }, $cache_age, 30);
-        if ($git_remote_version === "") {
+        } else {
+            //Google DNS Ping fail - return unknown
             $git_remote_version = "Unknown";
         }
+        // A failed lookup returns null so file_cache() keeps the previous
+        // cached value rather than persisting the failure for the cache
+        // window.  The "Unknown" default is re-applied below when no cached
+        // value exists yet.
+        if ($git_remote_version === "Unknown" || $git_remote_version === "") {
+            @touch($fail_marker);
+            return null;
+        }
+        @unlink($fail_marker);
+        return $git_remote_version;
+    }, $cache_age, 30);
+    if ($git_remote_version === "") {
+        $git_remote_version = "Unknown";
     }
     return $git_remote_version;
 }
@@ -4280,9 +4285,16 @@ function network_wifi_strength_obj()
     }
     $rc = array();
     if ($settings["Platform"] == "MacOS") {
-        exec("/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport -I", $status);
+        // macOS 14.4 removed airport, and nothing else reports the signal
+        // without root or seconds of work (system_profiler).  No reading is
+        // reported then, rather than a made-up "excellent" -- the same as
+        // when airport has none (Wi-Fi off or not joined).
+        $airport = "/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport";
+        $status = array();
+        if (is_executable($airport)) {
+            exec($airport . " -I", $status);
+        }
         $obj = new \stdClass();
-        $obj->level = 100;
         foreach ($status as $line) {
             // do stuff with $line
             $line = trim($line);
@@ -4299,6 +4311,9 @@ function network_wifi_strength_obj()
             if ($key == "lastTxRate") {
                 $obj->rate = $value;
             }
+        }
+        if (!isset($obj->level)) {
+            return $memo = $rc;
         }
         if ($obj->level > -50) {
             $obj->desc = "excellent";
@@ -4504,7 +4519,7 @@ function network_list_interfaces_obj()
                     $obj->addr_info[0]->local = $value;
                     $obj->addr_info[0]->label = $int;
                     array_push($rc, $obj);
-                } else if ($key == "InterfaceType" && $value == "WiFi") {
+                } else if ($key == "InterfaceType" && $value == "WiFi" && !empty($wifiObj)) {
                     $wifiObj[0]->interface = $int;
                     $obj->wifi = $wifiObj[0];
                 } else if ($key == "ConfigMethod" && $value == "DHCP") {
