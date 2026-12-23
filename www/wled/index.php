@@ -739,11 +739,13 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
     } catch(e){ toast('Failed to start effect', true); }
   }
 
+  // 'Enabled' here means "turn the model off when done". With 'Disabled' it
+  // stays on, blank, and covers the sequence.
   async function stopEffect(){
     if (!state.selectedModel) return;
     try {
       await runCommand('Overlay Model Effect',
-        [state.selectedModel, 'Disabled', 'Stop Effects']);
+        [state.selectedModel, 'Enabled', 'Stop Effects']);
       toast('Stopped');
       setTimeout(refresh, 350);
     } catch(e){ toast('Failed to stop', true); }
@@ -786,7 +788,9 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
   async function clearModel(){
     if (!state.selectedModel) return;
     try {
-      await fetch('/api/overlays/model/' + encodeURIComponent(state.selectedModel) + '/clear');
+      // /clear would leave the model on and blank. This turns it off too.
+      await runCommand('Overlay Model Effect',
+        [state.selectedModel, 'Enabled', 'Stop Effects']);
       toast('Cleared');
       setTimeout(refresh, 250);
     } catch(e){ toast('Clear failed', true); }
@@ -814,7 +818,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
           btn.className = 'btn danger';
           btn.textContent = 'Stop';
           btn.addEventListener('click', async () => {
-            await runCommand('Overlay Model Effect', [name, 'Disabled', 'Stop Effects']);
+            await runCommand('Overlay Model Effect', [name, 'Enabled', 'Stop Effects']);
             setTimeout(refresh, 250);
           });
           div.appendChild(btn);
