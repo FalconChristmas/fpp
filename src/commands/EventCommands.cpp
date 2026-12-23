@@ -261,7 +261,9 @@ std::unique_ptr<Command::Result> StartEffectCommand::run(const std::vector<std::
         }
     }
 
-    StartEffect(args[0], startChannel, loop, bg);
+    if (StartEffect(args[0], startChannel, loop, bg) < 0) {
+        return std::make_unique<Command::ErrorResult>("Effect could not be started: " + args[0]);
+    }
     return std::make_unique<Command::Result>("Effect Started");
 }
 
@@ -324,7 +326,9 @@ std::unique_ptr<Command::Result> StartFSEQAsEffectCommand::run(const std::vector
         }
     }
 
-    StartFSEQAsEffect(args[0], loop, bg);
+    if (StartFSEQAsEffect(args[0], loop, bg) < 0) {
+        return std::make_unique<Command::ErrorResult>("Effect could not be started: " + args[0]);
+    }
     return std::make_unique<Command::Result>("Effect Started");
 }
 

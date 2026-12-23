@@ -116,7 +116,7 @@
         $.jGrowl('Effect Started', { themeState: 'success' });
         GetRunningEffects();
       }).fail(function () {
-        DialogError('Error Starting Effect', 'Error Starting ' + name + ' Effect');
+        DialogError('Error Starting Effect', 'Error starting effect ' + EscapeHtml(EffectSelectedName));
       });
     }
 
