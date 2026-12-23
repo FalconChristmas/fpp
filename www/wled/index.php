@@ -10,7 +10,7 @@
 // CommandArg list returned by /api/overlays/effects?full=true.
 ?>
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en"<?php if (isset($_GET['framed'])) echo ' class="framed"'; ?>>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover">
 <meta charset="utf-8">
@@ -138,6 +138,18 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 .empty{text-align:center;padding:24px 10px;color:var(--c-8);}
 
 @media (max-width:380px){body{font-size:15px;}.csl button{width:50px;}}
+
+/* ?framed=1: Display Testing shows this page in a frame it keeps as tall as
+   the content, so only that page scrolls.  Nothing here may depend on the
+   frame's height (vh, 100%, fixed bars), or the two would chase each other. */
+.framed,.framed body{height:auto;overflow:hidden;}
+/* overscroll-behavior: let the mouse wheel through to the page around the frame */
+.framed body{overscroll-behavior:auto;}
+.framed .tab.top,.framed .tab.bot{position:static;}
+.framed .tab.bot{border-top:0;border-bottom:1px solid var(--c-3);}
+.framed .tab.bot button.active{border-top:0;border-bottom:2px solid var(--c-acc);}
+.framed .container{padding:8px 14px 16px;}
+.framed .list{max-height:360px;}
 </style>
 </head>
 <body>
@@ -260,9 +272,9 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
     <div id="runningBlock" class="empty">None</div>
     <div class="label">Links</div>
     <div class="row" style="flex-direction:column;align-items:stretch;gap:6px;">
-      <a class="btn" href="../pixeloverlaymodels.php">Configure overlay models</a>
-      <a class="btn" href="../effects.php">Sequence effects (legacy)</a>
-      <a class="btn" href="../">Full FPP UI</a>
+      <a class="btn" href="../pixeloverlaymodels.php" target="_top">Configure overlay models</a>
+      <a class="btn" href="../effects.php" target="_top">Sequence effects (legacy)</a>
+      <a class="btn" href="../" target="_top">Full FPP UI</a>
     </div>
   </div>
 </div>
@@ -351,6 +363,10 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
     el.textContent = msg;
     el.style.background = isErr ? 'rgba(204,51,34,.95)' : 'rgba(0,0,0,.85)';
     el.classList.add('show');
+    // In a frame as tall as its content, the top may be scrolled out of view.
+    if (window.frameElement && document.documentElement.classList.contains('framed')) {
+      el.style.top = Math.max(68, 80 - window.frameElement.getBoundingClientRect().top) + 'px';
+    }
     clearTimeout(toast._t);
     toast._t = setTimeout(()=>el.classList.remove('show'), 1800);
   }
@@ -377,7 +393,8 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
   function buildPicker(){
     // iro.js exposes the constructor as iro.ColorPicker
     colorPicker = new iro.ColorPicker('#picker', {
-      width: Math.min(260, window.innerWidth - 60),
+      // innerWidth is 0 in a frame whose tab is already hidden.
+      width: Math.min(260, (window.innerWidth || 320) - 60),
       color: '#' + rgbToHex(state.colors[0]),
       borderWidth: 2,
       borderColor: '#444',
@@ -800,6 +817,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
   }
 
   async function refresh(){
+    if (!document.body.offsetHeight) return; // in a frame on a hidden tab
     try {
       state.models = await fetchJSON('../api/overlays/models');
       updateModelSummary();
@@ -1053,6 +1071,8 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 
   // ---------- wire up ----------
   document.addEventListener('DOMContentLoaded', () => {
+    // Framed, the tab buttons are at the top: move them, so the Tab key agrees.
+    if (document.documentElement.classList.contains('framed')) $('.tab.top').after($('.tab.bot'));
     $$('.tablink').forEach(b => b.addEventListener('click', () => {
       $$('.tablink').forEach(x => x.classList.remove('active'));
       $$('.tabcontent').forEach(x => x.classList.remove('active'));

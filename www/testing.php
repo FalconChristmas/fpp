@@ -1672,6 +1672,31 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 				RefreshTestState();
 			});
 
+			// Loaded on first use: the page polls FPP once it is open.
+			function LoadWLEDFrame() {
+				var frame = document.getElementById('wledFrame');
+				// As tall as its content, so the tab has one scroll bar.
+				frame.addEventListener('load', function () {
+					if (!frame.contentDocument) return; // the browser's own error page
+					// Keys pressed in the frame don't reach this page: pass on F1 etc.
+					frame.contentDocument.addEventListener('keydown', handleKeypress);
+					var body = frame.contentDocument.body;
+					new ResizeObserver(function () {
+						// 0 while another tab is showing
+						if (body.offsetHeight > 0) {
+							frame.style.height = (body.offsetHeight + frame.offsetHeight - frame.clientHeight) + 'px';
+						}
+					}).observe(body);
+				});
+				frame.src = frame.dataset.src;
+			}
+			// A reload or a #tab-wled link has already shown the tab by now.
+			if ($('#tab-wled-tab').hasClass('active')) {
+				LoadWLEDFrame();
+			} else {
+				$('#tab-wled-tab').one('shown.bs.tab', LoadWLEDFrame);
+			}
+
 			UpdateWhiteSliderState();
 			GetTestMode();
 			LoadModelGroups();
@@ -1845,6 +1870,12 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 									</a>
 								</li>
 							<?php } ?>
+							<li class="nav-item">
+								<a class="nav-link" id="tab-wled-tab" data-bs-toggle="tab" data-bs-target="#tab-wled"
+									href="#tab-wled" role="tab" aria-controls="tab-wled" aria-selected="false">
+									WLED Effects
+								</a>
+							</li>
 						</ul>
 
 						<div class="tab-content">
@@ -2517,6 +2548,20 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 									</div>
 								</div>
 							</div>
+							<div id='tab-wled' class="tab-pane fade" role="tabpanel" aria-labelledby="tab-wled-tab">
+								<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+									<span>Run WLED and other overlay effects on a
+										<a href="pixeloverlaymodels.php">Pixel Overlay Model</a>. They cover any
+										sequence on that model, and can keep running after you leave until you press
+										Stop. A running channel test hides them.</span>
+									<a class="btn btn-sm btn-outline-secondary ms-auto" href="wled/" target="_blank"
+										rel="noopener">Full Screen <i class="fas fa-external-link-alt"></i></a>
+								</div>
+								<!-- src is set when the tab is first shown -->
+								<iframe id="wledFrame" class="w-100 border rounded" aria-label="WLED Effects"
+									style="height: 30rem;" data-src="wled/?framed=1"></iframe>
+							</div>
+
 							<div id='tab-sequence' class="tab-pane fade" role="tabpanel"
 								aria-labelledby="interface-settings-tab">
 								<div>

@@ -41,6 +41,14 @@
     <li>When a fixture is selected, the fixture name is shown as a tooltip on the label (via the <code>dmxFixtureName</code> handler). The same chase/cycle/fill controls apply, but channel numbers follow the fixture’s footprint.</li>
 </ul>
 
+<h4>WLED Effects</h4>
+<ul>
+    <li><b>WLED Effects</b> (tab) — Runs WLED and other overlay effects on a Pixel Overlay Model, with colors, palettes and presets. Models are set up under Input/Output Setup &rarr; Pixel Overlay Models.</li>
+    <li><b>Full Screen</b> (button) — Opens the same page in its own browser tab, which suits a phone.</li>
+    <li>An effect covers any sequence playing on that model, and can keep running after you leave the page until you press <b>Stop</b>. A running channel test is drawn on top of effects, so stop the test first.</li>
+    <li>Presets saved here are FPP Command Presets, so they also appear under Command Presets. Deleting one here deletes it there too.</li>
+</ul>
+
 <h4>Tips</h4>
 <ul>
     <li>Limit <b>Channel Count</b> to one prop at first — if that prop looks correct, expand to the next.</li>
