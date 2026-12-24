@@ -32,6 +32,7 @@
 // FPP's normal shutdown sequence, same as SIGQUIT or a graceful stop.
 extern std::atomic_int runMainFPPDLoop;
 extern std::atomic_int fppdStopSignalled;
+extern std::atomic_int fppdStopSignalsReady;
 
 #ifdef PLATFORM_OSX
 #include <sys/sysctl.h>
@@ -1263,24 +1264,16 @@ void APIServer::Init(void) {
     // SIGINT and SIGTERM are FPP's, not drogon's. Drogon's handlers only stop
     // drogon's own threads, leaving the main loop spinning, and they log (so
     // allocate) and then run any callback given to them inside the signal
-    // handler: a signal landing in malloc could deadlock the shutdown. This
-    // handler only clears runMainFPPDLoop, a lock-free atomic. The main loop
-    // sees it and runs FPP's normal shutdown, which stops drogon from
-    // ~APIServer(). It also sets fppdStopSignalled, so a stop that lands
-    // while a restart is tearing down ends the process instead of being
-    // lost to the execlp().
+    // handler: a signal landing in malloc could deadlock the shutdown. FPP's
+    // handler (handleStopSignal in fppd.cpp, installed at the top of main())
+    // only sets lock-free atomics. The main loop sees them and runs FPP's
+    // normal shutdown, which stops drogon from ~APIServer(). A stop that lands
+    // while a restart is tearing down ends the process instead of being lost
+    // to the execlp().
     app.disableSigtermHandling();
-    struct sigaction stopAct = {};
-    stopAct.sa_handler = [](int) {
-        fppdStopSignalled = 1;
-        runMainFPPDLoop = 0;
-    };
-    sigemptyset(&stopAct.sa_mask);
-    sigaction(SIGINT, &stopAct, nullptr);
-    sigaction(SIGTERM, &stopAct, nullptr);
+    fppdStopSignalsReady = 1;
     // A restart execs with both blocked (see the end of fppd's main()), so
-    // a stop sent after its last check is still pending here: take it now
-    // that the handler is in place.
+    // a stop sent after its last check is still pending here: take it now.
     sigset_t stopSigs;
     sigemptyset(&stopSigs);
     sigaddset(&stopSigs, SIGINT);

@@ -127,7 +127,7 @@
 #endif
 
 pid_t pid, sid;
-// Cleared by the SIGINT/SIGTERM handler (httpAPI.cpp), which may only touch a
+// Cleared by the SIGINT/SIGTERM handler (handleStopSignal), which may only touch a
 // lock-free atomic, and read by the main loop and its watchdog thread.
 std::atomic_int runMainFPPDLoop{ 1 };
 static_assert(std::atomic_int::is_always_lock_free, "the signal handler stores to runMainFPPDLoop");
@@ -135,6 +135,10 @@ static_assert(std::atomic_int::is_always_lock_free, "the signal handler stores t
 // finds runMainFPPDLoop already 0; this is what keeps the restart from
 // re-exec'ing a process that was asked to stop.
 std::atomic_int fppdStopSignalled{ 0 };
+// Set by APIServer::Init() once a stop signal can be answered with the normal
+// shutdown. Until then the handler lets the signal kill fppd, as it always has
+// during startup.
+std::atomic_int fppdStopSignalsReady{ 0 };
 volatile bool restartFPPD = 0;
 
 /* Prototypes for functions below */
@@ -1287,6 +1291,29 @@ static std::string ManualCrashReportCallback(std::string& error) {
     return base;
 }
 
+static void handleStopSignal(int sig) {
+    if (!fppdStopSignalsReady) {
+        // Still blocked here, so it is delivered when this returns.
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    fppdStopSignalled = 1;
+    runMainFPPDLoop = 0;
+}
+
+// Called before any thread is started. system() saves SIGINT's action and puts
+// it back when the command ends, so one begun on another thread (the startup
+// volume) before the handler was installed, and ending after, put back the
+// default action, and the next SIGINT killed fppd with no shutdown.
+static void installStopSignalHandlers() {
+    struct sigaction act = {};
+    act.sa_handler = handleStopSignal;
+    sigemptyset(&act.sa_mask);
+    sigaction(SIGINT, &act, nullptr);
+    sigaction(SIGTERM, &act, nullptr);
+}
+
 bool setupExceptionHandlers() {
     // old sig handlers
     static bool s_savedHandlers = false;
@@ -1617,6 +1644,7 @@ int main(int argc, char* argv[]) {
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     setupExceptionHandlers();
+    installStopSignalHandlers();
     FPPLogger::INSTANCE.Init();
 
     if (!checkASan(argc, argv))
@@ -2001,8 +2029,8 @@ int main(int argc, char* argv[]) {
         // SIGINT/SIGTERM during the teardown above (systemd stopping fppd,
         // say) means stop, not restart. Block them before the check so one
         // arriving after it is not lost either: the mask and the pending
-        // signal survive execlp(), and the new image unblocks them once its
-        // handler is installed (APIServer::Init).
+        // signal survive execlp(), and the new image unblocks them once it can
+        // shut down normally (APIServer::Init).
         sigset_t stopSigs;
         sigemptyset(&stopSigs);
         sigaddset(&stopSigs, SIGINT);
