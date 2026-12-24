@@ -614,6 +614,12 @@
                                                 <i class='fas fa-fw fa-play'></i>
                                                 <span class="playerControlButton-text">Play</span>
                                             </button>
+                                            <button id="btnPause" type="button"
+                                                class="btn btn-rounded btn-pleasant disableButtons"
+                                                onClick="this.blur();TogglePlaylistPause();">
+                                                <i class='fas fa-fw fa-pause'></i>
+                                                <span class="playerControlButton-text">Pause</span>
+                                            </button>
                                             <button id="btnPrev" type="button"
                                                 class="btn btn-rounded btn-pleasant disableButtons"
                                                 onClick="this.blur();PreviousPlaylistEntry();">
