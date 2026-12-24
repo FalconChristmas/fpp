@@ -209,6 +209,12 @@ if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
     FPP_UID=$(id -u fpp)
     FPP_GID=$(id -g fpp)
 
+    # Let the drive go if this is killed too, as a restart of php-fpm does. With
+    # TERM and HUP trapped, bash first waits for the mount or rsync it is running.
+    trap UnmountUSB EXIT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+
     mkdir -p -- /tmp/smnt
     if [[ "$FSTYPE" =~ "BTRFS" ]]; then
         mount -t btrfs -o noatime,nodiratime,compress=zstd,nofail -- "/dev/$DEVICE" /tmp/smnt
@@ -227,11 +233,9 @@ if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
     # mountpoint not active), abort before rsync fills local /tmp (tmpfs) and
     # causes rc=23 "No space left" / stranded files.
     if ! mountpoint -q /tmp/smnt 2>/dev/null; then
-        rmdir -- /tmp/smnt 2>/dev/null || true
+        UnmountUSB
         Refuse "ERROR: Failed to mount /dev/$DEVICE to /tmp/smnt (FSTYPE=$FSTYPE)"
     fi
-    # Let the drive go if this is killed too, as a restart of php-fpm does
-    trap UnmountUSB EXIT
 fi
 
 if [ "$DIRECTION" == "TOUSB" ]; then
