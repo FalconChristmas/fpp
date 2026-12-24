@@ -3,17 +3,23 @@
 <h4>Interface Settings</h4>
 <p><b>Interface</b> — On a standard Raspberry Pi this will be <code>eth0</code> (wired Ethernet) and, if a WiFi adapter is present, <code>wlan0</code> (wireless). Other platforms may show differently named interfaces such as <code>eth1</code> or tethering interfaces. Select the interface you wish to configure from the dropdown.</p>
 
-<p><b>Interface Mode</b> — <b>Static</b> is a fixed address you assign; it must be unique on the network — duplicate IPs cause conflicts and will confuse both devices. <b>DHCP</b> is an address automatically assigned by your router; as long as the router keeps the lease the address usually stays the same, but it can change after a router reset or lease expiry. In DHCP mode the next three fields (IP, Netmask, Gateway) are supplied by the router and cannot be set manually.</p>
+<p><b>Interface Mode</b> — <b>Static</b> is a fixed address you assign; it must be unique on the network — duplicate IPs cause conflicts and will confuse both devices. <b>DHCP</b> is an address automatically assigned by your router; as long as the router keeps the lease the address usually stays the same, but it can change after a router reset or lease expiry. In DHCP mode the next two fields (IP Address and Netmask) are supplied by the router and cannot be set manually.</p>
 
 <p><b>IP Address</b> — In Static mode enter the desired address as four decimal sections separated by periods (e.g. <code>192.168.0.26</code>). You do not need leading zeros, but all four sections are required.</p>
 
 <p><b>Netmask</b> — In Static mode this is typically <code>255.255.255.0</code> for most home networks. If your network is unusual, use the netmask your network administrator provided.</p>
 
-<p><b>Gateway</b> — In Static mode this is typically one of two addresses on home routers: the router’s own address, usually ending in <code>.1</code> or <code>.254</code> (e.g. <code>192.168.0.1</code>). If unsure, check the network properties of a laptop or desktop on the same network.</p>
-
 <p><b>Update Interface</b> — Saves the current interface configuration to the on-device network storage (historically the flash drive). A <b>Restart Network</b> button will then appear; you can try restarting the network in place, but finishing your Interface <b>and</b> DNS settings first and then <b>Rebooting</b> from the main Status page is the most reliable, as some drivers only pick up changes after a reboot.</p>
 
-<div class="callout callout-warning"><b>NOTE:</b> If you configure both eth0 and wlan0, they should not be on the same subnet. A common split is eth0 on a dedicated show LAN (e.g. <code>192.168.1.100</code>) and wlan0 on your home LAN via DHCP or a different Static subnet. Only <b>one</b> interface should have a Gateway. The interface that needs Internet access (for updates, time, or remote access) should be the one with the Gateway.</div>
+<div class="callout callout-warning"><b>NOTE:</b> If you configure both eth0 and wlan0, they should not be on the same subnet. A common split is eth0 on a dedicated show LAN (e.g. <code>192.168.1.100</code>) and wlan0 on your home LAN via DHCP or a different Static subnet. The player has one <b>Default Gateway</b> for all its interfaces, described below.</div>
+
+<h4>Gateway Configuration</h4>
+
+<p><b>Default Gateway</b> — The router this player uses to reach the Internet (for updates, time, or remote access). It is one setting for the whole player, used by the interfaces in Static mode. On most home networks it is the router’s own address, usually ending in <code>.1</code> or <code>.254</code> (e.g. <code>192.168.0.1</code>), and it must be on the same subnet as one of the player’s interfaces. If unsure, check the network properties of a laptop or desktop on the same network.</p>
+
+<p>Leave it blank if an interface in DHCP mode provides the Internet connection, such as wlan0 on your home LAN with eth0 on a Static show LAN: the router supplies the gateway for that interface. When every interface uses DHCP the field is disabled.</p>
+
+<p><b>Update Gateway</b> — Saves the gateway. Like the interface settings, it takes effect when the network restarts or the player reboots.</p>
 
 <h4>DNS Settings</h4>
 
@@ -40,8 +46,8 @@
 
 <h4>Extra topics shown on this page</h4>
 <ul>
-    <li><b>Tethering / Access Point</b> (when supported) — Turns this FPP into its own WiFi network for field configuration. It creates an SSID/passphrase and assigns addresses to clients; the tethered interface should not also have a separate Gateway beyond the tether subnet. <b>Tethering Mode</b> chooses when: <b>Enabled</b> always runs the access point, <b>Disabled</b> never does, and <b>If no connection</b> (the default) starts it only when FPP has no network at all — no address on any interface and no cable plugged in — and its WiFi network, if one is set up, didn't connect. In that last mode FPP keeps looking for the WiFi network while the access point is up, about once a minute, without dropping the access point to look. When the network is back in range (a router that took longer to start than the player, or that restarted) FPP leaves the access point and joins it. It doesn't switch while a phone or other device is connected to the access point, and if joining fails (a changed password, say) it goes back to the access point and waits longer before each new try, up to 30 minutes.</li>
+    <li><b>Tethering / Access Point</b> (when supported) — Turns this FPP into its own WiFi network for field configuration. It creates an SSID/passphrase and assigns addresses to clients. <b>Tethering Mode</b> chooses when: <b>Enabled</b> always runs the access point, <b>Disabled</b> never does, and <b>If no connection</b> (the default) starts it only when FPP has no network at all — no address on any interface and no cable plugged in — and its WiFi network, if one is set up, didn't connect. In that last mode FPP keeps looking for the WiFi network while the access point is up, about once a minute, without dropping the access point to look. When the network is back in range (a router that took longer to start than the player, or that restarted) FPP leaves the access point and joins it. It doesn't switch while a phone or other device is connected to the access point, and if joining fails (a changed password, say) it goes back to the access point and waits longer before each new try, up to 30 minutes.</li>
     <li><b>Advanced Interface knobs</b> — Routing metrics, IP forwarding/NAT, and DHCP server settings appear under Advanced when the UI level permits. Leave them at defaults unless your network design requires them; they control packet forwarding between interfaces and whether this FPP hands out addresses to other devices.</li>
 </ul>
 
-<p><b>Tip:</b> After changing interfaces and DNS, apply <b>Update Interface</b> and <b>Update DNS</b> one at a time, then use the Status page <b>Reboot</b> for the cleanest transition. Verify new addresses in the header’s <b>IPs</b> display and by pinging the new hostname.</p>
+<p><b>Tip:</b> After changing interfaces, the gateway and DNS, apply <b>Update Interface</b>, <b>Update Gateway</b> and <b>Update DNS</b> one at a time, then use the Status page <b>Reboot</b> for the cleanest transition. Verify new addresses in the header’s <b>IPs</b> display and by pinging the new hostname.</p>
