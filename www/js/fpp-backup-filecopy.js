@@ -159,7 +159,7 @@ fppFileCopy.getRestoreDeviceDirectories = function () {
         var options = '';
         for (i = 0; i < data.length; i++) {
             if (data[i].substring(0, 5) != 'ERROR')
-                options += "<option value='" + data[i] + "'>" + data[i] + "</option>";
+                options += "<option value='" + EscapeHtmlAttr(data[i]) + "'>" + EscapeHtml(data[i]) + "</option>";
         }
         $('#usbDirectories').html(options);
     });
@@ -207,9 +207,9 @@ fppFileCopy.populateBackupDirs = function (data, excludeRoot) {
     for (var i = 0; i < data.length; i++) {
         if (excludeRoot && data[i] == '/') continue;
         if (data[i].substring(0, 5) != 'ERROR')
-            options += "<option value='" + data[i] + "'>" + data[i] + "</option>";
+            options += "<option value='" + EscapeHtmlAttr(data[i]) + "'>" + EscapeHtml(data[i]) + "</option>";
         else
-            options += "<option value=''>" + data[i] + "</option>";
+            options += "<option value=''>" + EscapeHtml(data[i]) + "</option>";
     }
     $(fppFileCopy.config.pathSelect).html(options);
 };

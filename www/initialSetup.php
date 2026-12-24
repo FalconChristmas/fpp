@@ -459,16 +459,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['restoreFile'])) {
                     return;
                 }
                 if (remoteStorage && remoteStorage !== 'none') {
-                    url += '&remoteStorage=' + remoteStorage;
+                    url += '&remoteStorage=' + encodeURIComponent(remoteStorage);
                 }
                 storageLocation = host;
             } else {
                 storageLocation = <?= json_encode($settings['mediaDirectory'] . '/backups') ?>;
             }
 
-            url += '&path=' + path;
-            url += '&storageLocation=' + storageLocation;
-            url += '&flags=' + flags;
+            url += '&path=' + encodeURIComponent(path);
+            url += '&storageLocation=' + encodeURIComponent(storageLocation);
+            url += '&flags=' + encodeURIComponent(flags);
             url += '&delete=' + ($('#fcDeleteExtra').is(':checked') ? 'yes' : 'no');
             url += '&compress=no';
 

@@ -2905,7 +2905,7 @@ if ($skipHTMLCodeOutput === false) {
 
                     //Add the remote storage value is restoring to or from remote hosts
                     if (typeof (remoteStorage) !== 'undefined' || remoteStorage !== '') {
-                        url += '&remoteStorage=' + remoteStorage;
+                        url += '&remoteStorage=' + encodeURIComponent(remoteStorage);
                     }
 
                     storageLocation = host;
@@ -2920,7 +2920,7 @@ if ($skipHTMLCodeOutput === false) {
                         return;
                     }
 
-                    url += '&path=' + pathSelect;
+                    url += '&path=' + encodeURIComponent(pathSelect);
                 } else {
                     if (path == '') {
                         document.getElementById("backup.Path").value = '/';
@@ -2928,11 +2928,11 @@ if ($skipHTMLCodeOutput === false) {
                         SetSetting('backup.Path', '/', 0, 0, false);
                     }
 
-                    url += '&path=' + path;
+                    url += '&path=' + encodeURIComponent(path);
                 }
 
-                url += '&storageLocation=' + storageLocation;
-                url += '&flags=' + flags;
+                url += '&storageLocation=' + encodeURIComponent(storageLocation);
+                url += '&flags=' + encodeURIComponent(flags);
 
                 var warningMsg = "Confirm File restore of '" + flags + "' from " + storageLocation + "?\n\nWARNING: This will overwrite any current files with the copies being restored";
 
