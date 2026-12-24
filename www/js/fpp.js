@@ -6392,21 +6392,21 @@ function validateIPaddress (id, allowHostnames = false) {
 }
 
 function validateNumber (textbox, minimum, maximum) {
-	result = true;
-	value = Number(textbox.value);
-	if (isNaN(value)) {
-		textbox.style.border = 'red solid 1px';
-		textbox.value = '';
-		result = false;
-	}
+	var typed = textbox.value;
+	var value = Number(typed);
 	if (value >= minimum && value <= maximum) {
 		return true;
-	} else {
-		textbox.style.border = 'red solid 1px';
-		textbox.value = '';
-		result = false;
-		alert(textbox.value + ' is not between ' + minimum + ' and ' + maximum);
 	}
+	textbox.style.border = 'red solid 1px';
+	textbox.value = '';
+	alert(
+		(typed === '' ? 'An empty box' : typed) +
+			' is not between ' +
+			minimum +
+			' and ' +
+			maximum
+	);
+	return false;
 }
 
 function StartNextScheduledItemNow () {
