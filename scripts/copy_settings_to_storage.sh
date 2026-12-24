@@ -399,6 +399,69 @@ elif [ "$DIRECTION" == "FROMREMOTE" ]; then
     fi
 fi
 
+# Whether the backup in $1 (its files and folders, two levels down, one a line)
+# has the item $2.  In any case, as a FAT drive takes them.  An item it does not
+# know is taken as there, and so is any name that is not known to be no part of
+# a backup: a wrong "no" would refuse a good one.
+BackupHas() {
+    local name junk='^$|^\.$|^(lost\+found|System Volume Information|\$RECYCLE\.BIN|FOUND\.[0-9]+|\.Trash[^/]*|\.Spotlight-V100|\.fseventsd|\._[^/]*|\.DS_Store)(/|$)'
+    case $2 in
+    All)
+        grep -qviE "$junk|^backups(/|\$)" <<< "$1" ;;
+    Configuration)
+        # Without what its rsync below leaves out, and the config/ that holds only that
+        grep -viE "$junk|^(music|sequences|videos|effects|events|logs|scripts|plugin[^/]*|playlists|images|cache|backups|crashes|upload|tmp|fpp-info\.json)(/|\$)" <<< "$1" |
+            grep -qviE '^config(/(\.|plugin.*|backups|cape-eeprom\.bin))?$' ;;
+    Plugins)
+        grep -qiE '^plugin|^config/plugin\.' <<< "$1" ;;
+    EEPROM)
+        grep -qix 'config/cape-eeprom\.bin' <<< "$1" ;;
+    JsonBackups)
+        grep -qix 'config/backups' <<< "$1" ;;
+    Music|Sequences|Scripts|Images|Events|Effects|Videos|Playlists|Backups)
+        name=$(tr '[:upper:]' '[:lower:]' <<< "$2")
+        grep -qix "$name" <<< "$1" ;;
+    *)
+        return 0 ;;
+    esac
+}
+
+# The names in an rsync --list-only, after the mode, size, date and time: the
+# folder itself, as ".", and what is in it.
+ListedNames() {
+    sed -nE 's/^[a-z-][^ ]* +[^ ]+ +[^ ]+ +[^ ]+ //p' | sed -E 's/ -> .*//'
+}
+
+# A restore of only items that the backup does not have copies nothing, but its
+# rsync would end with the code a restore that got partway can end with too.
+CONTENTS_KNOWN=""
+if [ "$BASEDIRECTION" = "FROM" ]; then
+    if [ "$DIRECTION" = "FROMREMOTE" ]; then
+        CONTENTS=$(ListedNames <<< "$LISTING")
+        # One that ended with an error, or is in a form this does not know, may
+        # lack some: leave it to the copies
+        if [ $rc -eq 0 ] && grep -qx '\.' <<< "$CONTENTS"; then CONTENTS_KNOWN=1; fi
+        if grep -qix config <<< "$CONTENTS"; then
+            CONFIG_LISTING=$(rsync $CONTIMEOUT --timeout=60 --list-only -- "$SOURCE"/config/) || CONTENTS_KNOWN=""
+            CONTENTS="$CONTENTS"$'\n'"$(ListedNames <<< "$CONFIG_LISTING" | sed 's|^|config/|')"
+        fi
+    else
+        CONTENTS_KNOWN=1
+        CONTENTS=$(cd "$SOURCE" && find -L . -mindepth 1 -maxdepth 2 2> /dev/null | sed 's|^\./||')
+    fi
+    FOUND=""
+    [ -n "$CONTENTS_KNOWN" ] || FOUND=1
+    for action in "$@"; do
+        ! BackupHas "$CONTENTS" "$action" || FOUND=1
+    done
+    if [ -z "$FOUND" ]; then
+        [ -z "$USB_MOUNTED" ] || UnmountUSB
+        UnmountRemote
+        Refuse "The folder \"$DPATH\" has none of the chosen items, so nothing was restored." \
+            "Check the folder, or choose other items."
+    fi
+fi
+
 EXTRA_ARGS="-av --progress --info=name0 --human-readable --modify-window=1 $CONTIMEOUT $EXTRA_ARGS"
 
 if [ "$COMPRESS" == "yes" ]; then
@@ -412,6 +475,16 @@ fi
 ACTIONS=("$@")
 [ "$BASEDIRECTION" != "FROM" ] || RESTORING=1
 for action in "$@"; do
+    # These copy a filtered folder: with none of it there, Delete extras would
+    # delete all of it here.  (Of the others, rsync says there is no folder.)
+    case $action in
+    All|Configuration|Plugins)
+        if [ -n "$CONTENTS_KNOWN" ] && ! BackupHas "$CONTENTS" "$action"; then
+            echo " "
+            echo "The backup has no $action, so there is nothing to restore for it."
+            continue
+        fi ;;
+    esac
     echo " "
     echo "Copying $action.... Please wait!"
 
