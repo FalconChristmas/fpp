@@ -1428,6 +1428,18 @@ static std::map<std::string, std::string> GetConfiguredOutputRanges() {
                 if (address.empty() || count == 0 || start == 0) {
                     continue;
                 }
+                // E1.31, ArtNet and KiNet repeat channelCount per universe/port,
+                // the same types as in UDPOutput's UniverseRangeFits()
+                int type = u["type"].isIntegral() && u["type"].isConvertibleTo(Json::intValue) ? u["type"].asInt() : -1;
+                bool repeats = (type >= 0 && type <= 3) || type == 6 || type == 7 || type == 9;
+                if (repeats && u["universeCount"].isIntegral() && u["universeCount"].isConvertibleTo(Json::uintValue)) {
+                    uint64_t total = (uint64_t)count * std::max(1u, u["universeCount"].asUInt());
+                    if (start - 1 + total > FPPD_MAX_CHANNELS) {
+                        // UDPOutput doesn't send this one
+                        continue;
+                    }
+                    count = total;
+                }
                 // channelRanges is a zero-based convention everywhere else --
                 // see the GetRequiredChannelRange() implementations, which all
                 // report (startChannel - 1).  The universes in co-universes.json

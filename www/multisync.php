@@ -901,6 +901,12 @@
             }
         }
 
+        // How many universes a row is a run of: for a type that has no count,
+        // an older FPP could have saved a leftover one.
+        function universeRunLength(u) {
+            return isFlatUniverseType(u.type) ? 1 : (u.universeCount || 1);
+        }
+
         /**
          * Builds tooltip HTML table from channel output config data.
          */
@@ -922,7 +928,7 @@
                 var desc = u.description || '-';
                 var typeName = getUniverseTypeName(u.type);
                 var addr = u.address || '-';
-                var chRange = u.startChannel + '-' + (u.startChannel + (u.channelCount * (u.universeCount || 1)) - 1);
+                var chRange = u.startChannel + '-' + (u.startChannel + (u.channelCount * universeRunLength(u)) - 1);
                 html += '<tr>';
                 html += '<td>' + msEscape(desc) + '</td>';
                 html += '<td>' + msEscape(typeName) + '</td>';
@@ -953,12 +959,12 @@
             html += '<tr><th>Type</th><th>Start Ch</th><th>Channels</th><th>Universes</th></tr>';
             activeInputs.forEach(function (u) {
                 var typeName = getUniverseTypeName(u.type);
-                var chCount = u.channelCount * (u.universeCount || 1);
+                var chCount = u.channelCount * universeRunLength(u);
                 html += '<tr>';
                 html += '<td>' + msEscape(typeName) + '</td>';
                 html += '<td>' + msEscape(u.startChannel) + '</td>';
                 html += '<td>' + msEscape(chCount) + '</td>';
-                html += '<td>' + msEscape(u.universeCount || 1) + '</td>';
+                html += '<td>' + msEscape(universeRunLength(u)) + '</td>';
                 html += '</tr>';
             });
             html += '</table>';
