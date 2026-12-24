@@ -203,7 +203,8 @@ int Player::Process() {
     std::time_t procTime = std::time(nullptr);
 
     // See if we need to stop a scheduled playlist
-    if ((playlist->getPlaylistStatus() == FPP_STATUS_PLAYLIST_PLAYING) &&
+    PlaylistStatus plStatus = playlist->getPlaylistStatus();
+    if (((plStatus == FPP_STATUS_PLAYLIST_PLAYING) || (plStatus == FPP_STATUS_PLAYLIST_PAUSED)) &&
         (stopTime) &&
         (lastCheckTime != procTime)) {
         lastCheckTime = procTime;
@@ -235,7 +236,11 @@ int Player::Process() {
             // if user shortened the scheduled end time mark as force stopped
             int forceStop = (stopTime < origStopTime) ? 1 : 0;
 
-            switch (stopMethod) {
+            // A graceful stop would resume a paused playlist to finish the current
+            // item, starting the show back up after it was supposed to be over
+            int method = (plStatus == FPP_STATUS_PLAYLIST_PAUSED) ? 1 : stopMethod;
+
+            switch (method) {
             case 0: // Gracefully
                 StopGracefully(forceStop);
                 break;
