@@ -919,7 +919,9 @@ function network_get_dns()
 /**
  * Set DNS configuration
  *
- * Updates the DNS configuration.
+ * Saves the DNS configuration. It takes effect after
+ * `POST /api/network/interface/{interface}/apply` (any interface name
+ * works) or a reboot.
  *
  * @route POST /api/network/dns
  * @body {"DNS1": "192.168.50.1", "DNS2": "192.168.1.1"}
@@ -1010,6 +1012,9 @@ function network_get_gateway()
  * Set default gateway
  *
  * Saves the default gateway IP address to the `gateway` configuration file.
+ * It is used by interfaces with a static address, and takes effect after
+ * `POST /api/network/interface/{interface}/apply` (any interface name
+ * works) or a reboot.
  *
  * @route POST /api/network/gateway
  * @body {"GATEWAY": "192.168.1.1"}
@@ -1400,15 +1405,17 @@ function network_write_file_atomically($path, $content)
  * Set network interface configuration
  *
  * Updates the saved configuration for the specified `{interface}` but does
- * not restart the network.
+ * not restart the network. It takes effect after
+ * `POST /api/network/interface/{interface}/apply` or a reboot.
  *
  * ROUTEMETRIC, IPFORWARDING, PSK and BACKUPPSK left out of the body keep
  * their saved values, as do DHCPSERVER, DHCPOFFSET and DHCPPOOLSIZE for a
  * static interface. The static leases are rewritten only when DHCPSERVER is
- * sent.
+ * sent. The default gateway is not set per interface: use
+ * `POST /api/network/gateway`.
  *
  * @route POST /api/network/interface/{interface}
- * @body {"INTERFACE": "eth0", "PROTO": "static", "ADDRESS": "192.168.1.149", "NETMASK": "255.255.255.0", "GATEWAY": "192.168.1.1"}
+ * @body {"INTERFACE": "eth0", "PROTO": "static", "ADDRESS": "192.168.1.149", "NETMASK": "255.255.255.0"}
  * @response 200 Interface configuration saved
  * ```json
  * {"status": "OK"}
@@ -1618,8 +1625,12 @@ function network_set_interface()
  * interface or the hotspot may briefly lose its connection, including the one
  * carrying this request.
  *
+ * The request waits for the network to come up, so allow 30 seconds or more
+ * before timing out. `OK` means the apply was run, not that it succeeded or
+ * that every interface connected.
+ *
  * @route POST /api/network/interface/{interface}/apply
- * @response 200 Networking configuration applied
+ * @response 200 Apply was run
  * ```json
  * {"status": "OK", "output": []}
  * ```
