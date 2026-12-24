@@ -5471,14 +5471,9 @@ function IPOutputTypeChanged (item, input) {
 				monitor.prop('hidden', false);
 			}
 			UpdateSourceInterfaceVisibility();
-
-			var universe = $(item).parent().parent().find('input.txtUniverse');
-			if (type == 2 || type == 3 || type == 9) {
-				universe.prop('min', 0);
-			} else {
-				universe.prop('min', 1);
-			}
 		}
+		// ArtNet and KiNet count from 0
+		univ.prop('min', type <= 1 ? 1 : 0);
 	}
 	var priority = $(item).parent().parent().find('input.txtPriority');
 	priority.prop('hidden', type > 1);
@@ -5614,10 +5609,8 @@ function populateUniverseData (data, reload, input) {
 		if (type == 0 || type == 2) {
 			monitorDisabled = ' disabled';
 		}
-		var minNum = 1;
-		if (type == 2 || (type == 3) | (type == 9)) {
-			minNum = 0;
-		}
+		// ArtNet and KiNet count from 0
+		var minNum = type <= 1 || isFlatUniverseType(type) ? 1 : 0;
 		if (type == 0 || type == 2) {
 			ipDisabled = ' disabled';
 			unicastAddress = '';
