@@ -5358,6 +5358,12 @@ function SetUniverseCount (input) {
 		UniverseCount = origUniverseCount;
 		SetUniverseInputNames();
 		while (UniverseCount < count) {
+			// cloneNode() copies what was typed or ticked, but not what was picked
+			// in a select: without this a new row had the type and pacing rate the
+			// last row was drawn with, not the ones it shows.
+			for (var j = 0; j < UNIVERSE_ROW_FIELDS.length; j++) {
+				copyUniverseRowField(UNIVERSE_ROW_FIELDS[j], selectIndex, UniverseCount);
+			}
 			if (universe != 0) {
 				universe += ucount;
 				document.getElementById('txtUniverse[' + UniverseCount + ']').value =
