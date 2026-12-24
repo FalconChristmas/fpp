@@ -135,6 +135,17 @@ CheckRemoteMount() {
     fi
 }
 
+# Make the backup's folders on the remote: rsync the empty ones made in
+# tmp/backups to $1. The path "/" has none to make.
+MakeRemoteFolders() {
+    local dirs=()
+    mapfile -d '' dirs < <(find /home/fpp/media/tmp/backups -mindepth 1 -maxdepth 1 -print0)
+    if [ ${#dirs[@]} -gt 0 ]; then
+        rsync -a $CONTIMEOUT -- "${dirs[@]}" "$1" 2>&1 | IgnoreWarnings; rc=${PIPESTATUS[0]}; (( rc != 0 )) && OVERALL_RC=$rc
+    fi
+    rm -rf -- /home/fpp/media/tmp/backups
+}
+
 if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
     FSTYPE=$(file -sL -- "/dev/$DEVICE")
     EXTRA_ARGS=""
@@ -233,12 +244,10 @@ elif [ "$DIRECTION" == "TOREMOTE" ]; then
         # Remote storage device will be mounted to /mnt/remote_filecopy (at the destination), so adjust the destination to accommodate this.
         DEST="${DEVICE}::remote_filecopy/$DPATH"
         # Going to a different storage device so modify the directory and copy over the base directory structure
-        rsync -a $CONTIMEOUT -- "/home/fpp/media/tmp/backups"/* "${DEVICE}::remote_filecopy" 2>&1 | IgnoreWarnings; rc=${PIPESTATUS[0]}; (( rc != 0 )) && OVERALL_RC=$rc
-        rm -rf -- /home/fpp/media/tmp/backups
+        MakeRemoteFolders "${DEVICE}::remote_filecopy"
     else
         # Not going to a different storage device so copy over the new directory structure as normal (this will go into the specified default FPP Storage)
-        rsync -a $CONTIMEOUT -- "/home/fpp/media/tmp/backups"/* "${DEVICE}::media/backups/" 2>&1 | IgnoreWarnings; rc=${PIPESTATUS[0]}; (( rc != 0 )) && OVERALL_RC=$rc
-        rm -rf -- /home/fpp/media/tmp/backups
+        MakeRemoteFolders "${DEVICE}::media/backups/"
     fi
 
 elif [ "$DIRECTION" == "FROMREMOTE" ]; then
