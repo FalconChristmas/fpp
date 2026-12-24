@@ -6771,12 +6771,12 @@ function GetFPPStatus () {
 		$('#btnDaemonControl').show();
 
 		if (response.status_name == 'stopped') {
-			if (!('warnings' in response)) {
-				response.warnings = [];
-			}
-			if (!('warningInfo' in response)) {
-				response.warningInfo = [];
-			}
+			// The warnings below are the page's own: add them to a copy, or they
+			// are there twice when this runs again on the same status.
+			response = Object.assign({}, response, {
+				warnings: (response.warnings || []).slice(),
+				warningInfo: (response.warningInfo || []).slice()
+			});
 			// Check if boot delay is active
 			if (response.bootDelayActive == 1) {
 				var message =
