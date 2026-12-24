@@ -27,7 +27,7 @@
     <li><b>Input Type</b> (dropdown: E1.31, ArtNet, DDP) — Which protocol this row listens for. E1.31 uses Universe numbers; ArtNet uses Net/Subnet/Universe; DDP is channel-based and has no universe concept. The exact field that appears in the next columns adapts to the chosen type.</li>
     <li><b>FPP Channel Start</b> (number) — First FPP channel this input drives (1-based). Together with Universe Count × Size it determines how many channels are mapped.</li>
     <li><b>FPP Channel End</b> (read-only calculated) — Last channel covered, updated live as you edit Start/Count/Size.</li>
-    <li><b>Universe #</b> (number, 1-based) — For E1.31/ArtNet, the first universe number to listen for. DDP rows ignore this concept.</li>
+    <li><b>Universe #</b> (number) — The first universe number to listen for: from 1 for E1.31, from 0 for ArtNet. DDP rows ignore this concept.</li>
     <li><b>Universe Count</b> (number) — How many consecutive universes this row covers, starting at Universe #.</li>
     <li><b>Universe Size</b> (number, typically 512 for E1.31) — Channels per universe. 512 is standard; some ArtNet setups use smaller sizes.</li>
 </ul>

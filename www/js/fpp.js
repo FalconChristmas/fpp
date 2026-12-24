@@ -5630,11 +5630,13 @@ function populateUniverseData (data, reload, input) {
 			"<td><input class='txtDesc' type='text' size='24' maxlength='64' value='" +
 			desc +
 			"'/></td>";
-		bodyHTML += "<td><select class='form-select universeType'";
+		bodyHTML +=
+			"<td><select class='form-select universeType' onChange='IPOutputTypeChanged(this, " +
+			input +
+			");'>";
 
 		if (input) {
 			bodyHTML +=
-				'>' +
 				"<option value='0' " +
 				typeMulticastE131 +
 				'>E1.31 - Multicast</option>' +
@@ -5646,9 +5648,6 @@ function populateUniverseData (data, reload, input) {
 				'>ArtNet</option>';
 		} else {
 			bodyHTML +=
-				" onChange='IPOutputTypeChanged(this, " +
-				input +
-				");'>" +
 				"<option value='0' " +
 				typeMulticastE131 +
 				'>E1.31 - Multicast</option>' +
@@ -5911,10 +5910,10 @@ function InitializeUniverses () {
 }
 
 // After a row's fields are copied from another row: show, enable and limit them
-// as the copied type needs. Input rows have no change handler: left as they are.
+// as the copied type needs.
 function UpdateUniverseRowForType (idx) {
 	var sel = document.getElementById('universeType[' + idx + ']');
-	if (sel && sel.hasAttribute('onchange')) {
+	if (sel) {
 		IPOutputTypeChanged(sel, false);
 	}
 }
