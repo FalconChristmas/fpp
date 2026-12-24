@@ -6797,15 +6797,13 @@ function GetFPPStatus () {
 					}
 				}
 
-				// Add Boot Now button to the message
-				message +=
-					' <button class="btn btn-success btn-xs ml-2" onclick="SkipBootDelay()"><i class="fas fa-play"></i> Boot Now</button>';
-
 				response.warnings.push(message);
-				// Use id 0 to avoid the click-through handler which mangles HTML in the message
+				// updateWarnings() escapes the message, so the Boot Now button is
+				// asked for with a flag, not put in the text.
 				response.warningInfo.push({
 					message: message,
-					id: 0
+					id: 0,
+					bootNow: true
 				});
 		} else {
 			// Post-update restart grace: fppd is expected down briefly while
@@ -7006,6 +7004,10 @@ function updateWarnings (jsonStatus) {
 					'"><i class="fas fa-wrench"></i> ' +
 					EscapeHtml(warningData['fixText']) +
 					'</a>';
+			}
+			if (currentWarnings[i]['bootNow'] === true) {
+				fixButton +=
+					' <button type="button" class="btn btn-success btn-xs ml-2" onclick="SkipBootDelay()"><i class="fas fa-play"></i> Boot Now</button>';
 			}
 			if (warningID == 0) {
 				//handle old style warnings with no id with legacy behavior
