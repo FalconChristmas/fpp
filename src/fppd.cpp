@@ -1780,14 +1780,14 @@ int main(int argc, char* argv[]) {
         if (commaPos != std::string::npos && commaPos + 1 < delayInfo.length()) {
             std::string delayValue = delayInfo.substr(commaPos + 1);
             if (delayValue == "auto") {
-                msg = "Boot delay in progress: Waiting for valid system time (NTP/RTC) - up to 5 minutes";
+                msg = "Boot delay in progress: Waiting for the network and the system time";
             } else {
                 msg = "Boot delay in progress: Waiting " + delayValue + " seconds before starting FPPD";
             }
         } else {
             // Fallback for old format or malformed data
             if (delayInfo == "auto") {
-                msg = "Boot delay in progress: Waiting for valid system time (NTP/RTC) - up to 5 minutes";
+                msg = "Boot delay in progress: Waiting for the network and the system time";
             } else {
                 msg = "Boot delay in progress: Waiting " + delayInfo + " seconds before starting FPPD";
             }

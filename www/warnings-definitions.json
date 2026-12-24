@@ -103,7 +103,7 @@
         {
             "id": 12,
             "Title": "Boot Delay Active",
-            "HelpTxt": "Boot delay is in progress. FPPD will start automatically when the configured delay completes or valid system time is received.",
+            "HelpTxt": "Boot delay is in progress. FPPD will start automatically when the delay ends. On Auto, that is once the network is up and a short time check is done.",
             "HelpPageType": "",
             "WarningGroup": "FPPD_Warnings"
         },
