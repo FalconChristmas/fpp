@@ -935,6 +935,8 @@ function network_get_dns()
  *   }
  * }
  * ```
+ * @response 400 An address is not a dotted-quad IPv4 address
+ * @response 500 The DNS configuration file could not be written
  */
 function network_save_dns()
 {
@@ -950,22 +952,14 @@ function network_save_dns()
     $dns2 = isset($data['DNS2']) ? $data['DNS2'] : '';
     if (($dns1 !== '' && !network_is_valid_ipv4($dns1)) ||
         ($dns2 !== '' && !network_is_valid_ipv4($dns2))) {
-        return json(array("status" => "ERROR: invalid DNS address"));
+        http_response_code(400);
+        return json(array("status" => "ERROR: invalid DNS address", "message" => "Invalid DNS address"));
     }
 
-    $f = fopen($cfgFile, "w");
-    if ($f == false) {
-        return;
+    if (!network_write_file_atomically($cfgFile, sprintf("DNS1=\"%s\"\nDNS2=\"%s\"\n", $dns1, $dns2))) {
+        http_response_code(500);
+        return json(array("status" => "ERROR", "message" => "Unable to write the DNS configuration file"));
     }
-
-    fprintf(
-        $f,
-        "DNS1=\"%s\"\n" .
-        "DNS2=\"%s\"\n",
-        $dns1,
-        $dns2
-    );
-    fclose($f);
 
     //Trigger a JSON Configuration Backup
     GenerateBackupViaAPI('DNS Configuration was modified.');
@@ -1022,6 +1016,8 @@ function network_get_gateway()
  * ```json
  * {"status": "OK", "GATEWAY": "192.168.1.1"}
  * ```
+ * @response 400 The address is not a dotted-quad IPv4 address
+ * @response 500 The gateway configuration file could not be written
  */
 function network_save_gateway()
 {
@@ -1034,20 +1030,14 @@ function network_save_gateway()
     // Empty clears the gateway; anything else must be a dotted quad.
     $gateway = isset($data['GATEWAY']) ? $data['GATEWAY'] : '';
     if ($gateway !== '' && !network_is_valid_ipv4($gateway)) {
+        http_response_code(400);
         return json(array("status" => "ERROR", "message" => "Invalid gateway address"));
     }
 
-    $f = fopen($cfgFile, "w");
-    if ($f == false) {
-        return json(array("status" => "ERROR", "message" => "Unable to create gateway configuration file"));
+    if (!network_write_file_atomically($cfgFile, sprintf("GATEWAY=\"%s\"\n", $gateway))) {
+        http_response_code(500);
+        return json(array("status" => "ERROR", "message" => "Unable to write the gateway configuration file"));
     }
-
-    fprintf(
-        $f,
-        "GATEWAY=\"%s\"\n",
-        $gateway
-    );
-    fclose($f);
 
     //Trigger a JSON Configuration Backup
     GenerateBackupViaAPI('Global Gateway Configuration was modified.');

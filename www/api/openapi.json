@@ -4506,6 +4506,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "An address is not a dotted-quad IPv4 address"
+          },
+          "500": {
+            "description": "The DNS configuration file could not be written"
           }
         }
       }
@@ -4565,6 +4571,12 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "The address is not a dotted-quad IPv4 address"
+          },
+          "500": {
+            "description": "The gateway configuration file could not be written"
           }
         }
       }
