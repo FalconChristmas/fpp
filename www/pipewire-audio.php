@@ -1784,29 +1784,13 @@
                         url: 'api/pipewire/audio/groups/apply',
                         method: 'POST',
                         success: function (applyData) {
-                            ShowApplyProgress('Restarting FPPD...');
-
-                            // 5. Auto-restart FPPD
-                            $.ajax({
-                                url: 'api/system/fppd/restart',
-                                method: 'POST',
-                                success: function () {
-                                    ShowApplyProgress('Waiting for FPPD to come back online...');
-                                    WaitForFPPD(function () {
-                                        HideApplyProgress();
-                                        $.jGrowl('Audio configuration applied and FPPD restarted successfully', { themeState: 'highlight' });
-                                        setTimeout(function () { CheckPipeWireStatus(); }, 1000);
-                                    });
-                                },
-                                error: function () {
-                                    // Restart request may "fail" because fppd is shutting down
-                                    ShowApplyProgress('Waiting for FPPD to come back online...');
-                                    WaitForFPPD(function () {
-                                        HideApplyProgress();
-                                        $.jGrowl('Audio configuration applied and FPPD restarted', { themeState: 'highlight' });
-                                        setTimeout(function () { CheckPipeWireStatus(); }, 1000);
-                                    });
-                                }
+                            // The apply restarts FPPD itself, and the show with it, if it needs
+                            // to: another restart here would stop that again
+                            ShowApplyProgress('Waiting for FPPD to come back online...');
+                            WaitForFPPD(function () {
+                                HideApplyProgress();
+                                $.jGrowl((applyData && applyData.message) || 'Audio configuration applied', { themeState: 'highlight' });
+                                setTimeout(function () { CheckPipeWireStatus(); }, 1000);
                             });
                         },
                         error: function (xhr) {
