@@ -63,6 +63,27 @@ UnmountRemote() {
     fi
 }
 
+# What a restore copied needs a reboot.  copystorage.php asks for it as well, but
+# can be gone by then: a restart of php-fpm kills it.  The same markers as there.
+MarkRestore() {
+    local action markers="" plugins=""
+    for action in "${ACTIONS[@]}"; do
+        case $action in
+        Configuration|EEPROM) markers=1 ;;
+        Plugins) markers=1; plugins=1 ;;
+        esac
+    done
+    if [ -n "$markers" ]; then
+        touch /fpp_restored
+        (
+            . "$(dirname "$0")/common"
+            setSetting rebootFlag 1
+            setSetting BootActions settings
+            [ -z "$plugins" ] || setSetting pluginReinstallNeededAfterOS 1
+        )
+    fi
+}
+
 # However this ends: let go of the drives it had mounted.  ENDED is set where
 # it ends by itself; without it, it was killed, as a restart of php-fpm does.
 Cleanup() {
@@ -70,11 +91,15 @@ Cleanup() {
     if [ -z "$ENDED" ]; then
         # Whatever read the output may be gone
         exec > /dev/null 2>&1
+        [ -z "$RESTORING" ] || MarkRestore
     fi
     [ -z "$USB_MOUNTED" ] || UnmountUSB
     UnmountRemote
+    # Last, as it can take long: systemd kills what is left after a while.
+    [ -n "$ENDED" ] || [ -z "$RESTORING" ] || chown -R fpp:fpp -- /home/fpp/media
 }
 ENDED=""
+RESTORING=""
 USB_MOUNTED=""
 REMOTE_MOUNTED=""
 trap Cleanup EXIT
@@ -384,6 +409,8 @@ if [ "$DELETE" == "yes" ]; then
     EXTRA_ARGS="$EXTRA_ARGS --delete"
 fi
 
+ACTIONS=("$@")
+[ "$BASEDIRECTION" != "FROM" ] || RESTORING=1
 for action in "$@"; do
     echo " "
     echo "Copying $action.... Please wait!"
@@ -508,6 +535,7 @@ for action in "$@"; do
         OVERALL_RC=1
     esac
 done
+[ -z "$RESTORING" ] || MarkRestore
 
 if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
     UnmountUSB
