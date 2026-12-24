@@ -47,6 +47,19 @@ UnmountUSB() {
     rmdir -- /tmp/smnt 2>/dev/null || true
 }
 
+# Unmount the remote's storage device, if one was specified and so mounted.
+UnmountRemote() {
+    if [ "$RSTORAGE" != "" ] && [ "$RSTORAGE" != "none" ]; then
+        #Wait 4 seconds before requesting a unmount
+        sleep 4
+        REMOTE_UNMOUNT=$(curl -sS --max-time 60 -X POST -H "Content-Type:application/json" -- "$DEVICE/api/backups/devices/unmount/$RSTORAGE/remote_filecopy")
+        echo " "
+        echo -n  "Remote Host: $DEVICE reported..."
+        echo "$REMOTE_UNMOUNT" | grep -Po '"Message": *\K"[^"]*"' | sed 's|\\/|/|g'
+        echo " "
+    fi
+}
+
 DEVICE=$1
 DPATH=$2 # Folder For backups
 DIRECTION=$3
@@ -228,6 +241,10 @@ elif [ "$DIRECTION" == "FROMUSB" ]; then
         Refuse "Invalid source path: $DPATH" "It leads off the drive."
     fi
     SOURCE="$SOURCE_REAL"
+    if [ ! -d "$SOURCE" ]; then
+        UnmountUSB
+        Refuse "There is no folder \"$DPATH\" on $DEVICE to restore from."
+    fi
 elif [ "$DIRECTION" == "TOLOCAL" ]; then
     SOURCE=/home/fpp/media
     DEST="/home/fpp/media/backups/$DPATH"
@@ -248,6 +265,9 @@ elif [ "$DIRECTION" == "FROMLOCAL" ]; then
         Refuse "Invalid source path: $DPATH"
     fi
     SOURCE="$SOURCE_REAL"
+    if [ ! -d "$SOURCE" ]; then
+        Refuse "There is no folder \"$DPATH\" in this player's backups to restore from."
+    fi
     DEST=/home/fpp/media
 elif [ "$DIRECTION" == "TOREMOTE" ]; then
     SOURCE=/home/fpp/media
@@ -297,6 +317,13 @@ elif [ "$DIRECTION" == "FROMREMOTE" ]; then
         SOURCE="${DEVICE}::remote_filecopy/$DPATH"
     fi
 
+    # A folder that isn't there lists nothing, and rsync ends with 23. The
+    # copies would too, but 23 from them can also be a restore that got partway.
+    LISTING=$(rsync $CONTIMEOUT --timeout=60 --list-only -- "$SOURCE"/); rc=$?
+    if [ $rc -eq 23 ] && [ -z "$LISTING" ]; then
+        UnmountRemote
+        Refuse "There is no folder \"$DPATH\" on $DEVICE to restore from."
+    fi
 fi
 
 EXTRA_ARGS="-av --progress --info=name0 --human-readable --modify-window=1 $CONTIMEOUT $EXTRA_ARGS"
@@ -439,17 +466,7 @@ if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
 fi
 
 if [ "$DIRECTION" == "TOREMOTE" -o "$DIRECTION" == "FROMREMOTE" ]; then
-    if [ "$RSTORAGE" != "" ]  && [ "$RSTORAGE" != "none" ]
-        then
-          #Wait 4 seconds before requesting a unmount
-          sleep 4
-          #Unmount the specified device from the remote location if going to or from remote host and a device has been specified
-          REMOTE_UNMOUNT=$(curl -sS --max-time 60 -X POST -H "Content-Type:application/json" -- "$DEVICE/api/backups/devices/unmount/$RSTORAGE/remote_filecopy")
-          echo " "
-          echo -n  "Remote Host: $DEVICE reported..."
-          echo "$REMOTE_UNMOUNT" | grep -Po '"Message": *\K"[^"]*"' | sed 's|\\/|/|g'
-          echo " "
-    fi
+    UnmountRemote
 fi
 
 if [ "$BASEDIRECTION" = "FROM" ]; then
