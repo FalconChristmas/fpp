@@ -3730,7 +3730,8 @@ function GetRoutingMatrix()
 
 /////////////////////////////////////////////////////////////////////////////
 // POST /api/pipewire/audio/routing
-// Save routing matrix (per-path volume, mute, connections)
+// Save routing matrix (per-path volume, mute, connections).  A path that is not
+// in the body is left as it was.
 // Body: { "routes": [{ "inputGroupId": 1, "outputGroupId": 2, "connected": true, "volume": 80, "mute": false }] }
 function SaveRoutingMatrix()
 {
@@ -3762,8 +3763,16 @@ function SaveRoutingMatrix()
         $routesByIg[$igId][] = $route;
     }
 
+    // Routes to an output group that the request doesn't name are kept: the page
+    // shows, and sends, only the groups that are on.  A deleted group's go.
+    $groupIds = array();
+    $audioData = json_decode((string) @file_get_contents($settings['mediaDirectory'] . "/config/pipewire-audio-groups.json"), true);
+    foreach (isset($audioData['groups']) && is_array($audioData['groups']) ? $audioData['groups'] : array() as $og) {
+        $groupIds[] = isset($og['id']) ? intval($og['id']) : 0;
+    }
+
     // Update each input group's outputs and routing
-    $saved = pw_update_json_file($configFile, function (&$data) use ($routesByIg) {
+    $saved = pw_update_json_file($configFile, function (&$data) use ($routesByIg, $groupIds) {
         if (!is_array($data) || !isset($data['inputGroups']) || !is_array($data['inputGroups'])) {
             return false;
         }
@@ -3772,8 +3781,12 @@ function SaveRoutingMatrix()
             if (!isset($routesByIg[$igId]))
                 continue;
 
-            $outputs = array();
-            $routing = array();
+            $sent = array_map(function ($route) {
+                return intval($route['outputGroupId']);
+            }, $routesByIg[$igId]);
+            $kept = array_diff($groupIds, $sent);
+            $outputs = array_values(array_intersect(array_map('intval', isset($ig['outputs']) ? (array) $ig['outputs'] : array()), $kept));
+            $routing = array_intersect_key(isset($ig['routing']) ? (array) $ig['routing'] : array(), array_flip($kept));
             foreach ($routesByIg[$igId] as $route) {
                 $ogId = intval($route['outputGroupId']);
                 $connected = isset($route['connected']) && $route['connected'];
