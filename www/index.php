@@ -615,7 +615,7 @@
                                                 <span class="playerControlButton-text">Play</span>
                                             </button>
                                             <button id="btnPause" type="button"
-                                                class="btn btn-rounded btn-pleasant disableButtons"
+                                                class="btn btn-rounded text-bg-info text-white border-info disableButtons"
                                                 onClick="this.blur();TogglePlaylistPause();">
                                                 <i class='fas fa-fw fa-pause'></i>
                                                 <span class="playerControlButton-text">Pause</span>
