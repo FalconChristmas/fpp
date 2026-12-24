@@ -5325,9 +5325,7 @@ function SetUniverseCount (input) {
 		var size = Number(
 			document.getElementById('txtSize[' + selectIndex + ']').value
 		);
-		var ucount = Number(
-			document.getElementById('numUniverseCount[' + selectIndex + ']').value
-		);
+		var ucount = universeRowCount(selectIndex);
 		var startAddress = Number(
 			document.getElementById('txtStartAddress[' + selectIndex + ']').value
 		);
@@ -5398,6 +5396,17 @@ function SetUniverseCount (input) {
 // on the list cannot drift apart.
 function isFlatUniverseType (type) {
 	return type == 4 || type == 5 || type == 8;
+}
+
+// How many universes row idx covers. The count box of a flat type is hidden,
+// but may still hold a count from when the row had another type.
+function universeRowCount (idx) {
+	if (
+		isFlatUniverseType(document.getElementById('universeType[' + idx + ']').value)
+	) {
+		return 1;
+	}
+	return Number(document.getElementById('numUniverseCount[' + idx + ']').value);
 }
 
 function IPOutputTypeChanged (item, input) {
@@ -5498,11 +5507,16 @@ function IPOutputTypeChanged (item, input) {
 		.find('input.txtUniverse, input.numUniverseCount')
 		.prop('disabled', isFlatUniverseType(type));
 	row.find('input.txtPriority, input.txtSyncUniverse').prop('disabled', type > 1);
+
+	// The type decides whether the universe count applies, and caps the size
+	updateUniverseEndChannel(row);
 }
 
 function updateUniverseEndChannel (row) {
 	var startChannel = parseInt($(row).find('input.txtStartAddress').val());
-	var count = parseInt($(row).find('input.numUniverseCount').val());
+	var count = isFlatUniverseType($(row).find('select.universeType').val())
+		? 1
+		: parseInt($(row).find('input.numUniverseCount').val());
 	var size = parseInt($(row).find('input.txtSize').val());
 	var end = startChannel + count * size - 1;
 
@@ -5968,9 +5982,7 @@ function CloneUniverses (cloneNumber) {
 	var size = Number(
 		document.getElementById('txtSize[' + selectIndex + ']').value
 	);
-	var uCount = Number(
-		document.getElementById('numUniverseCount[' + selectIndex + ']').value
-	);
+	var uCount = universeRowCount(selectIndex);
 	var universe =
 		Number(document.getElementById('txtUniverse[' + selectIndex + ']').value) +
 		uCount;
