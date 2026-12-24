@@ -262,14 +262,8 @@ if ($areaRestore) {
 }
 
 // $direction is the validated enum from above (re-reading raw $_GET here
-// would fatal inside stripos on array input); $flags recoerced the same way.
-$flags = $getStr('flags');
+// would fatal inside stripos on array input).
 $isRestore = stripos($direction, 'FROM') === 0;
-// From the flags the script ran with: a settings-area restore staged instead
-// ("Stage"), and doRestore() sets these markers itself when it restores.
-$hasConfig = in_array('Configuration', (array) $flagWords, true);
-$hasPlugins = stripos($flags, 'Plugins') !== false;
-$hasEeprom = stripos($flags, 'EEPROM') !== false;
 
 // Restoring "Configuration", "Plugins", or "EEPROM" can bring in state from
 // a box that doesn't match what's actually installed/running here --
@@ -281,6 +275,8 @@ $hasEeprom = stripos($flags, 'EEPROM') !== false;
 // reflash already uses: handleBootActions() and checkInstallPackages()
 // (FPPINIT_Config.cpp) already run every boot and no-op unless triggered, so
 // this needs no new C++ -- just the same signal a reflash already produces.
+// The script sets it (MarkRestore), for the items it restored; a settings-area
+// restore staged instead ("Stage"), and doRestore() sets it when it restores.
 // EEPROM restores don't strictly need BootActions/checkInstallPackages
 // (cape hardware config, not packages/services), but setting them anyway
 // costs nothing beyond a no-op boot pass, and it matches backup.php's
@@ -300,14 +296,6 @@ $hasEeprom = stripos($flags, 'EEPROM') !== false;
 // never ran here and any native ones were built there: ask for a reinstall,
 // as a reflash does.
 $nothingCopied = in_array($backupRc, array(90, 91));
-if ($isRestore && !$nothingCopied && ($hasConfig || $hasPlugins || $hasEeprom)) {
-    WriteSettingToFile('rebootFlag', '1');
-    WriteSettingToFile('BootActions', 'settings');
-    exec('sudo touch /fpp_restored');
-}
-if ($isRestore && !$nothingCopied && $hasPlugins) {
-    WriteSettingToFile('pluginReinstallNeededAfterOS', '1');
-}
 
 // fppd keeps the schedule it loaded: without this it ran the old one until the
 // reboot a Configuration restore asks for.  Command presets reload themselves

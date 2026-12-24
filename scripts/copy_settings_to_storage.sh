@@ -19,7 +19,11 @@ PrintBanner() {
         echo "This output is also saved in logs/fppd.log."
     else
         echo "BACKUP COMPLETE"
-        echo "All selected items have been successfully copied."
+        if [ -n "$SKIPPED" ]; then
+            echo "The selected items that the backup has have been successfully copied."
+        else
+            echo "All selected items have been successfully copied."
+        fi
     fi
     echo "You may now close this window."
     echo "Safe to remove storage device if applicable."
@@ -63,8 +67,8 @@ UnmountRemote() {
     fi
 }
 
-# What a restore copied needs a reboot.  copystorage.php asks for it as well, but
-# can be gone by then: a restart of php-fpm kills it.  The same markers as there.
+# What a restore copied needs a reboot.  Asked for here and not by copystorage.php,
+# which can be gone by then: a restart of php-fpm kills it.  See there for why.
 MarkRestore() {
     local action markers="" plugins=""
     for action in "${ACTIONS[@]}"; do
@@ -400,20 +404,26 @@ elif [ "$DIRECTION" == "FROMREMOTE" ]; then
 fi
 
 # Whether the backup in $1 (its files and folders, two levels down, one a line)
-# has the item $2.  In any case, as a FAT drive takes them.  An item it does not
-# know is taken as there, and so is any name that is not known to be no part of
-# a backup: a wrong "no" would refuse a good one.
+# has the item $2.  All, Configuration and Plugins copy a filtered folder, so any
+# folder would do for rsync, and with Delete extras it then deletes the item here:
+# they need a name that such a backup does have, in the case the filters have it.
+# The others are found in any case on a FAT drive.
 BackupHas() {
-    local name junk='^$|^\.$|^(lost\+found|System Volume Information|\$RECYCLE\.BIN|FOUND\.[0-9]+|\.Trash[^/]*|\.Spotlight-V100|\.fseventsd|\._[^/]*|\.DS_Store)(/|$)'
+    local name
     case $2 in
     All)
-        grep -qviE "$junk|^backups(/|\$)" <<< "$1" ;;
+        # Delete extras would take the settings here for ones it lacks
+        if [ "$DELETE" = "yes" ]; then
+            BackupHas "$1" Configuration
+        else
+            grep -qiE '^(settings|channelmemorymaps|config|playlists|scripts|plugin[^/]*|images|events|effects|music|sequences|videos)$' <<< "$1"
+        fi ;;
     Configuration)
-        # Without what its rsync below leaves out, and the config/ that holds only that
-        grep -viE "$junk|^(music|sequences|videos|effects|events|logs|scripts|plugin[^/]*|playlists|images|cache|backups|crashes|upload|tmp|fpp-info\.json)(/|\$)" <<< "$1" |
-            grep -qviE '^config(/(\.|plugin.*|backups|cape-eeprom\.bin))?$' ;;
+        # config/ can be there for only what the Configuration rsync leaves out
+        grep -qx 'settings' <<< "$1" ||
+            grep -E '^config/' <<< "$1" | grep -qvE '^config/(\.|plugin|backups$|cape-eeprom\.bin$)' ;;
     Plugins)
-        grep -qiE '^plugin|^config/plugin\.' <<< "$1" ;;
+        grep -qE '^plugin|^config/plugin\.' <<< "$1" ;;
     EEPROM)
         grep -qix 'config/cape-eeprom\.bin' <<< "$1" ;;
     JsonBackups)
@@ -441,9 +451,11 @@ if [ "$BASEDIRECTION" = "FROM" ]; then
         # One that ended with an error, or is in a form this does not know, may
         # lack some: leave it to the copies
         if [ $rc -eq 0 ] && grep -qx '\.' <<< "$CONTENTS"; then CONTENTS_KNOWN=1; fi
-        if grep -qix config <<< "$CONTENTS"; then
-            CONFIG_LISTING=$(rsync $CONTIMEOUT --timeout=60 --list-only -- "$SOURCE"/config/) || CONTENTS_KNOWN=""
-            CONTENTS="$CONTENTS"$'\n'"$(ListedNames <<< "$CONFIG_LISTING" | sed 's|^|config/|')"
+        # Under the name it has there, which a FAT drive can have as Config
+        CONFIG=$(grep -ixm1 config <<< "$CONTENTS")
+        if [ -n "$CONFIG" ]; then
+            CONFIG_LISTING=$(rsync $CONTIMEOUT --timeout=60 --list-only -- "$SOURCE/$CONFIG"/) || CONTENTS_KNOWN=""
+            CONTENTS="$CONTENTS"$'\n'"$(ListedNames <<< "$CONFIG_LISTING" | sed "s|^|$CONFIG/|")"
         fi
     else
         CONTENTS_KNOWN=1
@@ -457,6 +469,10 @@ if [ "$BASEDIRECTION" = "FROM" ]; then
     if [ -z "$FOUND" ]; then
         [ -z "$USB_MOUNTED" ] || UnmountUSB
         UnmountRemote
+        if [ "$DELETE" = "yes" ] && [[ " $* " == *" All "* ]]; then
+            Refuse "The folder \"$DPATH\" has no settings, and Delete extras would delete those here, so nothing was restored." \
+                "Check the folder, or choose other items, or leave out Delete extras."
+        fi
         Refuse "The folder \"$DPATH\" has none of the chosen items, so nothing was restored." \
             "Check the folder, or choose other items."
     fi
@@ -472,19 +488,25 @@ if [ "$DELETE" == "yes" ]; then
     EXTRA_ARGS="$EXTRA_ARGS --delete"
 fi
 
-ACTIONS=("$@")
+ACTIONS=()
+SKIPPED=""
 [ "$BASEDIRECTION" != "FROM" ] || RESTORING=1
 for action in "$@"; do
-    # These copy a filtered folder: with none of it there, Delete extras would
-    # delete all of it here.  (Of the others, rsync says there is no folder.)
+    # See BackupHas.  Of the others, rsync says there is no folder.
     case $action in
     All|Configuration|Plugins)
         if [ -n "$CONTENTS_KNOWN" ] && ! BackupHas "$CONTENTS" "$action"; then
             echo " "
-            echo "The backup has no $action, so there is nothing to restore for it."
+            if [ "$action" = "All" ]; then
+                echo "The backup has no settings, and Delete extras would delete those here, so All was not restored."
+            else
+                echo "The backup has no $action, so there is nothing to restore for it."
+            fi
+            SKIPPED=1
             continue
         fi ;;
     esac
+    ACTIONS+=("$action")
     echo " "
     echo "Copying $action.... Please wait!"
 
