@@ -282,14 +282,15 @@ $hasEeprom = stripos($flags, 'EEPROM') !== false;
 //
 // Not gated on $backupRc === 0: a partial/failed copy still needs whatever
 // DID land reconciled, same reasoning as backup.php's $restore_done-only gate.
-// The one exception is rc 90 (RC_REMOTE_MOUNT_FAILED in the script), returned
-// when the remote host couldn't mount its device and nothing was copied.
+// The exceptions are rc 90 (RC_REMOTE_MOUNT_FAILED in the script), returned
+// when the remote host couldn't mount its device, and 91 (RC_REFUSED), when the
+// script refused the run: nothing was copied.
 //
 // /fpp_restored, not the reflash's /fppos_upgraded (see backup.php).  The
 // plugins themselves were installed on another box, so their fpp_install.sh
 // never ran here and any native ones were built there: ask for a reinstall,
 // as a reflash does.
-$nothingCopied = ($backupRc == 90);
+$nothingCopied = in_array($backupRc, array(90, 91));
 if ($isRestore && !$nothingCopied && ($hasConfig || $hasPlugins || $hasEeprom)) {
     WriteSettingToFile('rebootFlag', '1');
     WriteSettingToFile('BootActions', 'settings');

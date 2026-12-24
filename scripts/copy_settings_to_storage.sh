@@ -1,5 +1,9 @@
 #!/bin/bash
 
+# Exit code for "refused before anything was copied"; copystorage.php skips the
+# restore markers on it, as on RC_REMOTE_MOUNT_FAILED below. Not one rsync uses.
+RC_REFUSED=91
+
 # The end banner.  copystorage.php prints it with --banner <rc> after a
 # settings-area restore (Stage), which goes on after this script has ended.
 PrintBanner() {
@@ -7,7 +11,11 @@ PrintBanner() {
     echo "========================================="
     if [ "$1" -ne 0 ]; then
         echo "BACKUP FAILED (rc=$1)"
-        echo "One or more items failed to copy - see errors above."
+        if [ "$1" -eq "$RC_REFUSED" ]; then
+            echo "Nothing was copied - see the error above."
+        else
+            echo "One or more items failed to copy - see errors above."
+        fi
         echo "This output is also saved in logs/fppd.log."
     else
         echo "BACKUP COMPLETE"
@@ -24,6 +32,21 @@ if [ "$1" = "--banner" ]; then
     exit 0
 fi
 
+# Stop before anything is copied, saying why: one line for each argument.
+Refuse() {
+    printf '%s\n' "$@" >&2
+    PrintBanner $RC_REFUSED
+    exit $RC_REFUSED
+}
+
+UnmountUSB() {
+    # Non-breaking cleanup: umount may race as busy when multiple USB jobs or
+    # file manager still holds /tmp/smnt; suppress noisy rmdir failure and try
+    # lazy unmount as fallback. Does not affect OVERALL_RC (backup success).
+    umount -- /tmp/smnt 2>/dev/null || umount -l -- /tmp/smnt 2>/dev/null || true
+    rmdir -- /tmp/smnt 2>/dev/null || true
+}
+
 DEVICE=$1
 DPATH=$2 # Folder For backups
 DIRECTION=$3
@@ -34,8 +57,7 @@ shift 6
 
 # Validate DIRECTION — strict enum to prevent injection of shell flags.
 if ! [[ "$DIRECTION" =~ ^(TOUSB|FROMUSB|TOLOCAL|FROMLOCAL|TOREMOTE|FROMREMOTE)$ ]]; then
-    echo "Invalid direction: $DIRECTION" >&2
-    exit 1
+    Refuse "Invalid direction: $DIRECTION"
 fi
 # Validate COMPRESS/DELETE — only yes/no.
 if ! [[ "$COMPRESS" =~ ^(yes|no)$ ]]; then COMPRESS="no"; fi
@@ -45,11 +67,9 @@ if ! [[ "$DELETE" =~ ^(yes|no)$ ]]; then DELETE="no"; fi
 # the only check on it; USB and local also use realpath below.
 # Empty DPATH is allowed (means root of USB/backups).
 if [[ "$DPATH" == *".."* ]] || ! [[ "$DPATH" =~ ^[A-Za-z0-9._/-]*$ ]]; then
-    echo "Invalid path: $DPATH" >&2
-    echo "A backup folder name can only have the letters A-Z and a-z, digits, and . _ - / in it (no spaces, and no \"..\")." >&2
-    echo "Rename the folder, or use another name, and try again." >&2
-    PrintBanner 1
-    exit 1
+    Refuse "Invalid path: $DPATH" \
+        "A backup folder name can only have the letters A-Z and a-z, digits, and . _ - / in it (no spaces, and no \"..\")." \
+        "Rename the folder, or use another name, and try again."
 fi
 # Validate DEVICE and RSTORAGE per direction.
 # For USB directions DEVICE is a block device (sda1, mmcblk0p1, nvme0n1p1); for REMOTE it's IP/hostname.
@@ -57,17 +77,14 @@ is_block_device() { [[ "$1" =~ ^(sd[a-z][0-9]+|mmcblk[0-9]+p[0-9]+|nvme[0-9]+n[0
 is_host() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$1" =~ ^[0-9a-fA-F:]+$ ]]; }
 if [[ "$DIRECTION" == "TOUSB" || "$DIRECTION" == "FROMUSB" ]]; then
     if ! is_block_device "$DEVICE"; then
-        echo "Invalid device: $DEVICE" >&2
-        exit 1
+        Refuse "Invalid device: $DEVICE"
     fi
 elif [[ "$DIRECTION" == "TOREMOTE" || "$DIRECTION" == "FROMREMOTE" ]]; then
     if ! is_host "$DEVICE"; then
-        echo "Invalid remote host: $DEVICE" >&2
-        exit 1
+        Refuse "Invalid remote host: $DEVICE"
     fi
     if [[ -n "$RSTORAGE" && "$RSTORAGE" != "none" ]] && ! is_block_device "$RSTORAGE"; then
-        echo "Invalid remote storage: $RSTORAGE" >&2
-        exit 1
+        Refuse "Invalid remote storage: $RSTORAGE"
     fi
 fi
 # TOLOCAL/FROMLOCAL use DPATH only, DEVICE is ignored — no check needed.
@@ -147,9 +164,8 @@ if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
     # mountpoint not active), abort before rsync fills local /tmp (tmpfs) and
     # causes rc=23 "No space left" / stranded files.
     if ! mountpoint -q /tmp/smnt 2>/dev/null; then
-        echo "ERROR: Failed to mount /dev/$DEVICE to /tmp/smnt (FSTYPE=$FSTYPE)" >&2
         rmdir -- /tmp/smnt 2>/dev/null || true
-        exit 1
+        Refuse "ERROR: Failed to mount /dev/$DEVICE to /tmp/smnt (FSTYPE=$FSTYPE)"
     fi
 fi
 
@@ -158,9 +174,9 @@ if [ "$DIRECTION" == "TOUSB" ]; then
     DEST="/tmp/smnt/$DPATH"
     # Containment: ensure DEST stays under /tmp/smnt
     DEST_REAL=$(realpath -m -- "$DEST")
-    if [[ "$DEST_REAL" != /tmp/smnt* ]]; then
-        echo "Invalid destination path: $DPATH" >&2
-        exit 1
+    if [[ "$DEST_REAL" != /tmp/smnt && "$DEST_REAL" != /tmp/smnt/* ]]; then
+        UnmountUSB
+        Refuse "Invalid destination path: $DPATH" "It leads off the drive."
     fi
     DEST="$DEST_REAL"
     mkdir -p -- "$DEST"
@@ -168,9 +184,9 @@ elif [ "$DIRECTION" == "FROMUSB" ]; then
     DEST=/home/fpp/media
     SOURCE="/tmp/smnt/$DPATH"
     SOURCE_REAL=$(realpath -m -- "$SOURCE")
-    if [[ "$SOURCE_REAL" != /tmp/smnt* ]]; then
-        echo "Invalid source path: $DPATH" >&2
-        exit 1
+    if [[ "$SOURCE_REAL" != /tmp/smnt && "$SOURCE_REAL" != /tmp/smnt/* ]]; then
+        UnmountUSB
+        Refuse "Invalid source path: $DPATH" "It leads off the drive."
     fi
     SOURCE="$SOURCE_REAL"
 elif [ "$DIRECTION" == "TOLOCAL" ]; then
@@ -181,8 +197,7 @@ elif [ "$DIRECTION" == "TOLOCAL" ]; then
     # that is a link resolves elsewhere, and every path was refused.
     BACKUPS_REAL=$(realpath -m -- /home/fpp/media/backups)
     if [[ "$DEST_REAL" != "$BACKUPS_REAL" && "$DEST_REAL" != "$BACKUPS_REAL"/* ]]; then
-        echo "Invalid destination path: $DPATH" >&2
-        exit 1
+        Refuse "Invalid destination path: $DPATH"
     fi
     DEST="$DEST_REAL"
     mkdir -p -- "$DEST"
@@ -191,8 +206,7 @@ elif [ "$DIRECTION" == "FROMLOCAL" ]; then
     SOURCE_REAL=$(realpath -m -- "$SOURCE")
     BACKUPS_REAL=$(realpath -m -- /home/fpp/media/backups)
     if [[ "$SOURCE_REAL" != "$BACKUPS_REAL" && "$SOURCE_REAL" != "$BACKUPS_REAL"/* ]]; then
-        echo "Invalid source path: $DPATH" >&2
-        exit 1
+        Refuse "Invalid source path: $DPATH"
     fi
     SOURCE="$SOURCE_REAL"
     DEST=/home/fpp/media
@@ -384,11 +398,7 @@ for action in "$@"; do
 done
 
 if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
-    # Non-breaking cleanup: umount may race as busy when multiple USB jobs or
-    # file manager still holds /tmp/smnt; suppress noisy rmdir failure and try
-    # lazy unmount as fallback. Does not affect OVERALL_RC (backup success).
-    umount -- /tmp/smnt 2>/dev/null || umount -l -- /tmp/smnt 2>/dev/null || true
-    rmdir -- /tmp/smnt 2>/dev/null || true
+    UnmountUSB
 fi
 
 if [ "$DIRECTION" == "TOREMOTE" -o "$DIRECTION" == "FROMREMOTE" ]; then
