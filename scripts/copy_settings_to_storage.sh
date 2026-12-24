@@ -169,23 +169,28 @@ MakeRemoteFolders() {
     rm -rf -- /home/fpp/media/tmp/backups
 }
 
+# Stop if rsync's exit code in $1 says the remote's daemon can't be used.
+CheckRemoteRsync() {
+    case $1 in
+    10|30|35)
+        # The connection failed or timed out
+        Refuse "Could not reach rsync on $DEVICE." \
+            "Check that the other player is on, and that rsync is enabled there under FPP Settings -> Services."
+        ;;
+    5)
+        # The daemon said no: "hosts allow", "max connections" or a missing
+        # module in its rsyncd.conf
+        Refuse "rsync on $DEVICE refused the connection." \
+            "It may be busy with other copies, or not allow this one. rsync's own message is above."
+        ;;
+    esac
+}
+
 # Ask the remote's rsync daemon for its media folder first. If that fails,
 # nothing can be copied: say so once, not after a wait for each item.
 if [[ "$DIRECTION" == *REMOTE ]]; then
     echo "Connecting to $DEVICE..."
-    rsync $CONTIMEOUT --timeout=60 -- "${DEVICE}::media/" > /dev/null; rc=$?
-    case $rc in
-    10|30|35)
-        # The connection failed or timed out
-        Refuse "Could not reach rsync on $DEVICE." \
-            "Check that it is on, and that rsync is enabled there under FPP Settings -> Services."
-        ;;
-    5)
-        # The daemon said no: "hosts allow" or "max connections" in its rsyncd.conf
-        Refuse "rsync on $DEVICE refused the connection." \
-            "It may be busy with other copies, or not allow this player's address."
-        ;;
-    esac
+    rsync $CONTIMEOUT --timeout=60 -- "${DEVICE}::media/" > /dev/null; CheckRemoteRsync $?
 fi
 
 if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
@@ -334,12 +339,17 @@ elif [ "$DIRECTION" == "FROMREMOTE" ]; then
         SOURCE="${DEVICE}::remote_filecopy/$DPATH"
     fi
 
-    # A folder that isn't there lists nothing, and rsync ends with 23. The
-    # copies would too, but 23 from them can also be a restore that got partway.
+    # If the folder can't be listed, nothing can be copied. The copies would fail
+    # too, but with codes that a restore that got partway can also end with.
     LISTING=$(rsync $CONTIMEOUT --timeout=60 --list-only -- "$SOURCE"/); rc=$?
-    if [ $rc -eq 23 ] && [ -z "$LISTING" ]; then
+    if [ $rc -ne 0 ] && [ -z "$LISTING" ]; then
         UnmountRemote
-        Refuse "There is no folder \"$DPATH\" on $DEVICE to restore from."
+        CheckRemoteRsync $rc
+        WHERE="$DEVICE"
+        if [ "$RSTORAGE" != "" ] && [ "$RSTORAGE" != "none" ]; then
+            WHERE="the drive $RSTORAGE of $DEVICE"
+        fi
+        Refuse "There is no folder \"$DPATH\" that can be read on $WHERE."
     fi
 fi
 
