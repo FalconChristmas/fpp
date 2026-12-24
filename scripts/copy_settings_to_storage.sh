@@ -62,13 +62,22 @@ fi
 # Validate COMPRESS/DELETE — only yes/no.
 if ! [[ "$COMPRESS" =~ ^(yes|no)$ ]]; then COMPRESS="no"; fi
 if ! [[ "$DELETE" =~ ^(yes|no)$ ]]; then DELETE="no"; fi
-# Validate DPATH — only letters, digits and . _ / - , and no "..". (In a UTF-8
-# locale the ranges take accented letters too.) For the remote directions this is
-# the only check on it; USB and local also use realpath below.
+# Validate DPATH — only letters, digits, spaces and . _ / - & ' ( ) + , # , and no
+# "..". (In a UTF-8 locale the ranges take accented letters too.) For the remote
+# directions this is the only check on it; USB and local also use realpath below.
+# Not * ? [ ] or a backslash: the remote's rsync daemon expands wildcards.
 # Empty DPATH is allowed (means root of USB/backups).
-if [[ "$DPATH" == *".."* ]] || ! [[ "$DPATH" =~ ^[A-Za-z0-9._/-]*$ ]]; then
+DPATH_OK="^[A-Za-z0-9 ._/&'()+,#-]*\$"
+if [[ "$DPATH" == *".."* ]] || ! [[ "$DPATH" =~ $DPATH_OK ]]; then
     Refuse "Invalid path: $DPATH" \
-        "A backup folder name can only have the letters A-Z and a-z, digits, and . _ - / in it (no spaces, and no \"..\")." \
+        "A backup folder name can only have the letters A-Z and a-z, digits, spaces, and . _ - / & ' ( ) + , # in it (and no \"..\")." \
+        "Rename the folder, or use another name, and try again."
+fi
+# rsync takes " media/" in a remote path as the start of a second one (the name
+# of the daemon's module): an older rsync would copy other files than the backup.
+if [[ "$DIRECTION" == *REMOTE && ( "$DPATH/" == *" media/"* || "$DPATH/" == *" remote_filecopy/"* ) ]]; then
+    Refuse "Invalid path: $DPATH" \
+        "For a copy to or from another player, no folder name can end in \" media\" or \" remote_filecopy\"." \
         "Rename the folder, or use another name, and try again."
 fi
 # Validate DEVICE and RSTORAGE per direction.

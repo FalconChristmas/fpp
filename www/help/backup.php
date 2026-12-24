@@ -34,7 +34,7 @@
 <h4>File Copy Backup/Restore (bottom section)</h4>
 <ul>
     <li><b>Direction</b> — <b>FROM FPP</b> (backup files to this browser/computer) vs <b>TO FPP</b> (restore files to this FPP) — the title text swaps between “FPP File Copy Backup” and “FPP File Copy Restore” accordingly.</li>
-    <li><b>Backup Path</b> — The folder the files are copied to or restored from. Its name can only have the letters A-Z and a-z, digits, and <code>. _ - /</code> in it: no spaces, <code>&amp;</code> or apostrophes. <code>{DATE}</code> in a backup's path becomes the date and time. A folder named otherwise may be listed for a restore, but is refused: rename the folder first.</li>
+    <li><b>Backup Path</b> — The folder the files are copied to or restored from. Its name can only have the letters A-Z and a-z, digits, spaces, and <code>. _ - / &amp; ' ( ) + , #</code> in it, and for a copy to or from another player it can't end in a space and <code>media</code>, as <code>My media</code> does. <code>{DATE}</code> in a backup's path becomes the date and time. A folder named otherwise may be listed for a restore, but is refused: rename the folder first.</li>
     <li><b>File groups</b> — Checkboxes for raw file areas: Sequences, Media, Effects, Scripts, etc. Copies the actual files, not JSON config.
         <ul>
             <li><b>Configuration</b> — The settings file and everything in <code>config/</code> that no other box covers, network settings, passwords and the schedule included. Not crash reports, uploads or <code>tmp/</code>.</li>
