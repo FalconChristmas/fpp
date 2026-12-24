@@ -4346,7 +4346,7 @@
           "models"
         ],
         "summary": "models",
-        "description": "Replace the overlay model definitions (writes config/model-overlays.json) and flag fppd for restart.",
+        "description": "Replace the overlay model definitions (writes config/model-overlays.json) and load them. Changed and new models are live when it answers; fppd is flagged for restart only when autoCreate changed.",
         "responses": {
           "200": {
             "description": "Model overlay configuration saved."
@@ -6665,6 +6665,12 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Playlist does not exist"
+          },
+          "500": {
+            "description": "Playlist could not be deleted"
           }
         }
       },
@@ -10046,7 +10052,10 @@
         "deprecated": true,
         "responses": {
           "200": {
-            "description": "Reboot initiated",
+            "description": "Reboot initiated"
+          },
+          "400": {
+            "description": "Not on macOS, where FPP is an app and doesn't own the computer",
             "content": {
               "application/json": {
                 "schema": {
@@ -10068,7 +10077,10 @@
         "description": "Reboots the operating system.",
         "responses": {
           "200": {
-            "description": "Reboot initiated",
+            "description": "Reboot initiated"
+          },
+          "400": {
+            "description": "Not on macOS, where FPP is an app and doesn't own the computer",
             "content": {
               "application/json": {
                 "schema": {
@@ -10131,7 +10143,10 @@
         "deprecated": true,
         "responses": {
           "200": {
-            "description": "Shutdown initiated",
+            "description": "Shutdown initiated"
+          },
+          "400": {
+            "description": "Not on macOS, where FPP is an app and doesn't own the computer",
             "content": {
               "application/json": {
                 "schema": {
@@ -10153,7 +10168,10 @@
         "description": "Executes a clean shutdown of the operating system.",
         "responses": {
           "200": {
-            "description": "Shutdown initiated",
+            "description": "Shutdown initiated"
+          },
+          "400": {
+            "description": "Not on macOS, where FPP is an app and doesn't own the computer",
             "content": {
               "application/json": {
                 "schema": {
