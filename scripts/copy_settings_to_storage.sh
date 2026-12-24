@@ -40,14 +40,15 @@ fi
 # Validate COMPRESS/DELETE — only yes/no.
 if ! [[ "$COMPRESS" =~ ^(yes|no)$ ]]; then COMPRESS="no"; fi
 if ! [[ "$DELETE" =~ ^(yes|no)$ ]]; then DELETE="no"; fi
-# Validate DPATH — only allow safe backup folder names (no "..", no shell metachars).
+# Validate DPATH — only letters, digits and . _ / - , and no "..". (In a UTF-8
+# locale the ranges take accented letters too.) For the remote directions this is
+# the only check on it; USB and local also use realpath below.
 # Empty DPATH is allowed (means root of USB/backups).
-if [[ "$DPATH" == *".."* ]] || [[ "$DPATH" == *";"* ]] || [[ "$DPATH" == *"&"* ]] || [[ "$DPATH" == *"|"* ]] || [[ "$DPATH" == *"\`"* ]] || [[ "$DPATH" == *'$'* ]]; then
+if [[ "$DPATH" == *".."* ]] || ! [[ "$DPATH" =~ ^[A-Za-z0-9._/-]*$ ]]; then
     echo "Invalid path: $DPATH" >&2
-    exit 1
-fi
-if [[ -n "$DPATH" ]] && ! [[ "$DPATH" =~ ^[A-Za-z0-9._/-]*$ ]]; then
-    echo "Invalid path: $DPATH" >&2
+    echo "A backup folder name can only have the letters A-Z and a-z, digits, and . _ - / in it (no spaces, and no \"..\")." >&2
+    echo "Rename the folder, or use another name, and try again." >&2
+    PrintBanner 1
     exit 1
 fi
 # Validate DEVICE and RSTORAGE per direction.
