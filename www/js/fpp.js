@@ -6781,6 +6781,8 @@ function GetFPPStatus () {
 			if (response.bootDelayActive == 1) {
 				var message =
 					'Boot Delay in Progress - FPPD will start when delay completes';
+				// Auto only waits for the network and the time, which can't be skipped
+				var canSkip = response.bootDelayDuration !== 'auto';
 
 				// Calculate remaining time if we have timing info
 				if (response.bootDelayStart && response.bootDelayDuration) {
@@ -6789,15 +6791,7 @@ function GetFPPStatus () {
 
 					if (response.bootDelayDuration === 'auto') {
 						message =
-							'Boot Delay in Progress - Waiting for valid system time (max 5 minutes)';
-						var maxDuration = 300; // 5 minutes
-						var remaining = Math.max(0, maxDuration - elapsed);
-						if (remaining > 0) {
-							var mins = Math.floor(remaining / 60);
-							var secs = remaining % 60;
-							message +=
-								' - ' + (mins > 0 ? mins + 'm ' : '') + secs + 's remaining';
-						}
+							'Boot Delay in Progress - Waiting for the network and the system time';
 					} else {
 						var duration = parseInt(response.bootDelayDuration);
 						var remaining = Math.max(0, duration - elapsed);
@@ -6819,7 +6813,7 @@ function GetFPPStatus () {
 				response.warningInfo.push({
 					message: message,
 					id: 0,
-					bootNow: true
+					bootNow: canSkip
 				});
 		} else {
 			// Post-update restart grace: fppd is expected down briefly while
@@ -7023,7 +7017,7 @@ function updateWarnings (jsonStatus) {
 			}
 			if (currentWarnings[i]['bootNow'] === true) {
 				fixButton +=
-					' <button type="button" class="btn btn-success btn-xs ml-2" onclick="SkipBootDelay()"><i class="fas fa-play"></i> Boot Now</button>';
+					' <button type="button" class="btn btn-sm btn-success" onclick="SkipBootDelay()"><i class="fas fa-play"></i> Boot Now</button>';
 			}
 			if (warningID == 0) {
 				//handle old style warnings with no id with legacy behavior
@@ -8293,6 +8287,13 @@ function CheckRestartRebootFlags () {
 function SkipBootDelay () {
 	$.post('api/system/fppd/skipBootDelay')
 		.done(function (data) {
+			// A 200 also says that there was no delay left to skip
+			if (!data || data.status != 'OK') {
+				$.jGrowl((data && data.message) || 'The boot delay was not skipped', {
+					themeState: 'detract'
+				});
+				return;
+			}
 			$.jGrowl('Boot delay skip requested - FPPD will start shortly', {
 				themeState: 'success'
 			});

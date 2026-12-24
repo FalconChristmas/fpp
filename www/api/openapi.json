@@ -9818,7 +9818,7 @@
           "system"
         ],
         "summary": "Skip boot delay",
-        "description": "Skips the current boot delay by creating a skip flag file, allowing FPP startup to proceed immediately.",
+        "description": "Skips the current boot delay by creating a skip flag file, allowing FPP startup to proceed immediately. With no delay to skip, or on Auto, which can't be skipped, `status` is `error` and `message` says why.",
         "responses": {
           "200": {
             "description": "Boot delay skip requested",

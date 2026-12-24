@@ -2098,6 +2098,7 @@ function GetOSPackageInfo()
  * Skip boot delay
  *
  * Skips the current boot delay by creating a skip flag file, allowing FPP startup to proceed immediately.
+ * With no delay to skip, or on Auto, which can't be skipped, `status` is `error` and `message` says why.
  *
  * @route POST /api/system/fppd/skipBootDelay
  * @response 200 Boot delay skip requested
@@ -2114,6 +2115,12 @@ function SkipBootDelay()
 
     if (!file_exists($bootDelayFile)) {
         return json(['status' => 'error', 'message' => 'No boot delay in progress']);
+    }
+
+    // "<start>,auto": fppinit waits for the network and the time, and looks
+    // for no skip while it does
+    if (preg_match('/,auto\s*$/', (string) @file_get_contents($bootDelayFile))) {
+        return json(['status' => 'error', 'message' => 'A Boot Delay of Auto can\'t be skipped']);
     }
 
     // Create skip flag file that FPPINIT will check for
