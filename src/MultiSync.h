@@ -408,8 +408,6 @@ private:
     int m_lastMediaHalfSecond;
     int m_lastFrame;
     int m_lastFrameSent;
-    int m_lastHoldFrameSent = -1; // -1 when not holding
-    int m_masterHoldFrame = -1;   // frame number in the last hold packet received
 
     // Wall-clock ms of the last media sync packet we acted on as a remote.
     // 0 when no synced media is open.  Read/written from the sync-receive path
@@ -447,6 +445,9 @@ private:
     std::map<std::string, MultiSyncStats*> m_syncStats;
     std::string m_syncMaster;
     bool m_multiSyncEnabled = false;
+
+    int m_lastHoldFrameSent = -1; // -1 when not holding
+    int m_masterHoldFrame = -1;   // frame number in the last hold packet received
 };
 
 extern MultiSync* multiSync;

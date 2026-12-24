@@ -107,10 +107,6 @@ private:
 
     volatile int m_seqStarting;
     int m_seqPaused;
-    std::atomic_int m_heldFrame{ -1 };
-    bool m_holdSeekPending = false;
-    std::chrono::steady_clock::time_point m_holdExpires;
-    std::atomic_int m_lastTriggeredFrame{ -1 };
     int m_seqStepTime;
     int m_seqSingleStep;
     int m_seqSingleStepBack;
@@ -142,6 +138,13 @@ private:
 
 public:
     void ReadFramesLoop();
+
+private:
+    // New members go last, the inline accessors above are compiled into plugins
+    std::atomic_int m_heldFrame{ -1 };
+    bool m_holdSeekPending = false;
+    std::chrono::steady_clock::time_point m_holdExpires;
+    std::atomic_int m_lastTriggeredFrame{ -1 };
 };
 
 extern Sequence* sequence;
