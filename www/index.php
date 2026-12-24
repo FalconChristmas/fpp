@@ -605,7 +605,7 @@
 
                             <div id="controlsSection" class="container-fluid">
                                 <div class="row gx-0">
-                                    <div class="col-xs-12 col-md-6 col-lg-8 col-xxl-7">
+                                    <div class="col-xs-12 col-md-6 col-lg-8 col-xl-9 col-xxl-8">
                                         <div id="playerControls"
                                             class="container text-center col-xs-12 col-md-8 col-lg-8 col-xxl-7">
                                             <button id="btnPlay" type="button"
@@ -661,10 +661,10 @@
                                         </div>
                                     </div>
 
-                                    <div class="col-md-6 col-lg-4 col-xxl-5">
+                                    <div class="col-md-6 col-lg-4 col-xl-3 col-xxl-4">
                                         <div class="row gx-0">
 
-                                            <div id='playerTime' class="col-xl-6 col-md-12">
+                                            <div id='playerTime' class="col-xxl-6 col-md-12">
                                                 <div class='row w-100 d-flex justify-content-center'>
 
                                                     <div class="col-auto">
@@ -695,7 +695,7 @@
 
 
 
-                                            <div id='volumeControl' class="col-xl-6 col-md-12 flex-grow-1">
+                                            <div id='volumeControl' class="col-xxl-6 col-md-12 flex-grow-1">
                                                 <div class='row gx-0 d-flex justify-content-center'>
                                                     <div class="col-2">
                                                         <div class="labelHeading text-center">Volume</div>
