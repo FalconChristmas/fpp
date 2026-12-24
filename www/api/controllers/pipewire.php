@@ -221,12 +221,13 @@ function pw_set_node_volume_linear($nodeId, $linear, $channels = 2)
 
 /////////////////////////////////////////////////////////////////////////////
 // Helper: Stop fppd playback with a timeout to prevent deadlocks.
-// Returns array('wasPlaying' => bool, 'playlist' => string, 'repeat' => bool)
+// Returns array('wasPlaying' => bool, 'playlist' => string, 'repeat' => bool,
+// 'scheduledUntil' => time, 0 if not scheduled), for ResumeFppdPlayback().
 // Uses stream context timeout so PHP doesn't hang if fppd's HTTP handler
 // blocks during GStreamer pipeline teardown.
 function StopFppdPlaybackSafe($timeoutSec = 3)
 {
-    $result = array('wasPlaying' => false, 'playlist' => '', 'repeat' => false);
+    $result = array('wasPlaying' => false, 'playlist' => '', 'repeat' => false, 'scheduledUntil' => 0);
 
     $ctx = stream_context_create(array('http' => array('timeout' => $timeoutSec)));
     $statusJson = @file_get_contents('http://localhost:32322/fppd/status', false, $ctx);
@@ -247,7 +248,10 @@ function StopFppdPlaybackSafe($timeoutSec = 3)
 
     $result['wasPlaying'] = true;
     $result['playlist'] = $cp['playlist'];
-    $result['repeat'] = isset($cp['count']) && $cp['count'] === '0';
+    $result['repeat'] = !empty($status['repeat_mode']);
+    if (isset($status['scheduler']['status']) && $status['scheduler']['status'] === 'playing') {
+        $result['scheduledUntil'] = intval($status['scheduler']['currentPlaylist']['actualEndTime'] ?? 0);
+    }
 
     // Stop playback with timeout — if fppd hangs during GStreamer teardown
     // the context timeout prevents PHP from blocking forever.
@@ -260,18 +264,64 @@ function StopFppdPlaybackSafe($timeoutSec = 3)
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Helper: Start the playlist that StopFppdPlaybackSafe() stopped, if any, from
+// what it returned.  After RestartPipeWireStack(), which waits for fppd.
+//
+// A scheduled one is fppd's to start again as it comes back, and started from
+// here it would no longer stop at its scheduled end.  But fppd doesn't start one
+// that was started ahead of its time or extended past its end, or with the
+// scheduler since disabled: one that still had time left is played through once.
+function ResumeFppdPlayback($playback)
+{
+    if (!$playback['wasPlaying'] || empty($playback['playlist'])) {
+        return;
+    }
+    $repeat = $playback['repeat'];
+    if ($playback['scheduledUntil']) {
+        if (WaitForFppdPlaying() || $playback['scheduledUntil'] <= time()) {
+            return;
+        }
+        $repeat = false;
+    } else {
+        usleep(500000);
+    }
+    FppdCommand('Start Playlist', array($playback['playlist'], $repeat ? 'true' : 'false'), 5000, 5);
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Helper: whether fppd starts playing by itself in the next few seconds.
+function WaitForFppdPlaying($timeoutSec = 5)
+{
+    $deadline = time() + $timeoutSec;
+    $ctx = stream_context_create(array('http' => array('timeout' => 1)));
+    while (time() < $deadline) {
+        $status = json_decode((string) @file_get_contents('http://localhost:32322/fppd/status', false, $ctx), true);
+        if (!empty($status['status'])) {
+            return true;
+        }
+        usleep(250000);
+    }
+    return false;
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // Helper: wait until fppd answers again after a restart.
 //
 // Callers that resume playback or push volumes immediately after restarting the
 // stack would otherwise race a daemon that is still coming back, and their
 // requests would be silently dropped.  Uses the same status endpoint
 // StopFppdPlaybackSafe() probes.
-function WaitForFppdReady($timeoutSec = 20)
+//
+// The old fppd still answers for a moment while it shuts down its outputs, so
+// $restartedAt, the microtime(true) it was told to restart at, tells the two
+// apart: the new one can't have been up for longer than that.
+function WaitForFppdReady($restartedAt, $timeoutSec = 20)
 {
     $deadline = time() + $timeoutSec;
     $ctx = stream_context_create(array('http' => array('timeout' => 1)));
     while (time() < $deadline) {
-        if (@file_get_contents('http://localhost:32322/fppd/status', false, $ctx) !== false) {
+        $status = json_decode((string) @file_get_contents('http://localhost:32322/fppd/status', false, $ctx), true);
+        if (is_array($status) && ($status['uptimeTotalSeconds'] ?? 0) <= microtime(true) - $restartedAt + 1) {
             return true;
         }
         usleep(250000);
@@ -336,8 +386,9 @@ function RestartPipeWireStack($restartFppd = true, $groups = null)
     }
 
     if ($restartFppd) {
+        $restartedAt = microtime(true);
         @SendCommand('restart');
-        WaitForFppdReady();
+        WaitForFppdReady($restartedAt);
     }
 
     RestorePipeWireGroupVolumes($groups);
@@ -559,8 +610,9 @@ function ApplyPipeWireAudioGroups($overrideData = null, $skipRestart = false)
         // Restart the stack to pick up the removal.  Stop playback first so fppd
         // releases its client cleanly; RestartPipeWireStack() brings fppd back.
         if (!$skipRestart) {
-            StopFppdPlaybackSafe();
+            $playbackState = StopFppdPlaybackSafe();
             RestartPipeWireStack();
+            ResumeFppdPlayback($playbackState);
         }
         return json(array("status" => "OK", "message" => "Audio groups cleared, PipeWire restarted"));
     }
@@ -720,8 +772,6 @@ function ApplyPipeWireAudioGroups($overrideData = null, $skipRestart = false)
     // GStreamer teardown blocks on PipeWire.
     $playbackState = StopFppdPlaybackSafe(3);
     $wasPlaying = $playbackState['wasPlaying'];
-    $resumePlaylist = $playbackState['playlist'];
-    $resumeRepeat = $playbackState['repeat'];
 
     // Determine the PipeWire sink target BEFORE restarting PipeWire.
     // Write settings to file now so fppd reads them when it creates new
@@ -862,11 +912,7 @@ function ApplyPipeWireAudioGroups($overrideData = null, $skipRestart = false)
     }
 
     // Resume playback if it was active before the restart
-    if ($wasPlaying && !empty($resumePlaylist)) {
-        usleep(500000);
-        $repeat = $resumeRepeat ? 'true' : 'false';
-        FppdCommand('Start Playlist', array($resumePlaylist, $repeat), 5000, 5);
-    }
+    ResumeFppdPlayback($playbackState);
 
     return json(array(
         "status" => "OK",
@@ -2397,8 +2443,9 @@ function ApplyPipeWireInputGroups($skipRestart = false)
         // PipeWire connection here, so clearing input groups silently killed
         // audio until something else restarted it.
         if (!$skipRestart) {
-            StopFppdPlaybackSafe();
+            $playbackState = StopFppdPlaybackSafe();
             RestartPipeWireStack();
+            ResumeFppdPlayback($playbackState);
         }
         return json(array("status" => "OK", "message" => "Input groups cleared, PipeWire restarted"));
     }
@@ -2428,8 +2475,9 @@ function ApplyPipeWireInputGroups($skipRestart = false)
         // PipeWire connection here, so clearing input groups silently killed
         // audio until something else restarted it.
         if (!$skipRestart) {
-            StopFppdPlaybackSafe();
+            $playbackState = StopFppdPlaybackSafe();
             RestartPipeWireStack();
+            ResumeFppdPlayback($playbackState);
         }
         return json(array("status" => "OK", "message" => "Input groups cleared, PipeWire restarted"));
     }
@@ -2463,11 +2511,11 @@ function ApplyPipeWireInputGroups($skipRestart = false)
     // Update WirePlumber hook to include input group patterns
     InstallWirePlumberFppLinkingHook($SUDO);
 
-    // Stop fppd playback before restarting PipeWire (with timeout protection)
-    $playbackState = StopFppdPlaybackSafe(3);
+    // Stop fppd playback before restarting PipeWire (with timeout protection).
+    // With no restart the show is left alone: stopped here, a scheduled one
+    // would stay stopped.
+    $playbackState = $skipRestart ? array('wasPlaying' => false) : StopFppdPlaybackSafe(3);
     $wasPlaying = $playbackState['wasPlaying'];
-    $resumePlaylist = $playbackState['playlist'];
-    $resumeRepeat = $playbackState['repeat'];
 
     // Build slot targets and write settings to file BEFORE PipeWire restart.
     // fppd reads PipeWireSinkName from settings file when creating new
@@ -2531,7 +2579,6 @@ function ApplyPipeWireInputGroups($skipRestart = false)
     // puts the saved levels back before anything plays through the rebuilt
     // sinks and streams.
     if (!$skipRestart) {
-        StopFppdPlaybackSafe();
         RestartPipeWireStack();
     }
 
@@ -2551,11 +2598,7 @@ function ApplyPipeWireInputGroups($skipRestart = false)
     }
 
     // Resume playback if it was active
-    if ($wasPlaying && !empty($resumePlaylist)) {
-        usleep(500000);
-        $repeat = $resumeRepeat ? 'true' : 'false';
-        FppdCommand('Start Playlist', array($resumePlaylist, $repeat), 5000, 5);
-    }
+    ResumeFppdPlayback($playbackState);
 
     return json(array(
         "status" => "OK",
@@ -8019,8 +8062,9 @@ function ApplyVBANInstances($skipRestart = false)
             unlink($cachedConf);
         }
         if ($had && !$skipRestart) {
-            StopFppdPlaybackSafe();
+            $playbackState = StopFppdPlaybackSafe();
             RestartPipeWireStack();
+            ResumeFppdPlayback($playbackState);
             return json(array("status" => "OK", "message" => "VBAN streams cleared, PipeWire restarted"));
         }
         return json(array("status" => "OK", "message" => "No VBAN streams configured"));
@@ -8048,8 +8092,9 @@ function ApplyVBANInstances($skipRestart = false)
         ));
     }
 
-    StopFppdPlaybackSafe();
+    $playbackState = StopFppdPlaybackSafe();
     RestartPipeWireStack();
+    ResumeFppdPlayback($playbackState);
 
     return json(array(
         "status" => "OK",
