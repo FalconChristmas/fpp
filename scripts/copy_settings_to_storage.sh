@@ -36,6 +36,7 @@ fi
 Refuse() {
     printf '%s\n' "$@" >&2
     PrintBanner $RC_REFUSED
+    ENDED=1
     exit $RC_REFUSED
 }
 
@@ -45,12 +46,12 @@ UnmountUSB() {
     # lazy unmount as fallback. Does not affect OVERALL_RC (backup success).
     umount -- /tmp/smnt 2>/dev/null || umount -l -- /tmp/smnt 2>/dev/null || true
     rmdir -- /tmp/smnt 2>/dev/null || true
-    trap - EXIT
+    USB_MOUNTED=""
 }
 
-# Unmount the remote's storage device, if one was specified and so mounted.
+# Unmount the remote's storage device, if this asked for it to be mounted.
 UnmountRemote() {
-    if [ "$RSTORAGE" != "" ] && [ "$RSTORAGE" != "none" ]; then
+    if [ -n "$REMOTE_MOUNTED" ]; then
         #Wait 4 seconds before requesting a unmount
         sleep 4
         REMOTE_UNMOUNT=$(curl -sS --max-time 60 -X POST -H "Content-Type:application/json" -- "$DEVICE/api/backups/devices/unmount/$RSTORAGE/remote_filecopy")
@@ -58,8 +59,29 @@ UnmountRemote() {
         echo -n  "Remote Host: $DEVICE reported..."
         echo "$REMOTE_UNMOUNT" | grep -Po '"Message": *\K"[^"]*"' | sed 's|\\/|/|g'
         echo " "
+        REMOTE_MOUNTED=""
     fi
 }
+
+# However this ends: let go of the drives it had mounted.  ENDED is set where
+# it ends by itself; without it, it was killed, as a restart of php-fpm does.
+Cleanup() {
+    trap '' TERM HUP PIPE
+    if [ -z "$ENDED" ]; then
+        # Whatever read the output may be gone
+        exec > /dev/null 2>&1
+    fi
+    [ -z "$USB_MOUNTED" ] || UnmountUSB
+    UnmountRemote
+}
+ENDED=""
+USB_MOUNTED=""
+REMOTE_MOUNTED=""
+trap Cleanup EXIT
+# With these trapped, bash first waits for the mount or rsync it is running.
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'exit 141' PIPE
 
 DEVICE=$1
 DPATH=$2 # Folder For backups
@@ -148,12 +170,14 @@ CheckRemoteMount() {
         if [ "$CURL_RC" -ne 0 ]; then
             curl -sS --max-time 60 -X POST -H "Content-Type:application/json" -- "$DEVICE/api/backups/devices/unmount/$RSTORAGE/remote_filecopy" > /dev/null 2>&1
         fi
+        REMOTE_MOUNTED=""
         rm -rf -- /home/fpp/media/tmp/backups
         echo " "
         echo "========================================="
         echo "BACKUP FAILED (rc=$RC_REMOTE_MOUNT_FAILED)"
         echo "This output is also saved in logs/fppd.log."
         echo "========================================="
+        ENDED=1
         exit $RC_REMOTE_MOUNT_FAILED
     fi
 }
@@ -214,12 +238,7 @@ if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
     FPP_UID=$(id -u fpp)
     FPP_GID=$(id -g fpp)
 
-    # Let the drive go if this is killed too, as a restart of php-fpm does. With
-    # TERM and HUP trapped, bash first waits for the mount or rsync it is running.
-    trap UnmountUSB EXIT
-    trap 'exit 143' TERM
-    trap 'exit 129' HUP
-
+    USB_MOUNTED=1
     mkdir -p -- /tmp/smnt
     if [[ "$FSTYPE" =~ "BTRFS" ]]; then
         mount -t btrfs -o noatime,nodiratime,compress=zstd,nofail -- "/dev/$DEVICE" /tmp/smnt
@@ -305,6 +324,7 @@ elif [ "$DIRECTION" == "TOREMOTE" ]; then
       then
         # Call the backup API to mount the specified device
         # Build up these variables so the can be called easier (now and unmount at end of script)
+        REMOTE_MOUNTED=1
         REMOTE_MOUNT=$(curl -sS --max-time 60 -X POST -H "Content-Type:application/json" -- "$DEVICE/api/backups/devices/mount/$RSTORAGE/remote_filecopy"); CURL_RC=$?
         echo " "
         echo -n "Remote Host: $DEVICE reported..."
@@ -329,6 +349,7 @@ elif [ "$DIRECTION" == "FROMREMOTE" ]; then
       then
         # Call the backup API to mount the specified device
         # Build up these variables so the can be called easier (now and unmount at end of script)
+        REMOTE_MOUNTED=1
         REMOTE_MOUNT=$(curl -sS --max-time 60 -X POST -H "Content-Type:application/json" -- "$DEVICE/api/backups/devices/mount/$RSTORAGE/remote_filecopy"); CURL_RC=$?
         echo " "
         echo -n "Remote Host: $DEVICE reported..."
@@ -506,8 +527,10 @@ fi
 if [ "$STAGED" = "1" ] && [ "$OVERALL_RC" -eq 0 ]; then
     echo " "
     echo "Files copied; restoring the chosen settings areas next."
+    ENDED=1
     exit 0
 fi
 
 PrintBanner "$OVERALL_RC"
+ENDED=1
 exit $OVERALL_RC
