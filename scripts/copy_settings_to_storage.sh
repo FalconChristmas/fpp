@@ -45,6 +45,7 @@ UnmountUSB() {
     # lazy unmount as fallback. Does not affect OVERALL_RC (backup success).
     umount -- /tmp/smnt 2>/dev/null || umount -l -- /tmp/smnt 2>/dev/null || true
     rmdir -- /tmp/smnt 2>/dev/null || true
+    trap - EXIT
 }
 
 # Unmount the remote's storage device, if one was specified and so mounted.
@@ -219,6 +220,8 @@ if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
         rmdir -- /tmp/smnt 2>/dev/null || true
         Refuse "ERROR: Failed to mount /dev/$DEVICE to /tmp/smnt (FSTYPE=$FSTYPE)"
     fi
+    # Let the drive go if this is killed too, as a restart of php-fpm does
+    trap UnmountUSB EXIT
 fi
 
 if [ "$DIRECTION" == "TOUSB" ]; then
