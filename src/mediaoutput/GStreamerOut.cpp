@@ -1687,6 +1687,22 @@ int GStreamerOutput::Start(int msTime) {
                 }
             } refGuard{pipeline, volume};
 
+            // If starting at a non-zero position, seek before playback starts.  A
+            // pipeline can only seek once it has prerolled, and set_state() returns
+            // before that has happened.  Seeking too early is silently ignored and
+            // the media plays from the beginning.
+            if (seekMs > 0 && gst_element_set_state(pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE) {
+                gst_element_get_state(pipeline, nullptr, nullptr, 5 * GST_SECOND);
+                if (cancel->load()) {
+                    return;
+                }
+                if (!gst_element_seek_simple(pipeline, GST_FORMAT_TIME,
+                                             (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT),
+                                             (gint64)seekMs * GST_MSECOND)) {
+                    LogWarn(VB_MEDIAOUT, "GStreamer: could not seek to %d ms, starting from the beginning\n", seekMs);
+                }
+            }
+
             LogWarn(VB_MEDIAOUT, "GStreamer: Setting pipeline to PLAYING...\n");
             GstStateChangeReturn ret = gst_element_set_state(pipeline, GST_STATE_PLAYING);
             LogWarn(VB_MEDIAOUT, "GStreamer: set_state returned %d\n", ret);
@@ -1697,13 +1713,6 @@ int GStreamerOutput::Start(int msTime) {
                 LogErr(VB_MEDIAOUT, "Failed to set GStreamer pipeline to PLAYING\n");
                 WarningHolder::AddWarningTimeout(60, 30, "Could not start media playback (pipeline failed to start)");
                 return;
-            }
-
-            // If starting at a non-zero position, seek after state change
-            if (seekMs > 0) {
-                gst_element_seek_simple(pipeline, GST_FORMAT_TIME,
-                                        (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_KEY_UNIT),
-                                        (gint64)seekMs * GST_MSECOND);
             }
 
             // Fade volume from 0 to target over ~50ms to eliminate startup
