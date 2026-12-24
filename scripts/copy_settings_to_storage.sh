@@ -155,6 +155,25 @@ MakeRemoteFolders() {
     rm -rf -- /home/fpp/media/tmp/backups
 }
 
+# Ask the remote's rsync daemon for its media folder first. If that fails,
+# nothing can be copied: say so once, not after a wait for each item.
+if [[ "$DIRECTION" == *REMOTE ]]; then
+    echo "Connecting to $DEVICE..."
+    rsync $CONTIMEOUT --timeout=60 -- "${DEVICE}::media/" > /dev/null; rc=$?
+    case $rc in
+    10|30|35)
+        # The connection failed or timed out
+        Refuse "Could not reach rsync on $DEVICE." \
+            "Check that it is on, and that rsync is enabled there under FPP Settings -> Services."
+        ;;
+    5)
+        # The daemon said no: "hosts allow" or "max connections" in its rsyncd.conf
+        Refuse "rsync on $DEVICE refused the connection." \
+            "It may be busy with other copies, or not allow this player's address."
+        ;;
+    esac
+fi
+
 if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
     FSTYPE=$(file -sL -- "/dev/$DEVICE")
     EXTRA_ARGS=""
