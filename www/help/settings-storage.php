@@ -23,5 +23,5 @@
 
 <h4>Mounted USB Device Actions</h4>
 <ul>
-    <li>Listed from <b>GetAvailableBackupsDevices</b>. Each mounted usable device shows name, vendor, model, size and mount point, plus <b>Force Unmount</b> (POST <code>api/backups/devices/unmount/{dev}/{mount}</code>) and, when open files exist, an <b>Open files</b> panel from <code>lsof</code>. When none are usable, “No Mounted USB Detected.” is shown. The yellow callout warns that forcing a unmount while files are open can corrupt or lose data.</li>
+    <li>Listed from <b>GetAvailableBackupsDevices</b>. Each mounted usable device shows name, vendor, model, size and mount point, plus <b>Force Unmount</b> (POST <code>api/backups/devices/unmount/{dev}/{mount}</code>) for one mounted under <code>/mnt/</code> (not for any other, such as the drive FPP runs from or one a File Copy is using) and, when open files exist, an <b>Open files</b> panel from <code>lsof</code>. When none are usable, “No Mounted USB Detected.” is shown. The yellow callout warns that forcing a unmount while files are open can corrupt or lose data.</li>
 </ul>

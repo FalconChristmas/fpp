@@ -417,7 +417,9 @@ if (!empty($systems_UsbDevices)) {
             //find where mounted
             $usbDevArg = escapeshellarg("/dev/" . $usbName);
             $usbMountLocation = shell_exec('findmnt -nr -o target -S ' . $usbDevArg);
-            $usbMountLocation_folder = trim(str_replace("/mnt/", "", $usbMountLocation));
+            // Only a drive under /mnt/ is one the unmount API takes: no button for
+            // others, such as the boot and media drives.
+            $usbMountLocation_folder = preg_match('#^/mnt/([A-Za-z0-9._-]+)$#m', (string) $usbMountLocation, $m) ? $m[1] : '';
             // Device strings (vendor, model, label, the names of open files) come
             // from whatever is plugged in, so everything below is escaped.
             $onClick_unmount = htmlspecialchars("unmountUSBDevice(" . json_encode($usbName, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . "," .
@@ -435,8 +437,12 @@ if (!empty($systems_UsbDevices)) {
                     <div id="mounted-usb-location_<?php echo $usbNameHtml; ?>" class="col-md-2">Mounted
                         at: <?php echo htmlspecialchars($usbMountLocation, ENT_QUOTES, 'UTF-8'); ?></div>
                     <div id="mounted-usb-action_<?php echo $usbNameHtml; ?>" class="col-md-2">
+                        <?php if ($usbMountLocation_folder !== '') { ?>
                         <input style='width:13em;' type='button' class='buttons btn-danger' value='Force Unmount'
                             onClick='<?php echo $onClick_unmount; ?>'>
+                        <?php } else { ?>
+                        Can't be unmounted here
+                        <?php } ?>
                     </div>
                 </div>
                 <?php if (!empty($openFiles)) {
