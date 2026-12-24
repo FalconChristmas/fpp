@@ -1506,6 +1506,7 @@ void MultiSync::SendSeqOpenPacket(const std::string& filename) {
     }
     m_lastFrame = -1;
     m_lastFrameSent = -1;
+    m_lastHoldFrameSent = -1;
 
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
@@ -1543,6 +1544,7 @@ void MultiSync::SendSeqSyncStartPacket(const std::string& filename) {
     }
     m_lastFrame = -1;
     m_lastFrameSent = -1;
+    m_lastHoldFrameSent = -1;
 
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
@@ -1602,6 +1604,7 @@ void MultiSync::SendSeqSyncStopPacket(const std::string& filename) {
 
     m_lastFrame = -1;
     m_lastFrameSent = -1;
+    m_lastHoldFrameSent = -1;
 }
 
 /*
@@ -1620,7 +1623,13 @@ void MultiSync::SendSeqSyncPacket(const std::string& filename, int frames, float
     }
     m_lastFrame = frames;
     int diff = frames - m_lastFrameSent;
-    if (frames > 32) {
+    if (m_lastHoldFrameSent >= 0) {
+        if (frames == m_lastHoldFrameSent) {
+            return;
+        }
+        // First new frame after a hold, send it now so the remotes start moving again
+        m_lastHoldFrameSent = -1;
+    } else if (frames > 32) {
         // after 32 frames, we send every 10
         //  that's either twice a second (50ms sequences) or 4 times (25ms)
         if (diff < 10) {
@@ -1652,6 +1661,53 @@ void MultiSync::SendSeqSyncPacket(const std::string& filename, int frames, float
     strcpy(spkt->filename, filename.c_str());
 
     SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+}
+
+/*
+ * Called for every output frame while the sequence is paused.  Remotes free-run
+ * between sync packets so they have to be told repeatedly to stay where they are.
+ */
+void MultiSync::SendSeqSyncHoldPacket(const std::string& filename, int frames, float seconds) {
+    if (filename.empty()) {
+        return;
+    }
+    if (m_controlSock < 0) {
+        LogErr(VB_SYNC, "ERROR: Tried to send hold packet but sync socket is not open.\n");
+        return;
+    }
+    for (auto a : m_plugins) {
+        a->SendSeqSyncPacket(filename, frames, seconds);
+    }
+    if (m_lastHoldFrameSent != frames) {
+        LogDebug(VB_SYNC, "SendSeqSyncHoldPacket( '%s', %d, %.2f)\n",
+                 filename.c_str(), frames, seconds);
+    }
+    m_lastFrame = frames;
+    m_lastFrameSent = frames;
+    m_lastHoldFrameSent = frames;
+
+    char outBuf[2048];
+    bzero(outBuf, sizeof(outBuf));
+
+    ControlPkt* cpkt = (ControlPkt*)outBuf;
+    SyncPkt* spkt = (SyncPkt*)(outBuf + sizeof(ControlPkt));
+
+    InitControlPacket(cpkt);
+
+    cpkt->pktType = CTRL_PKT_SYNC;
+    cpkt->extraDataLen = sizeof(SyncPkt) + filename.length();
+
+    spkt->fileType = SYNC_FILE_SEQ;
+    spkt->frameNumber = frames;
+    spkt->secondsElapsed = seconds;
+    strcpy(spkt->filename, filename.c_str());
+
+    // Remotes that don't know about SYNC_PKT_HOLD ignore it.  The normal sync
+    // packet for the same frame keeps those close to the held frame.
+    for (uint8_t type : { SYNC_PKT_HOLD, SYNC_PKT_SYNC }) {
+        spkt->pktType = type;
+        SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    }
 }
 
 void MultiSync::SendMediaOpenPacket(const std::string& filename) {
@@ -2738,6 +2794,13 @@ void MultiSync::SyncSyncedSequence(const std::string& filename, int frameNumber,
     for (auto a : m_plugins) {
         a->ReceivedSeqSyncPacket(filename, frameNumber, secondsElapsed);
     }
+    if (sequence->GetHeldFrame() >= 0) {
+        if (frameNumber == m_masterHoldFrame) {
+            // the copy of the hold that is sent for remotes that don't support holding
+            return;
+        }
+        sequence->ReleaseSequenceHold();
+    }
     if (!sequence->IsSequenceRunning(filename) && !sequence->IsSequenceRunning("fallback.fseq")) {
         sequence->StartSequence(filename, frameNumber);
     }
@@ -2748,6 +2811,29 @@ void MultiSync::SyncSyncedSequence(const std::string& filename, int frameNumber,
             float newFrame = secondsElapsed * 1000.0f / step;
             frameNumber = std::round(newFrame);
         }
+        UpdateMasterPosition(frameNumber);
+    }
+}
+
+/*
+ * The master is paused and is holding a frame, stay on that same frame.
+ */
+void MultiSync::HoldSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed) {
+    LogExcess(VB_SYNC, "HoldSyncedSequence('%s', %d, %.2f)\n",
+              filename.c_str(), frameNumber, secondsElapsed);
+
+    if (!sequence->IsSequenceRunning(filename) && !sequence->IsSequenceRunning("fallback.fseq")) {
+        sequence->StartSequence(filename, frameNumber);
+    }
+    if (sequence->IsSequenceRunning(filename)) {
+        m_masterHoldFrame = frameNumber;
+        if (secondsElapsed > 0.0001f) {
+            // recalculate the frame number based on the seconds
+            frameNumber = std::round(secondsElapsed * 1000.0f / sequence->GetSeqStepTime());
+        }
+        // The master repeats this every frame.  If it goes away without telling us
+        // to stop, carry on playing the same as when normal sync packets are lost.
+        sequence->HoldSequence(frameNumber, 5000);
         UpdateMasterPosition(frameNumber);
     }
 }
@@ -2906,6 +2992,15 @@ void MultiSync::ProcessSyncPacket(ControlPkt* pkt, int len, MultiSyncStats* stat
                 secondsElapsed = 0.0;
 
             SyncSyncedSequence(spkt->filename,
+                               spkt->frameNumber, secondsElapsed);
+            stats->pktSyncSeqSync++;
+            break;
+        case SYNC_PKT_HOLD:
+            secondsElapsed = spkt->secondsElapsed - m_remoteOffset;
+            if (secondsElapsed < 0)
+                secondsElapsed = 0.0;
+
+            HoldSyncedSequence(spkt->filename,
                                spkt->frameNumber, secondsElapsed);
             stats->pktSyncSeqSync++;
             break;

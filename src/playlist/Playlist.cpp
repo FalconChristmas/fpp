@@ -906,10 +906,31 @@ int Playlist::StopGracefully(int forceStop, int afterCurrentLoop) {
 void Playlist::Pause() {
     LogDebug(VB_PLAYLIST, "Playlist::Pause called on %s\n", m_filename.c_str());
     PlaylistTransitionGuard guard;
+    if (m_status == FPP_STATUS_PLAYLIST_PAUSED) {
+        // the media is already closed, pausing again would lose the saved position
+        return;
+    }
     if (IsPlaying()) {
         std::unique_lock<std::recursive_mutex> lck(m_playlistMutex);
         if (m_currentSection && m_sectionPosition < m_currentSection->size() && m_currentSection->at(m_sectionPosition)->IsPlaying()) {
             m_currentSection->at(m_sectionPosition)->Pause();
+            if (m_currentSection->at(m_sectionPosition)->IsPaused()) {
+                m_status = FPP_STATUS_PLAYLIST_PAUSED;
+            }
+        }
+    }
+}
+void Playlist::PauseAndHold() {
+    LogDebug(VB_PLAYLIST, "Playlist::PauseAndHold called on %s\n", m_filename.c_str());
+    PlaylistTransitionGuard guard;
+    if (m_status == FPP_STATUS_PLAYLIST_PAUSED) {
+        // the media is already closed, pausing again would lose the saved position
+        return;
+    }
+    if (IsPlaying()) {
+        std::unique_lock<std::recursive_mutex> lck(m_playlistMutex);
+        if (m_currentSection && m_sectionPosition < m_currentSection->size() && m_currentSection->at(m_sectionPosition)->IsPlaying()) {
+            m_currentSection->at(m_sectionPosition)->PauseAndHold();
             if (m_currentSection->at(m_sectionPosition)->IsPaused()) {
                 m_status = FPP_STATUS_PLAYLIST_PAUSED;
             }

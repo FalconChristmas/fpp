@@ -298,6 +298,9 @@ int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int 
     readLock.unlock();
 
     m_seqPaused = 0;
+    m_heldFrame = -1;
+    m_holdSeekPending = false;
+    m_lastTriggeredFrame = -1;
     m_seqMSDuration = 0;
     m_seqMSElapsed = 0;
     m_seqMSRemaining = 0;
@@ -566,6 +569,43 @@ void Sequence::ToggleSequencePause(void) {
         m_seqPaused = 1;
 }
 
+void Sequence::HoldSequence(int frameNumber, int timeoutMS) {
+    std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+    if (!IsSequenceRunning()) {
+        return;
+    }
+    m_holdExpires = timeoutMS ? std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMS)
+                              : std::chrono::steady_clock::time_point::max();
+
+    int currentFrame = m_seqStepTime ? m_seqMSElapsed / m_seqStepTime : 0;
+    if (frameNumber < 0) {
+        frameNumber = currentFrame;
+    }
+    if (m_seqPaused && m_heldFrame == frameNumber) {
+        return;
+    }
+    LogDebug(VB_SEQUENCE, "HoldSequence(%d), currently at %d\n", frameNumber, currentFrame);
+    m_seqPaused = 1;
+    m_heldFrame = frameNumber;
+    m_holdSeekPending = (frameNumber != currentFrame);
+    if (m_holdSeekPending) {
+        SeekSequenceFile(frameNumber);
+    }
+}
+
+void Sequence::ReleaseSequenceHold(void) {
+    std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+    if (m_heldFrame < 0) {
+        return;
+    }
+    LogDebug(VB_SEQUENCE, "ReleaseSequenceHold() at %d\n", (int)m_heldFrame);
+    m_heldFrame = -1;
+    m_holdSeekPending = false;
+    m_seqPaused = 0;
+    // drop any timing correction that was in progress when the hold started
+    SetChannelOutputRefreshRate(m_seqRefreshRate);
+}
+
 void Sequence::SingleStepSequence(void) {
     m_seqSingleStep = 1;
 }
@@ -582,8 +622,22 @@ void Sequence::ReadSequenceData(bool forceFirstFrame) {
         return;
     }
 
+    if (m_heldFrame >= 0 && std::chrono::steady_clock::now() > m_holdExpires) {
+        LogDebug(VB_SEQUENCE, "Hold was not renewed, continuing playback\n");
+        ReleaseSequenceHold();
+    }
+
     if ((IsSequenceRunning()) && (m_seqPaused)) {
-        if (m_seqSingleStep) {
+        if (m_holdSeekPending) {
+            // Only read once the held frame has been loaded.  The normal read below
+            // skips frames that aren't ready in time, which would miss it.
+            std::unique_lock<std::mutex> lock(frameCacheLock);
+            if (frameCache.empty() && !m_doneRead) {
+                frameLoadSignal.notify_all();
+                return;
+            }
+            m_holdSeekPending = false;
+        } else if (m_seqSingleStep) {
             m_seqSingleStep = 0;
         } else if (m_seqSingleStepBack) {
             m_seqSingleStepBack = 0;
@@ -769,7 +823,10 @@ void Sequence::ProcessSequenceData(int ms) {
 void Sequence::SendSequenceData() {
     if (m_lastFrameData) {
         uint32_t frame = m_lastFrameData->frame;
-        if (!commandPresets.empty()) {
+        // A frame can be sent many times (paused, or held to stay in sync), but
+        // the commands and effects attached to it should only be triggered once
+        bool newFrame = m_lastTriggeredFrame.exchange(frame) != (int)frame;
+        if (newFrame && !commandPresets.empty()) {
             const auto& p = commandPresets.find(frame);
             if (p != commandPresets.end()) {
                 std::map<std::string, std::string> keywords({ { "SEQUENCE_NAME", m_seqFilename } });
@@ -778,7 +835,7 @@ void Sequence::SendSequenceData() {
                 }
             }
         }
-        if (!effectsOn.empty()) {
+        if (newFrame && !effectsOn.empty()) {
             const auto& eop = effectsOn.find(frame);
             if (eop != effectsOn.end()) {
                 for (auto& eff : eop->second) {
@@ -786,7 +843,7 @@ void Sequence::SendSequenceData() {
                 }
             }
         }
-        if (!effectsOff.empty()) {
+        if (newFrame && !effectsOff.empty()) {
             const auto& efp = effectsOff.find(frame);
             if (efp != effectsOff.end()) {
                 for (auto& eff : efp->second) {
@@ -857,6 +914,8 @@ void Sequence::CloseSequenceFile(void) {
 
     m_seqFilename = "";
     m_seqPaused = 0;
+    m_heldFrame = -1;
+    m_holdSeekPending = false;
 
     if ((!IsEffectRunning()) &&
             ((getFPPmode() != REMOTE_MODE) &&

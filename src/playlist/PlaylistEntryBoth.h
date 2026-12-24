@@ -42,6 +42,7 @@ public:
     virtual uint64_t GetElapsedMS() override;
 
     virtual void Pause() override;
+    virtual void PauseAndHold() override;
     virtual bool IsPaused() override;
     virtual void Resume() override;
 

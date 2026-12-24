@@ -343,6 +343,10 @@ void Player::Pause() {
     playlist->Pause();
 }
 
+void Player::PauseAndHold() {
+    playlist->PauseAndHold();
+}
+
 void Player::Resume() {
     playlist->Resume();
 }

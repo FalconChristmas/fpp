@@ -48,6 +48,9 @@ buf[7]     = Sync Action:
    - 0x01  Stop
    - 0x02  Sync
    - 0x03  Open
+   - 0x04  Hold (FSEQ only) - stay on the given frame until a Sync for a
+           different frame.  Repeated for every output frame while the player
+           is paused, along with a normal Sync for the same frame.
 buf[8]     = Sync Type:
    - 0x00  FSEQ
    - 0x01  Media

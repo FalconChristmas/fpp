@@ -267,6 +267,14 @@ void PlaylistEntryBoth::Pause() {
         m_mediaEntry->Pause();
     m_sequenceEntry->Pause();
 }
+void PlaylistEntryBoth::PauseAndHold() {
+    std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
+    // Hold the sequence first, closing the media can take long enough for the
+    // sequence to visibly run on
+    m_sequenceEntry->PauseAndHold();
+    if (m_mediaEntry)
+        m_mediaEntry->Pause();
+}
 bool PlaylistEntryBoth::IsPaused() {
     std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
     if (m_mediaEntry) {

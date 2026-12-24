@@ -349,9 +349,14 @@ std::unique_ptr<Command::Result> InsertRandomItemFromPlaylistCommand::run(const 
 
 PlaylistPauseCommand::PlaylistPauseCommand() :
     Command("Pause Playlist", "If possible, pauses the currently running playlist.  This command can not be run from inside a playlist") {
+    args.push_back(CommandArg("hold", "bool", "Hold Current Frame", true).setDefaultValue("false"));
 }
 std::unique_ptr<Command::Result> PlaylistPauseCommand::run(const std::vector<std::string>& args) {
-    Player::INSTANCE.Pause();
+    if (!args.empty() && (args[0] == "true" || args[0] == "1")) {
+        Player::INSTANCE.PauseAndHold();
+    } else {
+        Player::INSTANCE.Pause();
+    }
     return std::make_unique<Command::Result>("Playlist Paused");
 }
 

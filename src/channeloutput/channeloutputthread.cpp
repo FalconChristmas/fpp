@@ -159,7 +159,12 @@ void RunChannelOutputThread(void) {
     while (RunThread) {
         startTime = GetTime();
         if (multiSync->isMultiSyncEnabled() && sequence->IsSequenceRunning()) {
-            multiSync->SendSeqSyncPacket(sequence->m_seqFilename, channelOutputFrame, 1.0 * ((float)channelOutputFrame) / RefreshRate);
+            float seconds = 1.0 * ((float)channelOutputFrame) / RefreshRate;
+            if (sequence->SequenceIsPaused()) {
+                multiSync->SendSeqSyncHoldPacket(sequence->m_seqFilename, channelOutputFrame, seconds);
+            } else {
+                multiSync->SendSeqSyncPacket(sequence->m_seqFilename, channelOutputFrame, seconds);
+            }
         }
 
         doForceOutput |= forceOutput();
@@ -188,7 +193,9 @@ void RunChannelOutputThread(void) {
 
         if (sequence->IsSequenceRunning() || (onceMore >= 1)) {
             if (FrameSkip && sequence->IsSequenceRunning()) {
-                sequence->SeekSequenceFile(channelOutputFrame + FrameSkip + 1);
+                if (!sequence->SequenceIsPaused()) {
+                    sequence->SeekSequenceFile(channelOutputFrame + FrameSkip + 1);
+                }
                 FrameSkip = 0;
             }
             sequence->ReadSequenceData();
@@ -408,6 +415,10 @@ void ResetMasterPosition(void) {
  */
 void UpdateMasterPosition(int frameNumber) {
     MasterFramesPlayed = frameNumber;
+    if (sequence->GetHeldFrame() >= 0) {
+        // frozen on the master's frame, there is nothing to catch up to
+        return;
+    }
     CalculateNewChannelOutputDelayForFrame(frameNumber);
 }
 

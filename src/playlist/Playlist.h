@@ -49,6 +49,7 @@ public:
     void SetIdle(bool exit = true);
 
     void Pause();
+    void PauseAndHold();
     void Resume();
 
     int IsPlaying(void);

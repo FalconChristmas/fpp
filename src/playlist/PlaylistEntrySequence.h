@@ -29,6 +29,7 @@ public:
     virtual int Stop(void) override;
 
     virtual void Pause() override;
+    virtual void PauseAndHold() override;
     virtual bool IsPaused() override;
     virtual void Resume() override;
 
