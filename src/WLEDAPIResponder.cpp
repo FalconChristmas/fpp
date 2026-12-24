@@ -685,9 +685,14 @@ bool WLEDAPIResponder::HandleHTTPRequest(int fd, const std::string& reqLine,
 
 // ----- JSON builders ------------------------------------------------------
 
+// The WLED version this API behaves like, the same as WLED_COMPAT_VERSION in
+// www/json/wled_common.inc.php.  Clients decide by "ver" whether they support
+// the node and which layout it sends; FPP's own version is in "release".
+static constexpr const char* WLED_COMPAT_VERSION = "0.15.4";
+
 std::string WLEDAPIResponder::BuildInfoJson() {
     Json::Value info;
-    info["ver"] = getFPPVersion();
+    info["ver"] = WLED_COMPAT_VERSION;
     info["vid"] = 0;
     info["cn"] = "FPP";
     info["release"] = getFPPVersion();

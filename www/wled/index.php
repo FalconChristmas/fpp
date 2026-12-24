@@ -856,7 +856,7 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
       block.className = '';
       block.innerHTML =
         '<div class="row"><div style="flex:1;color:var(--c-8);">Name</div><div>' + (i.name||'-') + '</div></div>' +
-        '<div class="row"><div style="flex:1;color:var(--c-8);">Version</div><div>' + (i.ver||'-') + '</div></div>' +
+        '<div class="row"><div style="flex:1;color:var(--c-8);">Version</div><div>' + (i.release||i.ver||'-') + '</div></div>' +
         '<div class="row"><div style="flex:1;color:var(--c-8);">Platform</div><div>' + (i.arch||'-') + '</div></div>' +
         '<div class="row"><div style="flex:1;color:var(--c-8);">IP</div><div>' + (i.ip||'-') + '</div></div>' +
         '<div class="row"><div style="flex:1;color:var(--c-8);">Effects</div><div>' + (i.fxcount||0) + '</div></div>';
