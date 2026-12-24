@@ -21,6 +21,8 @@
 
 <p><b>Update Gateway</b> — Saves the gateway. Like the interface settings, it takes effect when the network restarts or the player reboots.</p>
 
+<p><b>Display Internet Indicator</b> — On by default. When checked, FPP periodically checks whether it can reach the internet through this interface and places a green dot beside that interface's icon in the header. The dot means FPP actually verified internet reachability through the interface, not just that a link or gateway is present. Unchecking it stops FPP from probing that interface at all. The global <code>NetworkInternetProbe</code> setting (<b>Internet Connectivity Indicator</b>) under Host Configuration on the Global Network Settings tab turns probing off for every interface at once.</p>
+
 <h4>DNS Settings</h4>
 
 <p><b>HostName</b> — A short, single-word name for this FPP (8 letters or fewer, alphanumeric plus hyphens, no symbols or spaces) and must be unique on your network. FPP uses it to discover peers and lets you reach the player as <code>http://hostname.local</code> in your browser. Common examples are <code>FPP1</code>, <code>FPP2</code>, <code>FPPM</code>, <code>FPPS1</code>, etc.</p>
