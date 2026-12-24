@@ -4808,8 +4808,8 @@
         "tags": [
           "network"
         ],
-        "summary": "Set networking configuration",
-        "description": "Applies the networking settings for the specified `{interface}` at the OS level and restarts the interface.",
+        "summary": "Apply networking configuration",
+        "description": "Applies all saved network settings at the OS level: every configured interface, DNS, the default gateway and tethering. `{interface}` must be a valid name but does not limit what is applied. If anything changed, any interface or the hotspot may briefly lose its connection, including the one carrying this request.",
         "responses": {
           "200": {
             "description": "Networking configuration applied",
@@ -4824,6 +4824,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid interface name"
           }
         }
       }

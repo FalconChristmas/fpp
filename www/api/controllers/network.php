@@ -1610,16 +1610,20 @@ function network_set_interface()
 }
 
 /**
- * Set networking configuration
+ * Apply networking configuration
  *
- * Applies the networking settings for the specified `{interface}` at the OS
- * level and restarts the interface.
+ * Applies all saved network settings at the OS level: every configured
+ * interface, DNS, the default gateway and tethering. `{interface}` must be a
+ * valid name but does not limit what is applied. If anything changed, any
+ * interface or the hotspot may briefly lose its connection, including the one
+ * carrying this request.
  *
  * @route POST /api/network/interface/{interface}/apply
  * @response 200 Networking configuration applied
  * ```json
  * {"status": "OK", "output": []}
  * ```
+ * @response 400 Invalid interface name
  */
 function network_apply_interface()
 {
