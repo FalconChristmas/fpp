@@ -21,6 +21,13 @@ if (!$wrapped) {
 $skipJSsettings = 1;
 require_once("common.php");
 
+// Wrapped, the output is plain text for a page to show, names from the request
+// included: never HTML, should the URL be opened by itself.
+if ($wrapped) {
+    header('Content-Type: text/plain; charset=utf-8');
+    header('X-Content-Type-Options: nosniff');
+}
+
 DisableOutputBuffering();
 if (!$wrapped) {
     ?>
@@ -153,8 +160,8 @@ $command = "sudo stdbuf --output=L " . __DIR__ . "/../scripts/copy_settings_to_s
 $backupTarget = escapeshellcmd($direction) . ' ' . escapeshellcmd($getStr('storageLocation'));
 FppdLogLine('copystorage.php', 'Backup', 'backup START: ' . $backupTarget . ' (detail: logs/' . basename($tee_log_file) . ', live)');
 
-$output_command = "Command: " . htmlspecialchars($command) . "\n";
-echo $output_command;
+$output_command = "Command: " . $command . "\n";
+echo $wrapped ? $output_command : htmlspecialchars($output_command);
 file_put_contents($tee_log_file, $output_command, FILE_APPEND);
 
 $output_header_end = "----------------------------------------------------------------------------------\n";
@@ -168,7 +175,9 @@ file_put_contents($tee_log_file, $output_header_end, FILE_APPEND);
 // pipefail, the pipeline's reported status is the first stage that actually
 // failed, so $backupRc (used below for the fppd.log FINISH line) means what
 // it always claimed to.
-system("/bin/bash -o pipefail -c " . escapeshellarg($command . " 2>&1 | tee -a " . $tee_log_file), $backupRc);
+// Unwrapped, the page is HTML, and the script repeats names from the request.
+$asHtml = $wrapped ? '' : " | sed -u 's/&/\\&amp;/g; s/</\\&lt;/g; s/>/\\&gt;/g'";
+system("/bin/bash -o pipefail -c " . escapeshellarg($command . " 2>&1 | tee -a " . $tee_log_file . $asHtml), $backupRc);
 echo "\n";
 
 sleep(2);
