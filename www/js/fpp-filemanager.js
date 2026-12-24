@@ -1703,7 +1703,6 @@ function AddFilesToPlaylist (type, files) {
 				id: 'bulkAddAddButton',
 				click: function () {
 					BulkAddPlaylist();
-					CloseModalDialog('bulkAdd');
 				}
 			},
 			Cancel: {
@@ -1800,15 +1799,17 @@ function BulkAddPlaylist () {
 	var result = Post(
 		'api/playlist/' + encodeURIComponent(playlistName),
 		false,
-		JSON.stringify(pl)
+		JSON.stringify(pl),
+		true
 	);
-	if (result.hasOwnProperty('Status') && result.Status == 'Error') {
-		$.jGrowl('Error Saving Playlist: ' + result.Message, {
+	// Post() returns {} for a save that failed: keep the dialog, to try again
+	if (!result.hasOwnProperty('name') || result.Status == 'Error') {
+		$.jGrowl('The playlist could not be saved, so nothing was added to it', {
 			themeState: 'danger'
 		});
-	} else {
-		$.jGrowl('Playlist updated', { themeState: 'success' });
+		return;
 	}
+	$.jGrowl('Playlist updated', { themeState: 'success' });
 	CloseModalDialog('bulkAdd');
 }
 
