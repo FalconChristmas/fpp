@@ -97,7 +97,13 @@ require_once('common.php');
 
     function unmountUSBDevice(usbDevice, mountLocation) {
         $.post("api/backups/devices/unmount/" + usbDevice + "/" + mountLocation).done(function (data) {
-            $('#unmount_' + usbDevice).remove();
+            if (data && data.Status == 'OK') {
+                $('#unmount_' + usbDevice).remove();
+            } else {
+                DialogError('Unmount Failed', EscapeHtml((data && data.Message) || 'The drive is still mounted.'));
+            }
+        }).fail(function () {
+            DialogError('Unmount Failed', 'The unmount request failed, so the drive may still be mounted.');
         });
     }
 </script>
