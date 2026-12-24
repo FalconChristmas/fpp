@@ -8398,7 +8398,7 @@ function ControlFPPD () {
 			IsFPPDrunning();
 		})
 		.fail(function () {
-			DialogError('ERROR', 'Error Settng fppMode to ' + modeText);
+			DialogError('ERROR', btnVal + ' failed');
 		});
 }
 
