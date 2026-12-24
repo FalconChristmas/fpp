@@ -192,6 +192,16 @@ if [ "$DIRECTION" == "TOUSB" -o "$DIRECTION" == "FROMUSB" ]; then
     FSTYPE=$(file -sL -- "/dev/$DEVICE")
     EXTRA_ARGS=""
 
+    # One at a time: every USB copy mounts its drive at /tmp/smnt. An rsync that
+    # outlives this script has the lock open too, and keeps it.
+    exec 9> /run/fpp-filecopy-usb.lock
+    if ! flock -n 9; then
+        echo "Waiting for another USB File Copy to finish..."
+        flock -w 10 9 || Refuse "Another USB File Copy is still running." "Try again when it has finished."
+    fi
+    # Left by a copy that was killed
+    mountpoint -q /tmp/smnt 2>/dev/null && UnmountUSB
+
     # FAT/exFAT have no on-disk ownership, so it must be set at mount time to match
     # the *actual* fpp uid/gid (not hardcoded) -- the fpp uid has not been consistent
     # across FPP's history (500 on older installs/images, 1000 since commit
