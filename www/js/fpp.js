@@ -5565,11 +5565,15 @@ function populateUniverseData (data, reload, input) {
 		if (!ucount) {
 			ucount = 1;
 		}
+		// an emptied box used to be saved as null
+		if (uid == null) {
+			uid = universe.type <= 1 ? 1 : 0;
+		}
 		var startAddress = universe.startChannel;
 		var size = universe.channelCount;
 		var type = universe.type;
 		var unicastAddress = universe.address;
-		var priority = universe.priority;
+		var priority = universe.priority || 0;
 		var syncUniverse = universe.syncUniverse ? universe.syncUniverse : 0;
 		unicastAddress = unicastAddress.trim();
 		var endChannel = universe.startChannel + ucount * size - 1;
@@ -5706,7 +5710,7 @@ function populateUniverseData (data, reload, input) {
 			'/></td>';
 
 		bodyHTML +=
-			"<td><input class='numUniverseCount singleDigitInput' type='number' min='1' max='999' value='" +
+			"<td><input class='numUniverseCount singleDigitInput' type='number' min='1' max='64000' value='" +
 			ucount.toString() +
 			"'" +
 			universeCountDisable +
@@ -6196,9 +6200,8 @@ function postUniverseJSON (input) {
 					document.getElementById('numUniverseCount[' + i + ']').value
 			  );
 		universe.address = document.getElementById('txtIP[' + i + ']').value;
-		universe.priority = parseInt(
-			document.getElementById('txtPriority[' + i + ']').value
-		);
+		universe.priority =
+			parseInt(document.getElementById('txtPriority[' + i + ']').value) || 0;
 		if (!input) {
 			var syncEl = document.getElementById('txtSyncUniverse[' + i + ']');
 			universe.syncUniverse = syncEl ? parseInt(syncEl.value) || 0 : 0;
@@ -6312,11 +6315,23 @@ function validateUniverseData () {
 				returnValue = false;
 			}
 		}
+		// universe count: fppd listens for nothing with none, and sends no more than 64000
+		var txtCount = document.getElementById('numUniverseCount[' + i + ']');
+		if (
+			!isFlatUniverseType(universeType) &&
+			txtCount &&
+			!validateNumber(txtCount, 1, 64000)
+		) {
+			returnValue = false;
+		}
 		// universe
-		if (universeType >= 0 && universeType <= 3) {
+		if (
+			(universeType >= 0 && universeType <= 3) ||
+			universeType == 9
+		) {
 			txtUniverse = document.getElementById('txtUniverse[' + i + ']');
 			var minNum = 1;
-			if (universeType >= 2 && universeType <= 3) minNum = 0;
+			if (universeType >= 2) minNum = 0;
 
 			if (!validateNumber(txtUniverse, minNum, 63999)) {
 				returnValue = false;
@@ -6347,9 +6362,9 @@ function validateUniverseData () {
 			returnValue = false;
 		}
 
-		// priority
+		// priority (the box is hidden for the types without one)
 		txtPriority = document.getElementById('txtPriority[' + i + ']');
-		if (!validateNumber(txtPriority, 0, 9999)) {
+		if (universeType <= 1 && !validateNumber(txtPriority, 0, 9999)) {
 			returnValue = false;
 		}
 
@@ -6358,7 +6373,12 @@ function validateUniverseData () {
 			var txtSyncUniverse = document.getElementById(
 				'txtSyncUniverse[' + i + ']'
 			);
-			if (txtSyncUniverse && !validateNumber(txtSyncUniverse, 0, 63999)) {
+			// left empty, it is saved as 0
+			if (
+				txtSyncUniverse &&
+				txtSyncUniverse.value !== '' &&
+				!validateNumber(txtSyncUniverse, 0, 63999)
+			) {
 				returnValue = false;
 			}
 		}
@@ -6398,7 +6418,8 @@ function validateIPaddress (id, allowHostnames = false) {
 function validateNumber (textbox, minimum, maximum) {
 	var typed = textbox.value;
 	var value = Number(typed);
-	if (value >= minimum && value <= maximum) {
+	// Number('') is 0
+	if (typed.trim() !== '' && value >= minimum && value <= maximum) {
 		return true;
 	}
 	textbox.style.border = 'red solid 1px';
