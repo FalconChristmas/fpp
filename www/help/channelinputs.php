@@ -9,7 +9,7 @@
 
 <h4>E1.31 / ArtNet / DDP Inputs — Top controls</h4>
 <ul>
-    <li><b>Enable Input</b> (checkbox) — Master switch. When unchecked, all network inputs are ignored even if rows are configured.</li>
+    <li><b>Enable Input</b> (checkbox) — Master switch. When unchecked, all network inputs are ignored even if rows are configured. DDP needs nothing more than this: FPP puts DDP data on the channels the sender names, with no row in the table.</li>
     <li><b>Timeout</b> (number, 10–9999 ms, default 1000) — How long to keep the last received data before clearing it if no new packets arrive. Help icon explains: if no new data arrives within this time, the input data is cleared to black. A shorter timeout stops stale looks faster; a longer timeout rides through brief network hiccups.</li>
     <li><b>Inputs Count</b> (text, default “Enter Universe Count”, size 3, max 3) — Type how many input universes you want and click <b>Set</b> to add or remove rows in the table to reach that count.</li>
     <li><b>Delete</b> (red outline) — Removes the currently selected table rows (click a row to select it; selected rows get the <code>selectedEntry</code> class). Not saved until you press <b>Save</b>.</li>
@@ -24,10 +24,10 @@
     <li><b>Input</b> — Row number / order.</li>
     <li><b>Active</b> (checkbox) — Per-row enable. Inactive rows are skipped even when the master Enable is on.</li>
     <li><b>Description</b> (text) — Free-form label for your own reference, e.g. “House front”.</li>
-    <li><b>Input Type</b> (dropdown: E1.31, ArtNet, DDP) — Which protocol this row listens for. E1.31 uses Universe numbers; ArtNet uses Net/Subnet/Universe; DDP is channel-based and has no universe concept. The exact field that appears in the next columns adapts to the chosen type.</li>
+    <li><b>Input Type</b> (dropdown: E1.31 - Multicast, E1.31 - Unicast, ArtNet) — Which protocol this row listens for. DDP is not in the list, as it needs no row: see <b>Enable Input</b> above.</li>
     <li><b>FPP Channel Start</b> (number) — First FPP channel this input drives (1-based). Together with Universe Count × Size it determines how many channels are mapped.</li>
     <li><b>FPP Channel End</b> (read-only calculated) — Last channel covered, updated live as you edit Start/Count/Size.</li>
-    <li><b>Universe #</b> (number) — The first universe number to listen for: from 1 for E1.31, from 0 for ArtNet. DDP rows ignore this concept.</li>
+    <li><b>Universe #</b> (number) — The first universe number to listen for: from 1 for E1.31, from 0 for ArtNet.</li>
     <li><b>Universe Count</b> (number) — How many consecutive universes this row covers, starting at Universe #.</li>
     <li><b>Universe Size</b> (number, typically 512 for E1.31) — Channels per universe. 512 is standard; some ArtNet setups use smaller sizes.</li>
 </ul>

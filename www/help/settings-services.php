@@ -3,7 +3,7 @@
 
 <h4>OS Services (5 checkboxes)</h4>
 <ul>
-    <li><b>Enable rsync</b> (checkbox) — Starts the rsync daemon so other FPP systems can copy sequences/media/OS files <i>to</i> this device via <i>Content Setup → MultiSync / File Copy</i>. Enable on the <b>destination</b> FPP whenever you plan to push files to it.</li>
+    <li><b>Enable rsync</b> (checkbox) — Starts the rsync daemon so other FPP systems can copy sequences/media/OS files to and from this device via <i>MultiSync</i> and <i>File Copy</i>. Enable it on the <b>other</b> FPP: the one you copy files to, or the one you restore from.</li>
     <li><b>Enable Samba/CIFS</b> (checkbox, Advanced) — Starts Samba (<code>smbd</code>/<code>nmbd</code>) for Windows file sharing to browse this device as a network share.</li>
     <li><b>Enable FTP</b> (checkbox, Advanced) — Starts vsftpd for FTP file access.</li>
     <li><b>Enable Local MQTT Broker</b> (checkbox, Advanced) — Starts a Mosquitto broker on localhost:1883 using the <code>fpp</code> user’s credentials. Use it when you want this FPP itself to act as the broker rather than an external host.</li>
