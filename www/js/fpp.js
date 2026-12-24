@@ -5486,6 +5486,17 @@ function IPOutputTypeChanged (item, input) {
 	// socket carrying the aggregate of all their controllers and aren't paced.
 	var pacing = $(item).parent().parent().find('select.pacingRate');
 	pacing.prop('disabled', type == 0 || type == 2);
+
+	// A row is drawn with the fields its saved type has no use for disabled:
+	// follow the new type, or a field shown again above can't be filled in.
+	var row = $(item).closest('tr');
+	row
+		.find('input.txtIP, input.txtMonitor, input.pingButton, input.openButton')
+		.prop('disabled', type == 0 || type == 2);
+	row
+		.find('input.txtUniverse, input.numUniverseCount')
+		.prop('disabled', isFlatUniverseType(type));
+	row.find('input.txtPriority, input.txtSyncUniverse').prop('disabled', type > 1);
 }
 
 function updateUniverseEndChannel (row) {
@@ -5891,6 +5902,15 @@ function InitializeUniverses () {
 	UniverseCount = 0;
 }
 
+// After a row's fields are copied from another row: show, enable and limit them
+// as the copied type needs. Input rows have no change handler: left as they are.
+function UpdateUniverseRowForType (idx) {
+	var sel = document.getElementById('universeType[' + idx + ']');
+	if (sel && sel.hasAttribute('onchange')) {
+		IPOutputTypeChanged(sel, false);
+	}
+}
+
 // Copy one field from row srcIdx to row destIdx. Handles checkboxes vs other
 // inputs/selects and silently skips non-input fields (like 'rowGrip').
 function copyUniverseRowField (fieldName, srcIdx, destIdx) {
@@ -5911,12 +5931,7 @@ function DeleteUniverse (input) {
 			for (var j = 0; j < UNIVERSE_ROW_FIELDS.length; j++) {
 				copyUniverseRowField(UNIVERSE_ROW_FIELDS[j], i, selectedIndex);
 			}
-			var universeType = document.getElementById(
-				'universeType[' + selectedIndex + ']'
-			).value;
-			document.getElementById('txtIP[' + selectedIndex + ']').disabled = !(
-				universeType == '1' || universeType == '3'
-			);
+			UpdateUniverseRowForType(selectedIndex);
 			updateUniverseEndChannel(
 				document.getElementById('tblUniversesBody').rows[selectedIndex]
 			);
@@ -5949,9 +5964,6 @@ function CloneUniverses (cloneNumber) {
 		return;
 	}
 
-	var universeType = document.getElementById(
-		'universeType[' + selectIndex + ']'
-	).value;
 	var size = Number(
 		document.getElementById('txtSize[' + selectIndex + ']').value
 	);
@@ -5979,9 +5991,7 @@ function CloneUniverses (cloneNumber) {
 		document.getElementById('txtStartAddress[' + i + ']').value =
 			startAddress.toString();
 
-		document.getElementById('txtIP[' + i + ']').disabled = !(
-			universeType == '1' || universeType == '3'
-		);
+		UpdateUniverseRowForType(i);
 		updateUniverseEndChannel(
 			document.getElementById('tblUniversesBody').rows[i]
 		);
