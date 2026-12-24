@@ -420,6 +420,14 @@ if (!empty($systems_UsbDevices)) {
             // Only a drive under /mnt/ is one the unmount API takes: no button for
             // others, such as the boot and media drives.
             $usbMountLocation_folder = preg_match('#^/mnt/([A-Za-z0-9._-]+)$#m', (string) $usbMountLocation, $m) ? $m[1] : '';
+            $usbInFileCopy = false;
+            // Where a USB File Copy mounts its drive, and one that was killed
+            // can leave it: that is in use while a File Copy holds its lock.
+            if ($usbMountLocation_folder === '' && preg_match('#^/tmp/smnt$#m', (string) $usbMountLocation)) {
+                exec($SUDO . ' flock -n -E 75 /run/fpp-filecopy-usb.lock true', $lockOutput, $lockRc);
+                $usbInFileCopy = ($lockRc == 75);
+                $usbMountLocation_folder = $usbInFileCopy ? '' : 'filecopy:usb';
+            }
             // Device strings (vendor, model, label, the names of open files) come
             // from whatever is plugged in, so everything below is escaped.
             $onClick_unmount = htmlspecialchars("unmountUSBDevice(" . json_encode($usbName, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . "," .
@@ -440,6 +448,8 @@ if (!empty($systems_UsbDevices)) {
                         <?php if ($usbMountLocation_folder !== '') { ?>
                         <input style='width:13em;' type='button' class='buttons btn-danger' value='Force Unmount'
                             onClick='<?php echo $onClick_unmount; ?>'>
+                        <?php } else if ($usbInFileCopy) { ?>
+                        In use by a File Copy
                         <?php } else { ?>
                         Can't be unmounted here
                         <?php } ?>

@@ -527,7 +527,7 @@
           "backups"
         ],
         "summary": "Unmount device",
-        "description": "Unmounts the drive at `/mnt/{MountLocation}` (defaults to `/mnt/api_mount`).",
+        "description": "Unmounts the drive at `/mnt/{MountLocation}` (defaults to `/mnt/api_mount`). The mount location `filecopy:usb` is the drive that a USB File Copy left mounted when it was killed; that is refused while a File Copy is using it.",
         "responses": {
           "200": {
             "description": "Device unmounted successfully",

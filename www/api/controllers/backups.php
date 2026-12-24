@@ -429,6 +429,8 @@ function MountDevice()
  * Unmount device
  *
  * Unmounts the drive at `/mnt/{MountLocation}` (defaults to `/mnt/api_mount`).
+ * The mount location `filecopy:usb` is the drive that a USB File Copy left mounted
+ * when it was killed; that is refused while a File Copy is using it.
  *
  * @route POST /api/backups/devices/unmount/{DeviceName}/{MountLocation}
  * @response 200 Device unmounted successfully
@@ -453,7 +455,12 @@ function UnmountDevice()
 		return ProxyBackupToRemote('devices/unmount/' . rawurlencode($deviceName) . '/' . rawurlencode($mountLocation), 'POST');
 	}
 	//If a mount location was supplied, adjust the drive mount location to latch it
-	if (isset($mountLocation) && !empty($mountLocation)) {
+	$fileCopyLock = '';
+	if ($mountLocation === 'filecopy:usb') {
+		// The lock copy_settings_to_storage.sh holds while it has a drive there
+		$drive_mount_location = '/tmp/smnt';
+		$fileCopyLock = ' flock -n -E 75 /run/fpp-filecopy-usb.lock ';
+	} else if (isset($mountLocation) && !empty($mountLocation)) {
 		if (!preg_match('/^[A-Za-z0-9._-]+$/', $mountLocation)) {
 			return json(array('Status' => 'Error', 'Message' => 'Invalid mount location'));
 		}
@@ -474,7 +481,9 @@ function UnmountDevice()
 		// there belongs to someone else, so leave it alone.
 		$mountedSource = trim(shell_exec($SUDO . $nsEnter . ' findmnt -n --nofsroot -o SOURCE --mountpoint ' . escapeshellarg($drive_mount_location) . ' 2>/dev/null'));
 		if ($mountedSource === '') {
-			exec($SUDO . ' rmdir -- ' . escapeshellarg($drive_mount_location) . ' 2>/dev/null');
+			if ($fileCopyLock === '') {
+				exec($SUDO . ' rmdir -- ' . escapeshellarg($drive_mount_location) . ' 2>/dev/null');
+			}
 			return json(array('Status' => 'OK', 'Message' => 'Nothing mounted at (' . $drive_mount_location . ')', 'MountLocation' => $drive_mount_location));
 		}
 		if ($mountedSource !== '/dev/' . $deviceName) {
@@ -484,12 +493,18 @@ function UnmountDevice()
 		}
 
 		//Unmount device from the root namespace (it will be mounted there)
-		$umountCmd = exec($SUDO . $nsEnter . ' umount -l -- ' . escapeshellarg($drive_mount_location), $unmountCmdOutput, $unmountCmdResultCode);
+		$umountCmd = exec($SUDO . $nsEnter . $fileCopyLock . ' umount -l -- ' . escapeshellarg($drive_mount_location), $unmountCmdOutput, $unmountCmdResultCode);
+		if ($fileCopyLock !== '' && $unmountCmdResultCode == 75) {
+			return json(array('Status' => 'Error', 'Message' => 'A File Copy is using this drive. Try again when it has finished.', 'MountLocation' => $drive_mount_location));
+		}
 		//This could be incorrect as this result codes are for the mount command, but will give us an idea
 		$unmountCmdOutputText = MountReturnCodeMap($unmountCmdResultCode);
 
 		//Remove the folder that is created for the device to be mounted under
-		exec($SUDO . ' rmdir -- ' . escapeshellarg($drive_mount_location));
+		//(a File Copy keeps its own: one that just started may be about to use it)
+		if ($fileCopyLock === '') {
+			exec($SUDO . ' rmdir -- ' . escapeshellarg($drive_mount_location));
+		}
 
 		//Success
 		if ($unmountCmdResultCode == 0) {
