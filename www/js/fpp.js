@@ -16785,6 +16785,38 @@ function InitHeaderPlayerTooltip () {
 }
 
 /*
+ * Works out how the header shows an interface's wired icon.  The API's flags
+ * are the kernel's (UP, LOWER_UP, NO-CARRIER...), which say nothing about DHCP
+ * or static addressing: that comes from the saved FPP config, when there is one.
+ *
+ * operstate can't be tested with != 'UP' because some drivers (e.g. the
+ * BeagleBone's) report UNKNOWN on a working link.
+ */
+function GetHeaderInterfaceState (e) {
+	var cfg = e.config || {};
+	var flags = e.flags || [];
+	var ipv4 = (e.addr_info || []).filter(function (n) {
+		return n.family === 'inet';
+	});
+	return {
+		ipv4: ipv4,
+		linkDown: flags.includes('NO-CARRIER') || e.operstate === 'DOWN',
+		// A saved Wi-Fi interface with no SSID isn't in use
+		staticIP:
+			cfg.PROTO === 'static' && cfg.ADDRESS && (!('wifi' in e) || cfg.SSID)
+				? cfg.ADDRESS
+				: '',
+		isDHCP: cfg.PROTO === 'dhcp',
+		// Self-assigned (169.254.x.x) and nothing better on the interface
+		onlyLinkLocal:
+			ipv4.length > 0 &&
+			ipv4.every(function (n) {
+				return n.local.startsWith('169.254.') && n.local !== cfg.ADDRESS;
+			})
+	};
+}
+
+/*
  * Called each time the system status JSON is updated to refresh icons in the header bar.
  */
 var headerCache = {}; // Used to cache what we've displayed on screen so we only update it if it has changed
@@ -16820,28 +16852,44 @@ function RefreshHeaderBar () {
 			// as HTML), so the interface's fields are escaped as they're added.
 			var ifname = EscapeHtmlAttr(e.ifname);
 
-			if (!e.flags.some(flag => flag === 'NO-CARRIER')) {
+			var state = GetHeaderInterfaceState(e);
+			var addWiredRow = function (icon, tip, text) {
+				rc.push(
+					'<span ifname="' +
+						ifname +
+						'" class="ipTooltip" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="' +
+						EscapeHeaderTooltipAttr(EscapeHtml(tip)) +
+						'" ><i class="fas fa-network-wired ' +
+						icon +
+						'"></i><small>' +
+						ifname +
+						'<div class="divIPAddress">: ' +
+						EscapeHtml(text) +
+						'</div></small></span>'
+				);
+			};
+
+			if (state.linkDown) {
+				// Nothing connected: hidden, unless a static address was set up
+				// for it, in which case it is expected to be connected.
+				if (state.staticIP) {
+					addWiredRow(
+						'text-danger',
+						'IP: ' + state.staticIP + ' (static) - not connected',
+						state.staticIP
+					);
+				}
+			} else {
 				// Show up interfaces even if they do not have IP configured - eg Colorlight
-				if (e.operstate === 'UP') {
-					if (!(Array.isArray(e.addr_info) && e.addr_info.length > 0)) {
-						var icon = 'text-success';
-						var row =
-							'<span ifname="' +
-							ifname +
-							'" class="ipTooltip" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="' +
-							EscapeHeaderTooltipAttr('IP: ' + EscapeHtml(e.local)) +
-							'" ><i class="fas fa-network-wired ' +
-							icon +
-							'"></i><small>' +
-							ifname +
-							'<div class="divIPAddress">: ' +
-							EscapeHtml(e.local) +
-							'</div></small></span>';
-						rc.push(row);
-					}
+				if (e.operstate === 'UP' && state.ipv4.length === 0) {
+					addWiredRow(
+						state.isDHCP ? 'text-warning' : 'text-success',
+						state.isDHCP ? 'No IP address received from DHCP' : 'No IP address',
+						'No IP'
+					);
 				}
 
-				e.addr_info.forEach(function (n) {
+				state.ipv4.forEach(function (n) {
 					if (
 						n.family === 'inet' &&
 						(n.local == '192.168.8.1' ||
@@ -16886,26 +16934,14 @@ function RefreshHeaderBar () {
 							'</div></small></span>';
 						rc.push(row);
 					} else if (n.family === 'inet') {
-						var icon = 'text-success';
-						if (n.local.startsWith('169.254.') && e.flags.includes('DYNAMIC')) {
-							icon = 'text-warning';
-						} else if (e.flags.includes('STATIC') && e.operstate != 'UP') {
-							icon = 'text-danger';
-						}
 						var ipWithCIDR = formatIPWithCIDR(n.local, n.prefixlen);
-						var row =
-							'<span ifname="' +
-							ifname +
-							'" class="ipTooltip" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="' +
-							EscapeHeaderTooltipAttr('IP: ' + EscapeHtml(ipWithCIDR)) +
-							'" ><i class="fas fa-network-wired ' +
-							icon +
-							'"></i><small>' +
-							ifname +
-							'<div class="divIPAddress">: ' +
-							EscapeHtml(n.local) +
-							'</div></small></span>';
-						rc.push(row);
+						addWiredRow(
+							state.onlyLinkLocal ? 'text-warning' : 'text-success',
+							'IP: ' +
+								ipWithCIDR +
+								(state.onlyLinkLocal ? ' (self-assigned, no DHCP address)' : ''),
+							n.local
+						);
 					}
 				});
 			}
