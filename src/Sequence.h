@@ -24,6 +24,7 @@
 #include <string>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <list>
 #include <map>
@@ -86,6 +87,15 @@ public:
     void SingleStepSequence(void);
     void SingleStepSequenceBack(void);
     int SequenceIsPaused(void);
+
+    // Freeze the output on a frame while leaving the sequence open, so the frame
+    // keeps going out to every channel output.  A frameNumber of -1 holds
+    // whatever is currently displayed.  If timeoutMS is non-zero, the hold is
+    // dropped unless HoldSequence() is called again within that time.
+    void HoldSequence(int frameNumber = -1, int timeoutMS = 0);
+    void ReleaseSequenceHold(void);
+    // The frame passed to the last HoldSequence(), or -1 if not holding
+    int GetHeldFrame(void) const { return m_heldFrame; }
 
     bool hasBridgeData();
     bool isDataProcessed() const { return m_dataProcessed.load(std::memory_order_acquire); }
@@ -316,6 +326,12 @@ private:
     std::atomic<bool> m_haveTriggers{ false };
     void setSeqFile(std::shared_ptr<FSEQFile> f);
     void setTriggers(std::shared_ptr<Triggers> t);
+
+private:
+    // New members go last, the inline accessors above are compiled into plugins
+    std::atomic_int m_heldFrame{ -1 };
+    bool m_holdSeekPending = false;
+    std::chrono::steady_clock::time_point m_holdExpires;
 };
 
 extern Sequence* sequence;

@@ -84,6 +84,10 @@ public:
     void SetPositionInPlaylist(int i) { m_playlistPosition = i; }
     int GetPositionInPlaylist() { return m_playlistPosition; }
 
+    // Pause, but keep outputting the current sequence frame instead of blanking.
+    // Entries without a sequence just pause.
+    virtual void PauseAndHold() { Pause(); }
+
 protected:
     int CanPlay(void);
     void FinishPlay(void);

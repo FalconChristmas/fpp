@@ -111,6 +111,7 @@ public:
     void PrevItem();
 
     void Pause();
+    void PauseAndHold();
     void Resume();
 
     int Cleanup();

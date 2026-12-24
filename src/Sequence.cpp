@@ -390,6 +390,8 @@ int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int 
     readLock.unlock();
 
     seqFlag(m_seqPaused).store(0);
+    m_heldFrame = -1;
+    m_holdSeekPending = false;
     m_seqMSDuration = 0;
     m_seqMSElapsed = 0;
     m_seqMSRemaining = 0;
@@ -878,6 +880,43 @@ void Sequence::ToggleSequencePause(void) {
     seqFlag(m_seqPaused).fetch_xor(1);
 }
 
+void Sequence::HoldSequence(int frameNumber, int timeoutMS) {
+    std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+    if (!IsSequenceRunning()) {
+        return;
+    }
+    m_holdExpires = timeoutMS ? std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMS)
+                              : std::chrono::steady_clock::time_point::max();
+
+    int currentFrame = m_seqStepTime ? m_seqMSElapsed / m_seqStepTime : 0;
+    if (frameNumber < 0) {
+        frameNumber = currentFrame;
+    }
+    if (SequenceIsPaused() && m_heldFrame == frameNumber) {
+        return;
+    }
+    LogDebug(VB_SEQUENCE, "HoldSequence(%d), currently at %d\n", frameNumber, currentFrame);
+    seqFlag(m_seqPaused).store(1);
+    m_heldFrame = frameNumber;
+    m_holdSeekPending = (frameNumber != currentFrame);
+    if (m_holdSeekPending) {
+        SeekSequenceFile(frameNumber);
+    }
+}
+
+void Sequence::ReleaseSequenceHold(void) {
+    std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+    if (m_heldFrame < 0) {
+        return;
+    }
+    LogDebug(VB_SEQUENCE, "ReleaseSequenceHold() at %d\n", (int)m_heldFrame);
+    m_heldFrame = -1;
+    m_holdSeekPending = false;
+    seqFlag(m_seqPaused).store(0);
+    // drop any timing correction that was in progress when the hold started
+    SetChannelOutputRefreshRate(m_seqRefreshRate);
+}
+
 void Sequence::SingleStepSequence(void) {
     seqFlag(m_seqSingleStep).store(1);
 }
@@ -906,8 +945,22 @@ void Sequence::ReadSequenceData(bool forceFirstFrame) {
         return;
     }
 
+    if (m_heldFrame >= 0 && std::chrono::steady_clock::now() > m_holdExpires) {
+        LogDebug(VB_SEQUENCE, "Hold was not renewed, continuing playback\n");
+        ReleaseSequenceHold();
+    }
+
     if ((IsSequenceRunning()) && seqFlag(m_seqPaused).load(std::memory_order_relaxed)) {
-        if (seqFlag(m_seqSingleStep).exchange(0)) {
+        if (m_holdSeekPending) {
+            // Only read once the held frame has been loaded.  The normal read below
+            // skips frames that aren't ready in time, which would miss it.
+            std::unique_lock<std::mutex> lock(frameCacheLock);
+            if (frameCache.empty() && !m_doneRead) {
+                frameLoadSignal.notify_all();
+                return;
+            }
+            m_holdSeekPending = false;
+        } else if (seqFlag(m_seqSingleStep).exchange(0)) {
             // one frame forward: read it as if playing
         } else if (seqFlag(m_seqSingleStepBack).exchange(0)) {
             std::unique_lock<std::mutex> lock(frameCacheLock);
@@ -1337,6 +1390,8 @@ void Sequence::CloseSequenceFile(void) {
     }
     m_seqSyncName.clear();
     seqFlag(m_seqPaused).store(0);
+    m_heldFrame = -1;
+    m_holdSeekPending = false;
 
     if ((!IsEffectRunning()) &&
             ((getFPPmode() != REMOTE_MODE) &&

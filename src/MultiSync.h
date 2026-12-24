@@ -69,6 +69,7 @@ typedef struct {
 // something else, whose Open then discards it.  Remotes from before this
 // ignore an action they don't know.
 #define SYNC_PKT_PREPARE 4
+#define SYNC_PKT_HOLD 5
 
 #define SYNC_FILE_SEQ 0
 #define SYNC_FILE_MEDIA 1
@@ -392,6 +393,7 @@ public:
     void SendSeqSyncStartPacket(const std::string& filename);
     void SendSeqSyncStopPacket(const std::string& filename);
     void SendSeqSyncPacket(const std::string& filename, int frames, float seconds);
+    void SendSeqSyncHoldPacket(const std::string& filename, int frames, float seconds);
     void ShutdownSync(void);
 
     void SendMediaOpenPacket(const std::string& filename);
@@ -414,6 +416,7 @@ public:
     void StartSyncedSequence(const std::string& filename);
     void StopSyncedSequence(const std::string& filename);
     void SyncSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed);
+    void HoldSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed);
 
     void OpenSyncedMedia(const std::string& filename);
     void PrepareSyncedMedia(const std::string& filename);
@@ -682,6 +685,9 @@ private:
     std::map<std::string, MultiSyncStats*> m_syncStats;
     std::string m_syncMaster;
     bool m_multiSyncEnabled = false;
+
+    int m_lastHoldFrameSent = -1; // -1 when not holding
+    int m_masterHoldFrame = -1;   // frame number in the last hold packet received
 };
 
 extern MultiSync* multiSync;
