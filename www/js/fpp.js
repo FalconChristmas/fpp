@@ -5364,7 +5364,8 @@ function SetUniverseCount (input) {
 			for (var j = 0; j < UNIVERSE_ROW_FIELDS.length; j++) {
 				copyUniverseRowField(UNIVERSE_ROW_FIELDS[j], selectIndex, UniverseCount);
 			}
-			if (universe != 0) {
+			// ArtNet and KiNet count from 0; for DDP and Twinkly 0 is no number
+			if (universe != 0 || !isFlatUniverseType(universeType)) {
 				universe += ucount;
 				document.getElementById('txtUniverse[' + UniverseCount + ']').value =
 					universe;
