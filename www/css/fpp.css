@@ -747,6 +747,7 @@ html .ui-button.ui-state-disabled:active {
 /* ======================= */
 
 #fppMenu {
+	--fpp-menu-shadow: rgba(0, 0, 0, 0.35);
 	background: none;
 	float: right;
 }
@@ -3665,6 +3666,19 @@ pre.testData,
 	#navbarNavDropdown {
 		margin-top: 0.25em;
 	}
+
+	/* A menu taller than the window scrolls inside itself, with a shadow on
+	   the bottom edge while there is more below (as the phone drawer does).
+	   FitNavbarMenu() in fpp.js sets the height. */
+	#fppMenu .dropdown-menu {
+		max-height: var(--fpp-menu-max-height, none);
+		overflow-y: auto;
+		background: linear-gradient(var(--bs-dropdown-bg), var(--bs-dropdown-bg))
+				bottom / 100% 2.5rem no-repeat local,
+			linear-gradient(to top, var(--fpp-menu-shadow), transparent) bottom /
+				100% 2rem no-repeat scroll;
+		background-color: var(--bs-dropdown-bg);
+	}
 }
 
 @media all and (max-width: 990px) {
@@ -3713,48 +3727,51 @@ pre.testData,
 		padding: 15px;
 	}
 
+	/* 56px keeps the close button beside the drawer on screen on a small phone. */
+	#fppMenu {
+		--fpp-drawer-width: min(330px, calc(100vw - 56px));
+	}
+
+	/* The drawer is the one thing that scrolls: an open submenu is full height
+	   inside it. 100vh on iOS runs on behind Safari's toolbar, hence dvh.
+	   Phones hide scrollbars, so a shadow on the bottom edge marks that there
+	   is more below; the "local" layer scrolls with the menu and covers it at
+	   the end. */
 	#fppMenu .navbar-collapse {
+		--fpp-drawer-bg: var(--fpp-bg-card);
 		position: fixed;
 		display: block;
 		top: 0px;
 		height: 100vh;
-		width: 330px;
+		height: 100dvh;
+		width: var(--fpp-drawer-width);
 		right: 0;
 		margin-right: 0 !important;
 		z-index: 1032;
 		visibility: visible;
-		background-color: rgb(153, 153, 153);
-		overflow-y: visible;
+		background: linear-gradient(var(--fpp-drawer-bg), var(--fpp-drawer-bg))
+				bottom / 100% 2.5rem no-repeat local,
+			linear-gradient(to top, var(--fpp-menu-shadow), transparent) bottom /
+				100% 2rem no-repeat scroll;
+		background-color: var(--fpp-drawer-bg);
+		overflow-x: hidden;
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		border-top: none;
 		text-align: left;
 		padding-right: 0;
 		padding-left: 0;
 		max-height: none !important;
-		-webkit-transform: translate3d(330px, 0, 0);
-		-moz-transform: translate3d(330px, 0, 0);
-		-o-transform: translate3d(330px, 0, 0);
-		-ms-transform: translate3d(330px, 0, 0);
-		transform: translate3d(330px, 0, 0);
+		-webkit-transform: translate3d(var(--fpp-drawer-width), 0, 0);
+		-moz-transform: translate3d(var(--fpp-drawer-width), 0, 0);
+		-o-transform: translate3d(var(--fpp-drawer-width), 0, 0);
+		-ms-transform: translate3d(var(--fpp-drawer-width), 0, 0);
+		transform: translate3d(var(--fpp-drawer-width), 0, 0);
 		-webkit-transition: all 0.5s cubic-bezier(0.685, 0.0473, 0.346, 1);
 		-moz-transition: all 0.5s cubic-bezier(0.685, 0.0473, 0.346, 1);
 		-o-transition: all 0.5s cubic-bezier(0.685, 0.0473, 0.346, 1);
 		-ms-transition: all 0.5s cubic-bezier(0.685, 0.0473, 0.346, 1);
 		transition: all 0.5s cubic-bezier(0.685, 0.0473, 0.346, 1);
-	}
-
-	[data-bs-theme='light'] #fppMenu .navbar-collapse::after {
-		background-color: #ffffff;
-	}
-
-	#fppMenu .navbar-collapse::after {
-		top: 0;
-		left: 0;
-		height: 100%;
-		width: 100%;
-		position: absolute;
-		display: block;
-		content: '';
-		z-index: 1;
 	}
 
 	#fppMenu .navbar-collapse .dropdown-toggle:after {
@@ -3808,11 +3825,11 @@ pre.testData,
 	}
 
 	.nav-open #fppMenu .navbar-translate {
-		-webkit-transform: translate3d(-330px, 0, 0);
-		-moz-transform: translate3d(-330px, 0, 0);
-		-o-transform: translate3d(-330px, 0, 0);
-		-ms-transform: translate3d(-330px, 0, 0);
-		transform: translate3d(-330px, 0, 0);
+		-webkit-transform: translate3d(calc(-1 * var(--fpp-drawer-width)), 0, 0);
+		-moz-transform: translate3d(calc(-1 * var(--fpp-drawer-width)), 0, 0);
+		-o-transform: translate3d(calc(-1 * var(--fpp-drawer-width)), 0, 0);
+		-ms-transform: translate3d(calc(-1 * var(--fpp-drawer-width)), 0, 0);
+		transform: translate3d(calc(-1 * var(--fpp-drawer-width)), 0, 0);
 	}
 
 	#fppMenu.navbar .navbar-translate {
@@ -3856,10 +3873,8 @@ pre.testData,
 		width: auto;
 		margin-bottom: 15px;
 		padding-top: 0;
-		height: 65vh;
 		animation: none;
 		opacity: 1;
-		overflow-y: auto;
 	}
 
 	@keyframes fadeIn {

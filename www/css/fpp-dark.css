@@ -300,17 +300,17 @@
     color: var(--bs-body-color) !important;
 }
 
+[data-bs-theme="dark"] #fppMenu {
+    --fpp-menu-shadow: rgba(0, 0, 0, 0.7);
+}
+
 /* ------------------------------------------------------------- */
 /* Mobile (< 991px) slide-out navigation                        */
 /* ------------------------------------------------------------- */
 
 @media (max-width: 990px) {
     [data-bs-theme="dark"] #fppMenu .navbar-collapse {
-        background-color: var(--bs-secondary-bg);
-    }
-
-    [data-bs-theme="dark"] #fppMenu .navbar-collapse::after {
-        background-color: var(--bs-secondary-bg);
+        --fpp-drawer-bg: var(--bs-secondary-bg);
     }
 
     [data-bs-theme="dark"] #fppMenu .navbar-collapse .navbar-nav .nav-item .nav-link {

@@ -370,6 +370,15 @@ function common_PageLoad_DOM_Setup () {
 
 function common_PageLoad_PostDOMLoad_ActionsSetup () {
 	$(document).on('click', '.navbar-toggler', ToggleMenu);
+	$(document).on('shown.bs.dropdown', '#fppMenu', function (e) {
+		FitNavbarMenu();
+		// On a phone the menu that was open closes above this one, after this
+		// event, and Safari leaves the drawer scrolled past the tapped heading.
+		setTimeout(function () {
+			e.target.scrollIntoView({ block: 'nearest' });
+		}, 0);
+	});
+	$(window).on('resize', FitNavbarMenu);
 	$(document).on('keydown', handleKeypress);
 
 	// Handling touch
@@ -526,6 +535,7 @@ function watchMenuContainerHeight () {
 			stickyLayoutRefreshTimer = null;
 			if (menuContainerHeight() !== stickyLayoutMenuHeight) {
 				common_ViewPortChange();
+				FitNavbarMenu();
 			}
 		}, 100);
 	}).observe(el);
@@ -16249,6 +16259,22 @@ function ScheduleCalendarItemInfo (item) {
 		info += '<span class="text-muted">Entry is disabled.</span><br>';
 
 	return info;
+}
+
+// Limit an open top menu to the space between it and the bottom of the window,
+// so a long one scrolls. Only fpp.css's wide layout uses the value; on a phone
+// the whole drawer scrolls. Going straight from one menu to another, the old
+// one is still marked open when this runs, hence every open menu.
+function FitNavbarMenu () {
+	document
+		.querySelectorAll('#fppMenu .dropdown-menu.show')
+		.forEach(function (menu) {
+			var room = window.innerHeight - menu.getBoundingClientRect().top - 8;
+			menu.style.setProperty(
+				'--fpp-menu-max-height',
+				Math.max(room, 200) + 'px'
+			);
+		});
 }
 
 function ToggleMenu () {
