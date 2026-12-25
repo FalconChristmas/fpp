@@ -1575,6 +1575,7 @@ bool VideoInputManager::StartSource(SourceInfo& source) {
                     if (!shutdownFlag->load() && !RtspFailedForNoVideo(pipeline)) {
                         LogWarn(VB_MEDIAOUT, "VideoInputManager: Source '%s' error: %s (%s)\n",
                                 sourceName.c_str(), err ? err->message : "?", debug ? debug : "");
+                        AddSourceWarning("Video input '" + sourceName + "' failed to start");
                     }
                     if (err) g_error_free(err);
                     g_free(debug);
@@ -1854,6 +1855,7 @@ bool VideoInputManager::StartSourceWithAudio(SourceInfo& source) {
                         LogWarn(VB_MEDIAOUT, "VideoInputManager: Source '%s' error [%s]: %s (%s)\n",
                                 sourceName.c_str(), srcName,
                                 err ? err->message : "?", debug ? debug : "");
+                        AddSourceWarning("Video input '" + sourceName + "' failed to start");
                     }
                     if (err) g_error_free(err);
                     g_free(debug);
