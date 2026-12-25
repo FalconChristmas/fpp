@@ -6675,6 +6675,7 @@ function show_details (args) {
 	return retval.join('<br/>');
 }
 
+// callback(moved): whether the file is now in its folder
 function moveFile (file, callback = null) {
 	$.post('api/file/move/' + encodeURIComponent(file))
 		.done(function (data) {
@@ -6682,13 +6683,13 @@ function moveFile (file, callback = null) {
 				DialogError('File Move Error', data.status);
 			}
 			if (callback != null) {
-				callback();
+				callback('OK' == data.status);
 			}
 		})
 		.fail(function (data) {
 			DialogError('File Move Error', 'Unexpected error while to move file');
 			if (callback != null) {
-				callback();
+				callback(false);
 			}
 		});
 }

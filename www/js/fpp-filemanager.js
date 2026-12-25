@@ -1491,7 +1491,14 @@ function pageSpecific_PageLoad_PostDOMLoad_ActionsSetup () {
 			return;
 		}
 		console.log('Process file: ' + file.filename);
-		moveFile(file.filename, function () {
+		moveFile(file.filename, function (moved) {
+			var itemEl = document.getElementById('filepond--item-' + file.id);
+			if (!moved && itemEl) {
+				// It says "Upload complete" by now, in green.
+				itemEl.dataset.filepondItemState = 'processing-error';
+				var mainEl = itemEl.querySelector('.filepond--file-status-main');
+				if (mainEl) mainEl.textContent = 'Not moved';
+			}
 			// Each upload completion used to fire its own full sweep, so N
 			// parallel uploads sent ~10xN listing requests with overlapping
 			// rounds. Coalesce completions arriving together into one sweep.
