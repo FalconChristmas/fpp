@@ -2755,8 +2755,40 @@ function psiDetailsForEntrySimpleBranch (entry, editMode) {
 	return EscapeHtml(result);
 }
 
-function psiDetailsForEntrySimple (entry, editMode) {
+// The description of an entry's type. A playlist not opened in the editor since
+// an older FPP can hold a type FPP no longer has (mqtt, volume): the status page
+// lists it with the fields it holds. The editor converts those two instead
+// (UpgradePlaylist).
+function GetPlaylistEntryType (entry, editMode) {
 	var pet = playlistEntryTypes[entry.type];
+	if (pet || editMode) {
+		return pet;
+	}
+
+	pet = { args: {} };
+	if (entry.type == 'mqtt' || entry.type == 'volume') {
+		pet.deprecated = 1;
+	}
+	Object.keys(entry).forEach(function (key) {
+		if (
+			['type', 'enabled', 'playOnce', 'note', 'displayMode'].includes(key) ||
+			!/^\w+$/.test(key) ||
+			!['string', 'number', 'boolean'].includes(typeof entry[key])
+		) {
+			return;
+		}
+		pet.args[key] = {
+			name: key,
+			description: key,
+			type: 'string',
+			simpleUI: true
+		};
+	});
+	return pet;
+}
+
+function psiDetailsForEntrySimple (entry, editMode) {
+	var pet = GetPlaylistEntryType(entry, editMode);
 	var result = '';
 	var keys = Object.keys(pet.args);
 	for (var i = 0; i < keys.length; i++) {
@@ -2832,7 +2864,7 @@ function psiDetailsForEntrySimple (entry, editMode) {
 }
 
 function psiDetailsForEntry (entry, editMode) {
-	var pet = playlistEntryTypes[entry.type];
+	var pet = GetPlaylistEntryType(entry, editMode);
 	var result = '';
 
 	result += psiDetailsBegin();
@@ -3147,7 +3179,7 @@ function GetPlaylistRowHTML (ID, entry, editMode, entryIssues = []) {
 			rowNum +
 			'.</td>';
 
-	var pet = playlistEntryTypes[entry.type];
+	var pet = GetPlaylistEntryType(entry, editMode);
 	var deprecated = '';
 
 	if (typeof pet.deprecated === 'number' && pet.deprecated == 1) {
@@ -3157,7 +3189,7 @@ function GetPlaylistRowHTML (ID, entry, editMode, entryIssues = []) {
 
 	HTML +=
 		"<td><div class='psi'><div class='psiHeader' >" +
-		PlaylistEntryTypeToString(entry.type) +
+		(PlaylistEntryTypeToString(entry.type) || EscapeHtml(entry.type)) +
 		// fppd plays a sub-playlist whatever its flag says
 		(disabled && entry.type != 'playlist' ? ' (disabled)' : '') +
 		':' +
@@ -3166,7 +3198,7 @@ function GetPlaylistRowHTML (ID, entry, editMode, entryIssues = []) {
 			? WarningIcon(entryIssues, null, 'playlistEntryWarningIcon')[0].outerHTML
 			: '') +
 		"<span style='display: none;' class='entryType'>" +
-		entry.type +
+		EscapeHtml(entry.type) +
 		"</span></div><div class='psiData'>";
 
 	if (entry.type == 'dynamic') {
