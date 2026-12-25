@@ -5980,6 +5980,12 @@ function PluginApiDeclaredFunctions($file)
             continue;
         }
 
+        if ($t[0] === T_CURLY_OPEN || $t[0] === T_DOLLAR_OPEN_CURLY_BRACES) {
+            // "{$x}" and "${x}" in a string: they close with a plain "}".
+            $depth++;
+            continue;
+        }
+
         if ($t[0] === T_NAMESPACE) {
             // Anything declared from here on is namespaced and cannot collide
             // with FPP's global functions.
