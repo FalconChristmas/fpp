@@ -96,6 +96,12 @@ function fpp_overlay_running()
     return is_array($r) ? $r : [];
 }
 
+// The WLED version this shim behaves like, the same as WLED_COMPAT_VERSION in
+// src/WLEDAPIResponder.cpp.  Clients decide by "ver" whether they support the
+// node and which layout it sends; FPP's own version is in "release".  Not 16.0
+// or later: those report light capabilities in each segment, not in leds.seglc.
+define('WLED_COMPAT_VERSION', '0.15.4');
+
 // Build the /json/info payload. Includes the minimum fields the WLED-iOS
 // app reads: mac, name, ver, leds.count, ip, brand, product.
 function build_wled_info()
@@ -129,7 +135,7 @@ function build_wled_info()
     $platform = $status['platform'] ?? 'FPP';
 
     return [
-        'ver'      => $version,
+        'ver'      => WLED_COMPAT_VERSION,
         'vid'      => intval(date('ymd') . '0'),
         'cn'       => 'FPP',
         'release'  => $version,
