@@ -6,7 +6,10 @@ require_once "../common.php";
  * Get network interface details
  *
  * Returns detailed information about network interfaces, their IP addresses,
- * and Wi-Fi signal strength.
+ * and Wi-Fi signal strength.  `colorLight` is true on an interface that an
+ * enabled ColorLight panel matrix sends on, and absent on the others.
+ * `rxPackets` is only given when `operstate` is `UNKNOWN`: 0 suggests that
+ * nothing is connected.
  *
  * @route GET /api/network/interface
  * @response 200 Network interface details

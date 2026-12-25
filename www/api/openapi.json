@@ -4587,7 +4587,7 @@
           "network"
         ],
         "summary": "Get network interface details",
-        "description": "Returns detailed information about network interfaces, their IP addresses, and Wi-Fi signal strength.",
+        "description": "Returns detailed information about network interfaces, their IP addresses, and Wi-Fi signal strength.  `colorLight` is true on an interface that an enabled ColorLight panel matrix sends on, and absent on the others. `rxPackets` is only given when `operstate` is `UNKNOWN`: 0 suggests that nothing is connected.",
         "responses": {
           "200": {
             "description": "Network interface details",

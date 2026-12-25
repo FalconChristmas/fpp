@@ -16785,6 +16785,42 @@ function InitHeaderPlayerTooltip () {
 }
 
 /*
+ * Works out how the header colors an interface's icon.  The API's flags
+ * are the kernel's (UP, LOWER_UP, NO-CARRIER...), which say nothing about DHCP
+ * or static addressing: that comes from the saved FPP config, when there is one.
+ *
+ * operstate can be UNKNOWN (e.g. some BeagleBones) with or without a cable;
+ * rxPackets is then the best hint, except on ColorLight ports, which may only send.
+ */
+function GetHeaderInterfaceState (e) {
+	var cfg = e.config || {};
+	var flags = e.flags || [];
+	var ipv4 = (e.addr_info || []).filter(function (n) {
+		return n.family === 'inet';
+	});
+	return {
+		ipv4: ipv4,
+		linkDown: flags.includes('NO-CARRIER') || e.operstate === 'DOWN',
+		// A saved Wi-Fi interface with no SSID isn't in use
+		staticIP:
+			cfg.PROTO === 'static' && cfg.ADDRESS && (!('wifi' in e) || cfg.SSID)
+				? cfg.ADDRESS
+				: '',
+		// ColorLight ports need no address, so lacking one isn't a DHCP failure
+		expectsDHCP: cfg.PROTO === 'dhcp' && !e.colorLight,
+		neverReceived: e.operstate === 'UNKNOWN' && e.rxPackets === 0,
+		hasReceived: e.operstate === 'UNKNOWN' && e.rxPackets > 0,
+		// Self-assigned (169.254.x.x) and nothing better on the interface
+		onlyLinkLocal:
+			!e.colorLight &&
+			ipv4.length > 0 &&
+			ipv4.every(function (n) {
+				return n.local.startsWith('169.254.') && n.local !== cfg.ADDRESS;
+			})
+	};
+}
+
+/*
  * Called each time the system status JSON is updated to refresh icons in the header bar.
  */
 var headerCache = {}; // Used to cache what we've displayed on screen so we only update it if it has changed
@@ -16820,28 +16856,56 @@ function RefreshHeaderBar () {
 			// as HTML), so the interface's fields are escaped as they're added.
 			var ifname = EscapeHtmlAttr(e.ifname);
 
-			if (!e.flags.some(flag => flag === 'NO-CARRIER')) {
+			var state = GetHeaderInterfaceState(e);
+			var addIconRow = function (icon, tip, text) {
+				rc.push(
+					'<span ifname="' +
+						ifname +
+						'" class="ipTooltip" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="' +
+						EscapeHeaderTooltipAttr(EscapeHtml(tip)) +
+						'" ><i class="fas ' +
+						('wifi' in e ? 'fa-wifi ' : 'fa-network-wired ') +
+						icon +
+						'"></i><small>' +
+						ifname +
+						'<div class="divIPAddress">: ' +
+						EscapeHtml(text) +
+						'</div></small></span>'
+				);
+			};
+
+			if (state.linkDown) {
+				// Nothing connected: hidden, unless it is set up with a static
+				// address or a ColorLight output, so should be connected.
+				if (state.staticIP) {
+					addIconRow(
+						'text-danger',
+						'IP: ' + state.staticIP + ' (static) - not connected',
+						state.staticIP
+					);
+				} else if (e.colorLight) {
+					addIconRow(
+						'text-danger',
+						'ColorLight output - not connected',
+						'No link'
+					);
+				}
+			} else {
 				// Show up interfaces even if they do not have IP configured - eg Colorlight
-				if (e.operstate === 'UP') {
-					if (!(Array.isArray(e.addr_info) && e.addr_info.length > 0)) {
-						var icon = 'text-success';
-						var row =
-							'<span ifname="' +
-							ifname +
-							'" class="ipTooltip" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="' +
-							EscapeHeaderTooltipAttr('IP: ' + EscapeHtml(e.local)) +
-							'" ><i class="fas fa-network-wired ' +
-							icon +
-							'"></i><small>' +
-							ifname +
-							'<div class="divIPAddress">: ' +
-							EscapeHtml(e.local) +
-							'</div></small></span>';
-						rc.push(row);
-					}
+				if (
+					state.ipv4.length === 0 &&
+					(e.operstate === 'UP' || (state.hasReceived && state.expectsDHCP))
+				) {
+					addIconRow(
+						state.expectsDHCP ? 'text-warning' : 'text-success',
+						state.expectsDHCP
+							? 'No IPv4 address received from DHCP'
+							: 'No IPv4 address',
+						'No IP'
+					);
 				}
 
-				e.addr_info.forEach(function (n) {
+				state.ipv4.forEach(function (n) {
 					if (
 						n.family === 'inet' &&
 						(n.local == '192.168.8.1' ||
@@ -16885,27 +16949,16 @@ function RefreshHeaderBar () {
 							EscapeHtml(n.local) +
 							'</div></small></span>';
 						rc.push(row);
-					} else if (n.family === 'inet') {
-						var icon = 'text-success';
-						if (n.local.startsWith('169.254.') && e.flags.includes('DYNAMIC')) {
-							icon = 'text-warning';
-						} else if (e.flags.includes('STATIC') && e.operstate != 'UP') {
-							icon = 'text-danger';
-						}
+					} else if (!(state.onlyLinkLocal && state.neverReceived)) {
+						// Skips a self-assigned address where there is likely no cable
 						var ipWithCIDR = formatIPWithCIDR(n.local, n.prefixlen);
-						var row =
-							'<span ifname="' +
-							ifname +
-							'" class="ipTooltip" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="' +
-							EscapeHeaderTooltipAttr('IP: ' + EscapeHtml(ipWithCIDR)) +
-							'" ><i class="fas fa-network-wired ' +
-							icon +
-							'"></i><small>' +
-							ifname +
-							'<div class="divIPAddress">: ' +
-							EscapeHtml(n.local) +
-							'</div></small></span>';
-						rc.push(row);
+						addIconRow(
+							state.onlyLinkLocal ? 'text-warning' : 'text-success',
+							'IP: ' +
+								ipWithCIDR +
+								(state.onlyLinkLocal ? ' (self-assigned)' : ''),
+							n.local
+						);
 					}
 				});
 			}
