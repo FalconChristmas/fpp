@@ -1864,7 +1864,8 @@ function CollectBackupArea($config_key, $config_data, $configDir = null)
         return null;
     }
 
-    //Areas with sub-areas: one entry each, read even when missing (as they always were)
+    //Areas with sub-areas: one entry each, read even when missing (as they always were),
+    //except a binary file: a missing or empty one would be a blank entry to restore
     $area_data = null;
     foreach ($setting_file_to_backup as $sfi => $sfd) {
         $file_data = array();
@@ -1879,6 +1880,9 @@ function CollectBackupArea($config_key, $config_data, $configDir = null)
                 }
             } else {
                 $file_data = array(ReadBackupFile($sfi, $sfd['location'], $binary));
+                if ($binary && $file_data[0] === '') {
+                    continue;
+                }
             }
         } else if ($sfd['type'] == "function") {
             //The function named under the backup location returns the data
@@ -1919,8 +1923,7 @@ function ConfigAreasForFolder($root)
 
     $areas = $system_config_areas;
     unset($areas['all']);
-    //Not staged (the EEPROM box restores it): read here, the missing file
-    //would restore as an empty EEPROM
+    //Not staged: the EEPROM box restores it
     unset($areas['virtualEEPROM']);
     unset($areas['settings']['file']['email']);
     unset($areas['settings']['file']['timezone']);
