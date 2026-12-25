@@ -10,7 +10,7 @@ if (isset($_REQUEST['T'])) {
     foreach (fpp_overlay_models() as $m) {
         $modelName = $m['Name'] ?? ($m['name'] ?? null);
         if (!$modelName) continue;
-        $current = !empty($m['effectRunning']) || (intval($m['isActive'] ?? 0) > 0);
+        $current = intval($m['isActive'] ?? 0) > 0;
         $new = ($t === 2) ? (!$current ? 1 : 0) : ($t === 1 ? 1 : 0);
         $url = fpp_local_url('/api/overlays/model/') . rawurlencode($modelName) . '/state';
         $payload = json_encode(['State' => $new]);

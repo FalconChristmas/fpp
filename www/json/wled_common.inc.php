@@ -250,7 +250,8 @@ function build_wled_state()
         $w = max(1, intval($m['width']  ?? 1));
         $h = max(1, intval($m['height'] ?? 1));
         $len = $w * $h;
-        $isOn = !empty($m['effectRunning']) || (intval($m['isActive'] ?? 0) > 0);
+        // By its state alone: turned off, a model keeps its effect.
+        $isOn = intval($m['isActive'] ?? 0) > 0;
         if ($isOn) { $anyOn = true; }
 
         $fxIdx = 0;

@@ -785,16 +785,15 @@ std::string WLEDAPIResponder::BuildStateJson() {
         int h = m->getHeight();
         int len = std::max(1, w) * std::max(1, h);
 
-        bool on = false;
+        // By its state alone: turned off, a model keeps its effect.
+        bool on = (int)m->getState().getState() > 0;
         std::string fxName;
         {
             std::unique_lock<std::recursive_mutex> lock(m->getRunningEffectMutex());
             if (m->getRunningEffect()) {
-                on = true;
                 fxName = m->getRunningEffect()->name();
             }
         }
-        if ((int)m->getState().getState() > 0) on = true;
         if (on) anyOn = true;
 
         int fxIdx = 0;
