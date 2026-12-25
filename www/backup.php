@@ -731,6 +731,10 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
     //Should probably skip restoring data if the restore data is actually empty (maybe no config existed when the backup was made)
     //this is also avoid false negatives of restore failures for areas where there wasn't any data to restore
     $restore_data_is_empty = (empty($restore_area_data) || is_null($restore_area_data)) ? true : false;
+    //A player with no virtual EEPROM is backed up as an empty one: that is not data to write over this player's
+    if ($restore_area_key == "virtualEEPROM" && is_array_empty($restore_area_data)) {
+        $restore_data_is_empty = true;
+    }
 
     //set some initial values
     $settings_restored[$restore_area_key]['SUCCESS'] = $save_result;
