@@ -2823,6 +2823,10 @@ void MainLoop(void) {
                     // start fails, a later pass sees the idle and acts.
                     if (Player::Switching() || !Player::INSTANCE.Cleanup()) {
                         unrecorded = true;
+                    } else if (time(nullptr) < minValidTime) {
+                        // The clock is obviously wrong: nothing scheduled
+                        // starts, as below.
+                        sleepms = 50;
                     } else {
                         if (Player::INSTANCE.GetForceStopped())
                             scheduler->CheckIfShouldBePlayingNow(0, Player::INSTANCE.GetScheduleEntry());
