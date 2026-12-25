@@ -13542,6 +13542,12 @@ function PopulateExpressionVarHelpers () {
 //    just land as literal text unless wrapped.
 function RenderVarInsertHelper ($helper, targetId, shouldWrap) {
 	$helper.empty();
+	// In "=..." a variable is its bare name; %%name%% is only for text, which
+	// "==...==" is too.
+	function insertAs (name) {
+		var isFormula = /^=(?!=)/.test(document.getElementById(targetId).value);
+		return shouldWrap && !isFormula ? '%%' + name + '%%' : name;
+	}
 	var $input = $(
 		"<input type='text' list='" +
 			VAR_INSERT_DATALIST_ID +
@@ -13549,7 +13555,7 @@ function RenderVarInsertHelper ($helper, targetId, shouldWrap) {
 	).on('change', function () {
 		var name = $(this).val();
 		if (name) {
-			InsertAtCursor(document.getElementById(targetId), shouldWrap ? '%%' + name + '%%' : name);
+			InsertAtCursor(document.getElementById(targetId), insertAs(name));
 		}
 		$(this).val('');
 	});
@@ -13588,7 +13594,7 @@ function RenderVarInsertHelper ($helper, targetId, shouldWrap) {
 		var len = targetEl.value.length;
 		targetEl.focus();
 		targetEl.setSelectionRange(len, len);
-		InsertAtCursor(targetEl, shouldWrap ? '%%' + name + '%%' : name);
+		InsertAtCursor(targetEl, insertAs(name));
 	});
 	$helper.append($("<div class='d-flex align-items-center'></div>").append($input, $arrow));
 }
