@@ -11484,57 +11484,56 @@ function RenderCommandListRows (id) {
 // commandEditorTarget/Callback/CancelCallback commandEditor.php's own
 // script already tracks) right before opening the nested picker, then
 // restore it - by literally reopening the same outer editor with that
-// captured state as its data - once the nested pick is saved OR cancelled.
-var commandListPendingOuterReopen = null;
+// captured state as its data - once the nested picker has closed, however it
+// was closed: Save, Cancel, the x, Esc or a click outside it.
+//
+// A stack, innermost last: an If picked into an If's list has a list of its own.
+var commandListOuterEditors = [];
 
 function CaptureOuterEditorAndOpenNested (nestedTarget, nestedData, title, saveButton) {
 	// Inline lists (#3209) have no outer editor, and commandEditor.php's
 	// globals may not even exist yet.
 	var listId = nestedTarget.split('||')[0];
 	if ($('#commandEditorPopup.show').find('#' + listId).length) {
-		commandListPendingOuterReopen = {
+		commandListOuterEditors.push({
 			target: commandEditorTarget,
 			data: CommandToJSON('editorCommand', 'tblCommandEditor', {}),
 			callback: commandEditorCallback,
 			cancelCallback: commandEditorCancelCallback,
 			args: commandEditorArgs,
 			onReady: commandEditorOnReady
-		};
+		});
 	} else {
-		commandListPendingOuterReopen = null;
+		commandListOuterEditors = [];
 	}
-	ShowCommandEditor(nestedTarget, nestedData, 'CommandListRowSavedThenReopen', 'CommandListRowCancelledThenReopen', {
+	ShowCommandEditor(nestedTarget, nestedData, 'CommandListRowSaved', '', {
 		title: title,
 		saveButton: saveButton,
 		cancelButton: 'Cancel',
 		showPresetSelect: true,
 		presetInsertsReference: true
 	});
+
+	// fppDialog is a Bootstrap-modal wrapper, not jQuery UI - "close" maps to
+	// .modal('hide'), an async CSS-transition teardown, and reopening before
+	// it is over leaves the modal's chrome hidden. Bootstrap's "fully hidden"
+	// event is also the one thing every way of closing it has in common.
+	$('#commandEditorPopup')
+		.off('hidden.bs.modal.commandList')
+		.on('hidden.bs.modal.commandList', function (e) {
+			if (e.target === this) {
+				ReopenOuterCommandEditor();
+			}
+		});
 }
 
-function ReopenOuterCommandEditorAfterCommandListPick () {
-	var outer = commandListPendingOuterReopen;
-	commandListPendingOuterReopen = null;
-	if (!outer) {
-		return;
-	}
-	function doReopen () {
-		// Re-render the outer form exactly as it was, including whatever
-		// commandlist state was already accumulated in commandListState -
-		// InitCommandLists reads the (unchanged) hidden field value again,
-		// so rows added/edited before this nested pick are still there.
-		// Restore the outer editor's own args and onReady.
+function ReopenOuterCommandEditor () {
+	var outer = commandListOuterEditors.pop();
+	if (outer) {
+		// Re-render the outer form exactly as it was, with its own args and
+		// onReady. Its command lists come from outer.data.
 		ShowCommandEditor(outer.target, outer.data, outer.callback, outer.cancelCallback, outer.args, outer.onReady);
 	}
-	// fppDialog (fpp.js ~line 705) is a Bootstrap-modal wrapper, not jQuery
-	// UI - "close" maps to .modal('hide'), an async CSS-transition teardown.
-	// The nested picker's own Save/Cancel handler (commandEditor.php) calls
-	// that hide immediately before invoking our callback, so the hide is
-	// still in flight here. Reopening synchronously (or after a guessed
-	// timeout) races that teardown: the new content loads correctly but the
-	// modal chrome itself doesn't reliably become visible. Wait for
-	// Bootstrap's own "fully hidden" event instead of guessing a duration.
-	$('#commandEditorPopup').one('hidden.bs.modal', doReopen);
 }
 
 function AddCommandListRow (id) {
@@ -11550,43 +11549,34 @@ function EditCommandListRow (id, idx) {
 // index this edit was for - no extra global state needed for a widget that
 // may have several independent instances on one page (e.g. If's
 // thenCommands and elseCommands at once).
-function CommandListRowSavedThenReopen (target, data) {
+function CommandListRowSaved (target, data) {
+	commandEditorCallback = ''; // one Save per pick: a double click calls this twice
 	if (data && data.command) {
 		var parts = target.split('||');
 		var id = parts[0];
 		var idx = parseInt(parts[1], 10);
-		if (!commandListState[id]) {
-			commandListState[id] = [];
-		}
+		// The list of an outer editor is taken from, and put back into, the
+		// data captured before this pick, which the reopened form is rebuilt
+		// from. Not commandListState[id]: every editor uses the same ids, so
+		// the nested one, set to a command with a list of its own, has reset
+		// it. ID encodes its own position as "..._arg_N" (see PrintArgInputs),
+		// which is exactly the index CommandToJSON's positional args array uses.
+		var outer = commandListOuterEditors[commandListOuterEditors.length - 1];
+		var argIndex = parseInt(id.replace(/^.*_arg_/, ''), 10) - 1;
+		var list = outer ? JSON.parse(outer.data.args[argIndex] || '[]') : commandListState[id] || [];
 		if (idx === -1) {
-			commandListState[id].push(data);
+			list.push(data);
 		} else {
-			commandListState[id][idx] = data;
+			list[idx] = data;
 		}
-		// commandListPendingOuterReopen.data was captured via CommandToJSON
-		// *before* this nested pick happened, so it still holds the old
-		// pre-edit commandlist JSON in this arg's slot. Patch that slot with
-		// the freshly updated array now, or the reopened outer form (which
-		// rebuilds entirely from this captured data) would show the stale
-		// list instead of what was just added/edited. ID encodes its own
-		// position as "..._arg_N" (see PrintArgInputs), which is exactly the
-		// index CommandToJSON's positional args array uses.
-		if (commandListPendingOuterReopen) {
-			var m = id.match(/_arg_(\d+)$/);
-			if (m) {
-				var argIndex = parseInt(m[1], 10) - 1;
-				commandListPendingOuterReopen.data.args = commandListPendingOuterReopen.data.args || [];
-				commandListPendingOuterReopen.data.args[argIndex] = JSON.stringify(commandListState[id]);
-			}
+		if (outer) {
+			outer.data.args[argIndex] = JSON.stringify(list);
 		} else {
-			RenderCommandListRows(id); // inline list: no outer editor to rebuild
+			// inline list: no outer editor to rebuild
+			commandListState[id] = list;
+			RenderCommandListRows(id);
 		}
 	}
-	ReopenOuterCommandEditorAfterCommandListPick();
-}
-
-function CommandListRowCancelledThenReopen () {
-	ReopenOuterCommandEditorAfterCommandListPick();
 }
 
 function RemoveCommandListRow (id, idx) {
