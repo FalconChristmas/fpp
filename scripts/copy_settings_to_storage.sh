@@ -18,6 +18,7 @@ PrintBanner() {
         fi
         echo "This output is also saved in logs/fppd.log."
     else
+        # DoJsonBackupToUSB() in www/common.php looks for this line
         echo "BACKUP COMPLETE"
         if [ -n "$SKIPPED" ]; then
             echo "The selected items that the backup has have been successfully copied."

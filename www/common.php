@@ -5829,7 +5829,9 @@ function DoJsonBackupToUSB()
         $url = LocalWebURL('/copystorage.php?wrapped=1&direction=TOUSB&path=') . urlencode($fileCopy_BackupPath) . '&storageLocation=' . $selected_jsonConfigBackupUSBLocation . '&flags=JsonBackups&delete=no';
 
         $ctx = stream_context_create(array('http' => array('method' => 'POST')));
-        if (file_get_contents($url, false, $ctx) === false) {
+        $output = file_get_contents($url, false, $ctx);
+        //The page answers 200 however the copy went: the script's end banner says whether it worked
+        if ($output === false || strpos($output, 'BACKUP COMPLETE') === false) {
             /* Handle error */
             error_log(
                 'DoJsonBackupToUSB: Something went wrong trying to call filecopy endpoint to copy JSON Backups to the specified device. (' . json_encode(
