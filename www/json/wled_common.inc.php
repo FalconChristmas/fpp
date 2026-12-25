@@ -84,8 +84,46 @@ function fpp_overlay_models()
     return is_array($models) ? $models : [];
 }
 
+// fppd's own WLED API (src/WLEDAPIResponder.cpp), which answers the apps'
+// WebSocket.  Null when it isn't there: the WLEDAPIResponder setting turns it
+// off.
+function fpp_wled_responder($path, $post = null)
+{
+    global $settings;
+    $port = intval($settings['WLEDAPIPort'] ?? 0);
+    $ch = curl_init('http://127.0.0.1:' . (($port > 0 && $port < 65536) ? $port : 32327) . $path);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 1,
+        CURLOPT_TIMEOUT        => 5,
+    ]);
+    if ($post !== null) {
+        curl_setopt_array($ch, [
+            CURLOPT_POSTFIELDS => $post,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+        ]);
+    }
+    $body = curl_exec($ch);
+    $connected = curl_errno($ch) !== CURLE_COULDNT_CONNECT;
+    curl_close($ch);
+    if ($post !== null) {
+        return $connected ? true : null;
+    }
+    $j = is_string($body) ? json_decode($body, true) : null;
+    return is_array($j) ? $j : null;
+}
+
+// The effects by their WLED number, as fppd's API has them: a retired effect's
+// place is kept as "RSVD", so it isn't /api/overlays/effects.
 function fpp_overlay_effects()
 {
+    static $list = null;
+    if ($list === null) {
+        $list = fpp_wled_responder('/json/eff');
+    }
+    if ($list !== null) {
+        return $list;
+    }
     $eff = fpp_curl_json('/api/overlays/effects');
     return is_array($eff) ? $eff : [];
 }

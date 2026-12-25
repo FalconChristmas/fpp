@@ -1,6 +1,7 @@
 <?php
 // /json/state — minimal GET implementation, reflects FPP overlay-model state.
-// POST is accepted and best-effort translated to FPP overlay calls.
+// POST is applied by fppd's own WLED API, as the same message on /ws is; without
+// it, only on/off is translated to FPP overlay calls.
 require_once __DIR__ . '/../wled_common.inc.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -13,9 +14,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' || $_SERVER['REQUEST_METHOD'] === 'PUT
     $body = json_decode($raw, true);
     $applied = [];
 
+    if (is_array($body) && fpp_wled_responder('/json/state', $raw) !== null) {
+        $body = null;
+    }
+
     if (is_array($body) && !empty($body['seg'])) {
+        // WLED takes one segment object as well as an array of them.
+        if (!is_array($body['seg']) || !array_is_list($body['seg'])) {
+            $body['seg'] = [$body['seg']];
+        }
         $models = fpp_overlay_models();
         foreach ($body['seg'] as $s) {
+            if (!is_array($s)) continue;
             $segId = intval($s['id'] ?? 0);
             if (!isset($models[$segId])) continue;
             $modelName = $models[$segId]['Name'] ?? ($models[$segId]['name'] ?? null);
