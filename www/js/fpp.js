@@ -4029,7 +4029,8 @@ function GetPlaylistEntry (row) {
 			var v = $(row)
 				.find('.field_' + a.name)
 				.text();
-			if (parseInt(v) == v) {
+			// Only text the number would give back: not '007', '1.0', '0x10' or 'NaN'
+			if (!isNaN(parseInt(v)) && String(parseInt(v)) === v) {
 				e[a.name] = parseInt(v);
 			} else {
 				e[a.name] = v;
