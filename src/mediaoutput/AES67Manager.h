@@ -1241,6 +1241,9 @@ private:
     // it is a precondition of anchoring anything to PTP.
     bool WaitForPtpLock(int timeoutMs);
 
+    // fppd is stopping, or Shutdown() has run.
+    bool IsStopping() const;
+
     // Restart ptp4l/phc2sys if they have died (link flap, OOM, manual kill),
     // and notice a PTP clock that has stepped out from under the pipelines'
     // RTP anchors.  Returns true when the caller should rebuild everything.

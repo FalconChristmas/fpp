@@ -54,6 +54,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -69,6 +70,8 @@
 #include "mediaoutput.h"
 #include "settings.h"
 #include "../SysSocket.h"
+
+extern std::atomic_int runMainFPPDLoop;
 
 // ──────────────────────────────────────────────────────────────────────────────
 // AES67 namespace helpers
@@ -648,6 +651,11 @@ bool AES67Manager::ApplyConfigLocked() {
     std::map<int, std::string> deferred;
 
     for (const auto& inst : m_config.instances) {
+        // Starting a stream can block for many seconds; Shutdown() takes down
+        // those already running.
+        if (IsStopping()) {
+            return false;
+        }
         if (!inst.enabled) continue;
 
         bool wantSend = (inst.mode == "send" || inst.mode == "both");
@@ -1221,6 +1229,9 @@ void AES67Manager::AnchorToPtpLock() {
     bool locked = false;
     if (m_config.ptpLockWaitMs > 0) {
         locked = WaitForPtpLock(m_config.ptpLockWaitMs);
+        if (IsStopping()) {
+            return;
+        }
         if (!locked) {
             LogWarn(VB_MEDIAOUT,
                     "AES67Manager: PTP did not settle within %dms (state %s) — "
@@ -1602,6 +1613,12 @@ AES67Manager::PtpSettleState AES67Manager::PtpSettledNow(std::string* portStateO
     return PtpSettleState::NotSettled;
 }
 
+// m_stopping alone comes too late for an apply from the API: Shutdown() runs
+// after the HTTP server has gone, and that waits for its requests to finish.
+bool AES67Manager::IsStopping() const {
+    return m_stopping.load() || runMainFPPDLoop.load() <= 0;
+}
+
 // Block on PtpSettledNow() above until it says the clock has settled, or until
 // the caller's patience runs out.  Returns true if it settled.
 bool AES67Manager::WaitForPtpLock(int timeoutMs) {
@@ -1624,7 +1641,7 @@ bool AES67Manager::WaitForPtpLock(int timeoutMs) {
 
     std::string reported;
     for (;;) {
-        if (m_stopping.load()) {
+        if (IsStopping()) {
             return false;
         }
         if (!IsPtp4lRunning()) {
