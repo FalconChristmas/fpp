@@ -178,6 +178,8 @@ $uploadData_IsProtected = true;
 $settings_restored = array();
 //restore done state
 $restore_done = false;
+//why a restore had nothing to report, set by doRestore()
+$restore_nothing_message = '';
 //Restored Network Setting tracking
 $network_settings_restored = false;
 $network_settings_restored_post_apply = array('wired_network' => "", 'wifi_network' => "");
@@ -303,7 +305,7 @@ if (isset($_POST['btnDownloadConfig'])) {
  */
 function doRestore($restore_Area, $restore_Data, $restore_Filepath, $restore_keepNetworkSettings = true, $restore_keepMasterSlaveSettings = true, $restore_Source = 'page')
 {
-    global $system_config_areas, $keepNetworkSettings, $keepMasterSlaveSettings, $fpp_backup_format_version, $backup_errors, $restore_done, $uploadData_IsProtected;
+    global $system_config_areas, $keepNetworkSettings, $keepMasterSlaveSettings, $fpp_backup_format_version, $backup_errors, $restore_done, $uploadData_IsProtected, $settings_restored, $restore_nothing_message;
 
     $keepNetworkSettings = $restore_keepNetworkSettings;
     $keepMasterSlaveSettings = $restore_keepMasterSlaveSettings;
@@ -438,9 +440,46 @@ function doRestore($restore_Area, $restore_Data, $restore_Filepath, $restore_kee
         exec('sudo touch /fpp_restored');
     }
 
+    //Nothing was tried and nothing went wrong: say why.  Not a $backup_errors
+    //entry, a File Copy restore counts those as failures.
+    $restore_nothing_message = '';
+    if (empty($backup_errors) && !RestoreHasResults($settings_restored)) {
+        $is_all = (strtolower($restore_area_main) == 'all');
+        if ($keepNetworkSettings && ($is_all || $restore_area_main == 'network') && !is_array_empty($file_contents_decoded['network'] ?? array())) {
+            $restore_nothing_message = "Nothing was restored: this player's network settings were kept.";
+        } else if ($is_all) {
+            $restore_nothing_message = "Nothing was restored: the backup has nothing to restore.";
+        } else {
+            $restore_nothing_message = "Nothing was restored: the backup has nothing usable for the selected area.";
+        }
+    }
+
     //$restore_done is set if we got to actually call the function to restore data, if there was some sort of error with the data beforehand it will never get set
     //use this as a simple check so we can return other data (what errors we had)
-    return !empty($restore_result) ? array('success' => true, 'message' => $restore_result) : array('success' => false, 'message' => $backup_errors);
+    return !empty($restore_result) ? array('success' => true, 'message' => $restore_result) : array('success' => false, 'message' => ($restore_nothing_message !== '' ? $restore_nothing_message : $backup_errors));
+}
+
+/**
+ * Whether a restore has any result to show: an area, or a sub-area, that was
+ * tried and has an outcome.
+ *
+ * @param mixed $restored $settings_restored, or one area's entry in it.
+ * @return bool
+ */
+function RestoreHasResults($restored)
+{
+    if (!is_array($restored)) {
+        return false;
+    }
+    if (array_key_exists('ATTEMPT', $restored) && array_key_exists('SUCCESS', $restored)) {
+        return true;
+    }
+    foreach ($restored as $sub_area) {
+        if (RestoreHasResults($sub_area)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -3516,7 +3555,13 @@ if ($skipHTMLCodeOutput === false) {
                                             <?php
                                         }
                                         ?>
-                                        <?php if ($restore_done == true) {
+                                        <?php if ($restore_nothing_message !== '') {
+                                            ?>
+                                            <div id="restoreNothingFlag" class="callout callout-warning">
+                                                <?= htmlspecialchars($restore_nothing_message) ?>
+                                            </div>
+                                            <?php
+                                        } else if ($restore_done == true) {
                                             ?>
                                             <div id="rebootFlag" style="display: block;" class="callout callout-warning">Backup
                                                 Restored, FPPD Restart or Reboot may be required.
