@@ -16785,12 +16785,12 @@ function InitHeaderPlayerTooltip () {
 }
 
 /*
- * Works out how the header shows an interface's wired icon.  The API's flags
+ * Works out how the header colors an interface's icon.  The API's flags
  * are the kernel's (UP, LOWER_UP, NO-CARRIER...), which say nothing about DHCP
  * or static addressing: that comes from the saved FPP config, when there is one.
  *
- * operstate can't be tested with != 'UP' because some drivers (e.g. the
- * BeagleBone's) report UNKNOWN on a working link.
+ * operstate can be UNKNOWN (e.g. some BeagleBones) with or without a cable;
+ * rxPackets is then the best hint, except on ColorLight ports, which may only send.
  */
 function GetHeaderInterfaceState (e) {
 	var cfg = e.config || {};
@@ -16806,9 +16806,13 @@ function GetHeaderInterfaceState (e) {
 			cfg.PROTO === 'static' && cfg.ADDRESS && (!('wifi' in e) || cfg.SSID)
 				? cfg.ADDRESS
 				: '',
-		isDHCP: cfg.PROTO === 'dhcp',
+		// ColorLight ports need no address, so lacking one isn't a DHCP failure
+		expectsDHCP: cfg.PROTO === 'dhcp' && !e.colorLight,
+		neverReceived: e.operstate === 'UNKNOWN' && e.rxPackets === 0,
+		hasReceived: e.operstate === 'UNKNOWN' && e.rxPackets > 0,
 		// Self-assigned (169.254.x.x) and nothing better on the interface
 		onlyLinkLocal:
+			!e.colorLight &&
 			ipv4.length > 0 &&
 			ipv4.every(function (n) {
 				return n.local.startsWith('169.254.') && n.local !== cfg.ADDRESS;
@@ -16853,13 +16857,14 @@ function RefreshHeaderBar () {
 			var ifname = EscapeHtmlAttr(e.ifname);
 
 			var state = GetHeaderInterfaceState(e);
-			var addWiredRow = function (icon, tip, text) {
+			var addIconRow = function (icon, tip, text) {
 				rc.push(
 					'<span ifname="' +
 						ifname +
 						'" class="ipTooltip" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="bottom" data-bs-title="' +
 						EscapeHeaderTooltipAttr(EscapeHtml(tip)) +
-						'" ><i class="fas fa-network-wired ' +
+						'" ><i class="fas ' +
+						('wifi' in e ? 'fa-wifi ' : 'fa-network-wired ') +
 						icon +
 						'"></i><small>' +
 						ifname +
@@ -16870,21 +16875,32 @@ function RefreshHeaderBar () {
 			};
 
 			if (state.linkDown) {
-				// Nothing connected: hidden, unless a static address was set up
-				// for it, in which case it is expected to be connected.
+				// Nothing connected: hidden, unless it is set up with a static
+				// address or a ColorLight output, so should be connected.
 				if (state.staticIP) {
-					addWiredRow(
+					addIconRow(
 						'text-danger',
 						'IP: ' + state.staticIP + ' (static) - not connected',
 						state.staticIP
 					);
+				} else if (e.colorLight) {
+					addIconRow(
+						'text-danger',
+						'ColorLight output - not connected',
+						'No link'
+					);
 				}
 			} else {
 				// Show up interfaces even if they do not have IP configured - eg Colorlight
-				if (e.operstate === 'UP' && state.ipv4.length === 0) {
-					addWiredRow(
-						state.isDHCP ? 'text-warning' : 'text-success',
-						state.isDHCP ? 'No IP address received from DHCP' : 'No IP address',
+				if (
+					state.ipv4.length === 0 &&
+					(e.operstate === 'UP' || (state.hasReceived && state.expectsDHCP))
+				) {
+					addIconRow(
+						state.expectsDHCP ? 'text-warning' : 'text-success',
+						state.expectsDHCP
+							? 'No IPv4 address received from DHCP'
+							: 'No IPv4 address',
 						'No IP'
 					);
 				}
@@ -16933,13 +16949,14 @@ function RefreshHeaderBar () {
 							EscapeHtml(n.local) +
 							'</div></small></span>';
 						rc.push(row);
-					} else if (n.family === 'inet') {
+					} else if (!(state.onlyLinkLocal && state.neverReceived)) {
+						// Skips a self-assigned address where there is likely no cable
 						var ipWithCIDR = formatIPWithCIDR(n.local, n.prefixlen);
-						addWiredRow(
+						addIconRow(
 							state.onlyLinkLocal ? 'text-warning' : 'text-success',
 							'IP: ' +
 								ipWithCIDR +
-								(state.onlyLinkLocal ? ' (self-assigned, no DHCP address)' : ''),
+								(state.onlyLinkLocal ? ' (self-assigned)' : ''),
 							n.local
 						);
 					}

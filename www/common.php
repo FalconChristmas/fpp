@@ -4548,6 +4548,29 @@ function ConfigPathIsCredential($path)
     return false;
 }
 
+/**
+ * Names of the interfaces that enabled ColorLight panel matrices send on.  They
+ * carry raw Ethernet frames, so need no IP address.
+ */
+function network_colorlight_interfaces()
+{
+    global $settings;
+
+    $file = $settings['channelOutputsJSON'];
+    $config = file_exists($file) ? json_decode(file_get_contents($file), true) : null;
+    $outputs = is_array($config) ? ($config['channelOutputs'] ?? null) : null;
+    $names = array();
+    foreach (is_array($outputs) ? $outputs : array() as $output) {
+        if (is_array($output) && !empty($output['enabled']) &&
+            ($output['type'] ?? '') === 'LEDPanelMatrix' &&
+            ($output['subType'] ?? '') === 'ColorLight5a75') {
+            // eth1 is fppd's default too (ColorLight-5a-75.cpp)
+            $names[] = $output['interface'] ?? 'eth1';
+        }
+    }
+    return $names;
+}
+
 function network_list_interfaces_obj()
 {
     global $settings;
@@ -4557,6 +4580,7 @@ function network_list_interfaces_obj()
     $rc = array();
 
     $wifiObj = network_wifi_strength_obj();
+    $colorLight = network_colorlight_interfaces();
     if ($settings["Platform"] == "MacOS") {
         $output = exec("ipconfig getiflist");
         $parts = preg_split("/\s+/", trim($output));
@@ -4567,6 +4591,9 @@ function network_list_interfaces_obj()
             $obj->ifname = $int;
             $obj->addr_info = array();
             $obj->flags = array();
+            if (in_array($int, $colorLight, true)) {
+                $obj->colorLight = true;
+            }
             array_push($obj->addr_info, new \stdClass());
             $lastKey = "";
             foreach ($config as $line) {
@@ -4630,6 +4657,17 @@ function network_list_interfaces_obj()
             if (file_exists($cfgFile)) {
                 $result = parse_ini_file($cfgFile);
                 $rec["config"] = network_redact_interface_config($result);
+            }
+            if (in_array($ifname, $colorLight, true)) {
+                $rec["colorLight"] = true;
+            }
+            // The driver hasn't reported a link state.  If the port has never
+            // received a packet, it most likely has no cable.
+            if (($rec["operstate"] ?? "") === "UNKNOWN") {
+                $rx = @file_get_contents("/sys/class/net/" . $ifname . "/statistics/rx_packets");
+                if ($rx !== false) {
+                    $rec["rxPackets"] = intval($rx);
+                }
             }
         }
     }
