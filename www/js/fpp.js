@@ -1988,6 +1988,20 @@ function Convert24HFromUIFormat (tm) {
 	return newTime;
 }
 
+// Only the pages with time fields of their own include the time picker, but a
+// plugin's command can have a time argument, and Run FPP Command is on every
+// page.
+function WithTimePicker (callback) {
+	if ($.fn.timepicker) {
+		callback();
+		return;
+	}
+	if (!$('#timePickerCSS').length) {
+		$('head').append("<link id='timePickerCSS' rel='stylesheet' href='css/jquery.timepicker.css'>");
+	}
+	$.ajax({ url: 'js/jquery.timepicker.js', dataType: 'script', cache: true }).done(callback);
+}
+
 function InitializeTimeInputs (format = 'H:i:s') {
 	$('.time').timepicker({
 		timeFormat: format,
@@ -14948,10 +14962,12 @@ function PrintArgInputs (tblCommand, configAdjustable, args, startCount = 1) {
 	});
 
 	if (haveTime) {
-		InitializeTimeInputs();
-		for (const [key, value] of timeOptions) {
-			$('#' + key).timepicker(value);
-		}
+		WithTimePicker(function () {
+			InitializeTimeInputs();
+			for (const [key, value] of timeOptions) {
+				$('#' + key).timepicker(value);
+			}
+		});
 	}
 
 	if (haveDate) {
