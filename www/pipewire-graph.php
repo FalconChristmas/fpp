@@ -1199,6 +1199,7 @@
                         selectNode(d);
                     })
                     .call(d3.drag()
+                        .clickDistance(CLICK_DISTANCE)
                         .on('start', dragStarted)
                         .on('drag', dragged)
                         .on('end', dragEnded));
@@ -1346,11 +1347,20 @@
             }
 
             // ── Drag behaviour ────────────────────────────────────────────
+            // A press that moves less than this (pixels) is a click.
+            const CLICK_DISTANCE = 4;
+
             function dragStarted(e, d) {
-                d3.select(this).raise();
+                d._pressed = [e.sourceEvent.clientX, e.sourceEvent.clientY];
             }
 
             function dragged(e, d) {
+                // Raised only once it is a drag: raising re-inserts the box,
+                // and the browser then sends it no click.
+                if (d._pressed && !(Math.hypot(e.sourceEvent.clientX - d._pressed[0], e.sourceEvent.clientY - d._pressed[1]) <= CLICK_DISTANCE)) {
+                    d._pressed = null;
+                    d3.select(this).raise();
+                }
                 d._x += e.dx;
                 d._y += e.dy;
                 d3.select(this).attr('transform', `translate(${d._x},${d._y})`);
