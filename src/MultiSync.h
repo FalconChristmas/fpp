@@ -69,6 +69,7 @@ typedef struct {
 // something else, whose Open then discards it.  Remotes from before this
 // ignore an action they don't know.
 #define SYNC_PKT_PREPARE 4
+#define SYNC_PKT_HOLD 5
 
 #define SYNC_FILE_SEQ 0
 #define SYNC_FILE_MEDIA 1
@@ -392,6 +393,7 @@ public:
     void SendSeqSyncStartPacket(const std::string& filename);
     void SendSeqSyncStopPacket(const std::string& filename);
     void SendSeqSyncPacket(const std::string& filename, int frames, float seconds);
+    void SendSeqSyncHoldPacket(const std::string& filename, int frames, float seconds);
     void ShutdownSync(void);
 
     void SendMediaOpenPacket(const std::string& filename);
@@ -414,6 +416,9 @@ public:
     void StartSyncedSequence(const std::string& filename);
     void StopSyncedSequence(const std::string& filename);
     void SyncSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed);
+    void HoldSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed);
+    // Main loop, remote mode
+    void CheckHoldTimeout();
 
     void OpenSyncedMedia(const std::string& filename);
     void PrepareSyncedMedia(const std::string& filename);
@@ -682,6 +687,20 @@ private:
     std::map<std::string, MultiSyncStats*> m_syncStats;
     std::string m_syncMaster;
     bool m_multiSyncEnabled = false;
+
+    // Sending a hold: the frame in the last hold packet, -1 when not holding.
+    // Set by the output thread, reset by the sequence's open, start and stop.
+    static constexpr int HOLD_STOPPED = -2; // no holds until the next open or start
+    static constexpr int HOLD_PACKETS_AT_START = 3;
+    static constexpr int HOLD_PACKET_INTERVAL_MS = 250;
+    std::atomic_int m_lastHoldFrameSent{ -1 };
+    int m_holdPacketsSent = 0;
+    long long m_lastHoldPacketMS = 0;
+
+    // Receiving one
+    static constexpr int HOLD_TIMEOUT_MS = 10000;
+    int m_masterHoldFrame = -1; // frame number in the last hold packet received
+    long long m_lastHoldReceivedMS = 0;
 };
 
 extern MultiSync* multiSync;

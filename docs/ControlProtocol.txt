@@ -53,6 +53,10 @@ buf[7]     = Sync Action:
            that the Open and Start which follow begin without delay.  A
            hint only: the master may play something else instead.
            Receivers from before it was added ignore it.
+   - 0x05  Hold (FSEQ only) - stay on the given frame until a Sync for a
+           different frame.  While paused, the player sends a few at once
+           and then four a second, each with a normal Sync for the same
+           frame.  A remote that hears neither for 10 seconds goes dark.
 buf[8]     = Sync Type:
    - 0x00  FSEQ
    - 0x01  Media

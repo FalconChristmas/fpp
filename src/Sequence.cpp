@@ -391,6 +391,7 @@ int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int 
 
     seqFlag(m_seqPaused).store(0);
     m_heldFrame = -1;
+    m_holdSeekPending = false;
     m_seqMSDuration = 0;
     m_seqMSElapsed = 0;
     m_seqMSRemaining = 0;
@@ -883,15 +884,22 @@ void Sequence::ToggleSequencePause(void) {
     seqFlag(m_seqPaused).fetch_xor(1);
 }
 
-void Sequence::HoldSequence(void) {
+void Sequence::HoldSequence(int frameNumber) {
     std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
-    if (!IsSequenceRunning() || m_heldFrame >= 0) {
+    if (!IsSequenceRunning() || (m_heldFrame >= 0 && (frameNumber < 0 || frameNumber == m_heldFrame))) {
         return;
     }
-    int frame = m_seqStepTime ? m_seqMSElapsed / m_seqStepTime : 0;
-    LogDebug(VB_SEQUENCE, "HoldSequence() at %d\n", frame);
-    m_heldFrame = frame;
+    int currentFrame = m_seqStepTime ? m_seqMSElapsed / m_seqStepTime : 0;
+    if (frameNumber < 0) {
+        frameNumber = currentFrame;
+    }
+    LogDebug(VB_SEQUENCE, "HoldSequence(%d), currently at %d\n", frameNumber, currentFrame);
+    m_heldFrame = frameNumber;
     seqFlag(m_seqPaused).store(1);
+    m_holdSeekPending = (frameNumber != currentFrame);
+    if (m_holdSeekPending) {
+        SeekSequenceFile(frameNumber);
+    }
 }
 
 void Sequence::ReleaseSequenceHold(void) {
@@ -901,6 +909,7 @@ void Sequence::ReleaseSequenceHold(void) {
     }
     LogDebug(VB_SEQUENCE, "ReleaseSequenceHold() at %d\n", (int)m_heldFrame);
     m_heldFrame = -1;
+    m_holdSeekPending = false;
     seqFlag(m_seqPaused).store(0);
     // drop any timing correction that was in progress when the hold started
     SetChannelOutputRefreshRate(m_seqRefreshRate);
@@ -941,7 +950,16 @@ void Sequence::ReadSequenceData(bool forceFirstFrame) {
     }
 
     if ((IsSequenceRunning()) && seqFlag(m_seqPaused).load(std::memory_order_relaxed)) {
-        if (seqFlag(m_seqSingleStep).exchange(0)) {
+        if (m_holdSeekPending) {
+            // Only read once the held frame has been loaded.  The normal read below
+            // skips frames that aren't ready in time, which would miss it.
+            std::unique_lock<std::mutex> lock(frameCacheLock);
+            if (frameCache.empty() && !m_doneRead) {
+                frameLoadSignal.notify_all();
+                return;
+            }
+            m_holdSeekPending = false;
+        } else if (seqFlag(m_seqSingleStep).exchange(0)) {
             // one frame forward: read it as if playing
         } else if (seqFlag(m_seqSingleStepBack).exchange(0)) {
             std::unique_lock<std::mutex> lock(frameCacheLock);
@@ -1372,6 +1390,7 @@ void Sequence::CloseSequenceFile(void) {
     m_seqSyncName.clear();
     seqFlag(m_seqPaused).store(0);
     m_heldFrame = -1;
+    m_holdSeekPending = false;
 
     if ((!IsEffectRunning()) &&
             ((getFPPmode() != REMOTE_MODE) &&
