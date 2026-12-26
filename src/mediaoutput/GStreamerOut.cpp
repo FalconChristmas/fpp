@@ -1415,6 +1415,12 @@ static gboolean OnAutoplugQuery(GstElement* bin, GstPad* pad, GstElement* elemen
 // output-buffer-count frames ago -- is no longer held.  It waits as a full
 // queue would: the frames ahead of it are shown and released in their time.
 // A flush or a stop wakes it.
+//
+// A display keeps the frame on screen until a newer one is shown, so the wait
+// for that frame's buffer ends only if one of the frames after it gets there.
+// ShowLateFrames() keeps the elements in between from dropping them for being
+// late; a new element after the ISP must not either.  They can still be lost,
+// to a seek's flush for one, so the wait gives up in the end (IspWaitIsStuck()).
 struct IspOutputRing {
     std::mutex lock;
     std::condition_variable released;
@@ -1422,6 +1428,7 @@ struct IspOutputRing {
     guint64 frames = 0;              // frames given to the ISP so far
     std::vector<ino_t> written;      // by frame % count: the buffer that frame was written into
     std::map<ino_t, int> held;       // memories alive per ISP buffer
+    guint overwritten = 0;           // times the wait gave up
 };
 
 static GQuark IspHoldQuark() {
@@ -1484,6 +1491,34 @@ static GstPadProbeReturn OnIspOutput(GstPad*, GstPadProbeInfo* info, gpointer da
     return GST_PAD_PROBE_OK;
 }
 
+// Whether the ISP waits for a buffer that nothing will release.  With no newer
+// frame left after the ISP, that is certain.  With one, it is on its way to
+// replace the frame -- unless two displays each keep a different one, so a wait
+// longer than any normal gap between frames counts too (and shorter than
+// STALL_TIMEOUT_MS, which ends the video).  Only the time spent playing: before
+// that, a video built ahead of its start waits for as long as it takes.
+static bool IspWaitIsStuck(const IspOutputRing& ring, ino_t target, std::chrono::steady_clock::duration waited,
+                           std::chrono::steady_clock::duration playing) {
+    for (ino_t id : ring.written) {
+        if (id && id != target && ring.held.count(id)) {
+            return playing >= std::chrono::seconds(3);
+        }
+    }
+    return waited >= std::chrono::milliseconds(100);
+}
+
+static bool ParentIsPlaying(GstPad* pad) {
+    GstElement* element = gst_pad_get_parent_element(pad);
+    if (!element) {
+        return false;
+    }
+    GST_OBJECT_LOCK(element);
+    bool playing = GST_STATE(element) == GST_STATE_PLAYING;
+    GST_OBJECT_UNLOCK(element);
+    gst_object_unref(element);
+    return playing;
+}
+
 // A frame for the ISP: wait until the buffer it will be written into is free.
 static GstPadProbeReturn OnIspInput(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
     auto ring = *static_cast<std::shared_ptr<IspOutputRing>*>(data);
@@ -1493,13 +1528,27 @@ static GstPadProbeReturn OnIspInput(GstPad* pad, GstPadProbeInfo* info, gpointer
     }
     ino_t target = ring->written[ring->frames % ring->count];
     auto start = std::chrono::steady_clock::now();
+    auto playingSince = start;
     bool logged = false;
     while (target && ring->held.count(target)) {
         if (GST_PAD_IS_FLUSHING(pad)) {
             return GST_PAD_PROBE_DROP;
         }
         ring->released.wait_for(l, std::chrono::milliseconds(20));
-        if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
+        auto now = std::chrono::steady_clock::now();
+        if (!ParentIsPlaying(pad)) {
+            playingSince = now;
+        }
+        if (ring->held.count(target) && IspWaitIsStuck(*ring, target, now - start, now - playingSince)) {
+            // A torn frame, rather than a picture that stays frozen.
+            if (ring->overwritten++ == 0) {
+                LogWarn(VB_MEDIAOUT, "GStreamer: the Pi 5 ISP (pispconvert) got no free buffer and wrote over a frame still in use; the picture may tear for a moment\n");
+            } else {
+                LogDebug(VB_MEDIAOUT, "GStreamer: the Pi 5 ISP wrote over a frame still in use, %u times now\n", ring->overwritten);
+            }
+            break;
+        }
+        if (!logged && now - start > std::chrono::seconds(2)) {
             LogDebug(VB_MEDIAOUT, "GStreamer: the Pi 5 ISP has waited 2 s for a frame it wrote to be released\n");
             logged = true;
         }
@@ -1574,6 +1623,44 @@ static GstPad* AddSandConverter(GstElement* decodebin, GstElement* pipeline, Gst
     }
     LogInfo(VB_MEDIAOUT, "GStreamer: untiling the decoder's SAND frames with the Pi 5 ISP (pispconvert)\n");
     return sink;
+}
+
+// Has the displays show the ISP's frames late rather than drop them, which
+// froze the picture after a few in a row (see IspOutputRing).  A transform drops
+// late frames as a sink does, even one that converts nothing ("qos").  Both still
+// tell the decoder about late frames, and it drops some ahead of the ISP to catch
+// up.  Not the slot channel's converter: its sink gets copies, so a frame dropped
+// there lets go of its ISP buffer.  `displaySink` is null when only the other
+// HDMI outputs show the video; their sinks never drop late frames.
+static void ShowLateFrames(GstElement* pipeline, GstElement* displaySink) {
+    if (displaySink) {
+        g_object_set(displaySink, "max-lateness", (gint64)-1, NULL);
+    }
+    GstIterator* it = gst_bin_iterate_elements(GST_BIN(pipeline));
+    GValue item = G_VALUE_INIT;
+    bool done = false;
+    while (!done) {
+        switch (gst_iterator_next(it, &item)) {
+        case GST_ITERATOR_OK: {
+            GstElement* element = GST_ELEMENT(g_value_get_object(&item));
+            if (!GST_OBJECT_FLAG_IS_SET(element, GST_ELEMENT_FLAG_SINK) &&
+                g_object_class_find_property(G_OBJECT_GET_CLASS(element), "qos") &&
+                strcmp(GST_OBJECT_NAME(element), "vchconv") != 0) {
+                g_object_set(element, "qos", FALSE, NULL);
+            }
+            g_value_reset(&item);
+            break;
+        }
+        case GST_ITERATOR_RESYNC:
+            gst_iterator_resync(it);
+            break;
+        default:
+            done = true;
+            break;
+        }
+    }
+    g_value_unset(&item);
+    gst_iterator_free(it);
 }
 
 static void WatchDecoderChoice(GstElement* element) {
@@ -3295,6 +3382,7 @@ int GStreamerOutput::Start(int msTime) {
                     // decode happened in software -- I420 will not negotiate
                     // against the DRM plane and the pipeline would fail with
                     // "not-negotiated".  See the direct-kmssink path below.
+                    // Not to drop late frames from the Pi 5's ISP: ShowLateFrames().
                     GstElement* dConvert = gst_element_factory_make("videoconvert", nullptr);
 
                     // Crop and scaling for this output.  With nothing but a
@@ -7212,6 +7300,9 @@ void GStreamerOutput::OnPadAdded(GstElement* element, GstPad* pad, gpointer user
             if (GstPad* convertPad = AddSandConverter(element, self->m_pipeline, self->m_videoChain, caps)) {
                 gst_object_unref(sinkPad);
                 sinkPad = convertPad;
+                if (self->m_kmssink || !self->m_directConnectorIds.empty()) {
+                    ShowLateFrames(self->m_pipeline, self->m_kmssink);
+                }
             } else if (CapsAreSystemSand(caps) && HavePispConverter()) {
                 // The ISP was taken.  Prepared, that is most likely by the
                 // track playing now -- the same video, when it repeats --

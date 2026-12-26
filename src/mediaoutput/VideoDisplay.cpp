@@ -455,7 +455,8 @@ uint64_t VideoDisplay::AttachFeed(GstElement* appsink, bool activate) {
     }
     // The timing kmssink would have applied, now applied here: sync on the
     // track's clock, drop what is too late, and report it upstream (QoS) so
-    // the decoder can skip ahead.
+    // the decoder can skip ahead.  (Frames from the Pi 5's ISP are shown late
+    // instead: ShowLateFrames() in GStreamerOut.cpp.)
     g_object_set(appsink, "sync", TRUE, "qos", TRUE, "max-lateness", FEED_MAX_LATENESS_NS,
                  "emit-signals", FALSE, "enable-last-sample", FALSE, "max-buffers", (guint)1, NULL);
     if (caps) {
