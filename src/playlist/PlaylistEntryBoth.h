@@ -43,6 +43,9 @@ public:
     virtual void PrepareAhead() override;
 
     virtual void Pause() override;
+    virtual void PauseAndHold() override;
+    virtual void ProcessPaused() override;
+    virtual void EndMediaHold() override;
     virtual bool IsPaused() override;
     virtual void Resume() override;
 
@@ -66,4 +69,7 @@ private:
     long long m_holdStartMS = 0;
 
     std::recursive_mutex m_mutex;
+
+    // Resumed, but the sequence is still on its held frame waiting for the media
+    bool m_resumingFromHold = false;
 };

@@ -69,6 +69,10 @@ typedef struct {
 // something else, whose Open then discards it.  Remotes from before this
 // ignore an action they don't know.
 #define SYNC_PKT_PREPARE 4
+#define SYNC_PKT_HOLD 5
+// The frame number of a media stop that comes with a hold, for the remotes that
+// don't know the hold.  Those that do ignore it.
+#define SYNC_STOP_FOR_HOLD 1
 
 #define SYNC_FILE_SEQ 0
 #define SYNC_FILE_MEDIA 1
@@ -392,6 +396,7 @@ public:
     void SendSeqSyncStartPacket(const std::string& filename);
     void SendSeqSyncStopPacket(const std::string& filename);
     void SendSeqSyncPacket(const std::string& filename, int frames, float seconds);
+    void SendSeqSyncHoldPacket(const std::string& filename, int frames, float seconds);
     void ShutdownSync(void);
 
     void SendMediaOpenPacket(const std::string& filename);
@@ -399,8 +404,13 @@ public:
     // would change their vtable (see the PLUGIN ABI note above).
     void SendMediaPreparePacket(const std::string& filename);
     void SendMediaSyncStartPacket(const std::string& filename);
+    // Starting part-way in, after a pause
+    void SendMediaSyncStartPacket(const std::string& filename, float seconds);
     void SendMediaSyncStopPacket(const std::string& filename);
     void SendMediaSyncPacket(const std::string& filename, float seconds);
+    // The media is paused at `seconds`.  Call with first set when it is paused,
+    // then as often as you like until it plays on or stops.
+    void SendMediaSyncHoldPacket(const std::string& filename, float seconds, bool first = false);
 
     void SendFPPCommandPacket(const std::string& host, const std::string& cmd, const std::vector<std::string>& args);
     void SendBlankingDataPacket(void);
@@ -414,6 +424,10 @@ public:
     void StartSyncedSequence(const std::string& filename);
     void StopSyncedSequence(const std::string& filename);
     void SyncSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed);
+    void HoldSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed);
+    // Main loop, remote mode
+    void CheckHoldTimeout();
+    void HoldSyncedMedia(const std::string& filename, float secondsElapsed);
 
     void OpenSyncedMedia(const std::string& filename);
     void PrepareSyncedMedia(const std::string& filename);
@@ -519,6 +533,7 @@ private:
     // The web UI ports ("port" in GetSystems(); s_httpPorts in MultiSync.cpp).
     // Forget...() needs m_systemsLock held; the others take it themselves.
     void NoteHTTPPort(const std::string& address, int port);
+    void NoteHoldSupport(const std::string& address, bool supported);
     void ForgetHTTPPortIfUnused(const std::string& address);
     void SetLocalHTTPPort(int port);
     void ProcessPluginPacket(ControlPkt* pkt, int len, MultiSyncStats* stats);
@@ -682,6 +697,35 @@ private:
     std::map<std::string, MultiSyncStats*> m_syncStats;
     std::string m_syncMaster;
     bool m_multiSyncEnabled = false;
+
+    // Sending a hold: the frame in the last hold packet, -1 when not holding.
+    // Set by the output thread, reset by the sequence's open, start and stop.
+    static constexpr int HOLD_STOPPED = -2; // no holds until the next open or start
+    static constexpr int HOLD_PACKETS_AT_START = 3;
+    static constexpr int HOLD_PACKET_INTERVAL_MS = 250;
+    std::atomic_int m_lastHoldFrameSent{ -1 };
+    int m_holdPacketsSent = 0;
+    long long m_lastHoldPacketMS = 0;
+
+    // Receiving one
+    static constexpr int HOLD_TIMEOUT_MS = 10000;
+    int m_masterHoldFrame = -1; // frame number in the last hold packet received
+    long long m_lastHoldReceivedMS = 0;
+
+    // The same for media.  Sent by the main loop, and by whatever pauses it.
+    void SendMediaSyncAction(uint8_t action, const std::string& filename, uint32_t frame, float seconds);
+    std::mutex m_mediaHoldLock;
+    int m_mediaHoldPacketsSent = 0;
+    long long m_lastMediaHoldPacketMS = 0;
+    long long m_lastMediaHoldReceivedMS = 0;
+
+    // Remotes that stay on a held frame by themselves (from their pings), and
+    // the others that this player's packets go to.  The first is guarded by
+    // m_systemsLock, the second used by the output thread only.
+    void UpdateSteadyHoldDestinations();
+    void SendSteadyHoldPacket(const std::string& filename, int frames, float seconds);
+    std::set<std::string> m_holdCapable;
+    std::vector<struct sockaddr_in> m_steadyHoldAddr;
 };
 
 extern MultiSync* multiSync;

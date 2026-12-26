@@ -210,6 +210,10 @@ public:
     /// needn't build them again.
     void StopConsumers();
 
+    /// The producer is paused, or playing again.  Its last frame has to stay on
+    /// the consumers, which otherwise go black when no new one arrives.
+    void SetProducerHeld(bool held);
+
     /// Media is about to start on this slot (a video was opened, or a
     /// scheduled playlist is near): build the slot's overlay and RTP members
     /// now, PAUSED, so that StartConsumers() only has to set them PLAYING,
@@ -221,6 +225,10 @@ public:
     /// How long a parked or prewarmed member is kept, as the audio stream
     /// lingers (PipeWireOutputStream::LINGER_MS).
     static constexpr int LINGER_MS = 5000;
+    /// How long a consumer repeats the last frame before it shows black:
+    /// normally, and while the producer is held.
+    static constexpr uint64_t SOURCE_TIMEOUT_NS = 5000000000ULL;
+    static constexpr uint64_t HELD_TIMEOUT_NS = 7 * 86400 * 1000000000ULL;
 
     /// Bumped by every StopConsumers().  A producer reads it when it is set
     /// up and hands it back to StartConsumers(), which then refuses to start

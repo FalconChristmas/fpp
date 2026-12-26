@@ -87,6 +87,17 @@ public:
     void SingleStepSequenceBack(void);
     int SequenceIsPaused(void);
 
+    // Keep the current frame on every channel output with the sequence left
+    // open, until ReleaseSequenceHold() or the sequence is closed.  Unlike
+    // ToggleSequencePause(), it belongs to a paused playlist: the pause toggle
+    // and the single steps do nothing meanwhile.
+    // A frameNumber of -1 holds what is currently displayed, any other seeks
+    // to that frame; a remote may be a little ahead of its player.
+    void HoldSequence(int frameNumber = -1);
+    void ReleaseSequenceHold(void);
+    // The frame being held, or -1 when not holding
+    int GetHeldFrame(void) const { return m_heldFrame; }
+
     bool hasBridgeData();
     bool isDataProcessed() const { return m_dataProcessed.load(std::memory_order_acquire); }
     void setDataNotProcessed() { m_dataProcessed = false; }
@@ -316,6 +327,11 @@ private:
     std::atomic<bool> m_haveTriggers{ false };
     void setSeqFile(std::shared_ptr<FSEQFile> f);
     void setTriggers(std::shared_ptr<Triggers> t);
+
+private:
+    // New members go last, the inline accessors above are compiled into plugins
+    std::atomic_int m_heldFrame{ -1 };
+    bool m_holdSeekPending = false;
 };
 
 extern Sequence* sequence;

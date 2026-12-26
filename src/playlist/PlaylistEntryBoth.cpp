@@ -111,6 +111,7 @@ int PlaylistEntryBoth::StartPlaying(void) {
     // at once, so a repeating playlist ran through every entry in a fraction
     // of a second at the wrap and never played again.
     m_sequenceEntry->ResetPlayState();
+    m_resumingFromHold = false;
 
     // Each pass decides afresh whether it has media.
     m_mediaEntry = m_mediaOwned;
@@ -204,6 +205,18 @@ int PlaylistEntryBoth::Process(void) {
         }
     }
 
+    if (m_resumingFromHold) {
+        // As at the start: the lights stay on the held frame until the media is
+        // back, rather than running ahead of it.
+        long long held = GetMonotonicTimeMS() - m_holdStartMS;
+        if (!m_mediaEntry || m_mediaEntry->IsAudible() || held >= AUDIO_START_HOLD_MS) {
+            LogDebug(VB_PLAYLIST, "Media resumed after %lld ms, releasing held sequence %s\n",
+                     held, m_sequenceEntry->GetSequenceName().c_str());
+            m_resumingFromHold = false;
+            m_sequenceEntry->Resume();
+        }
+    }
+
     if (m_mediaEntry && m_mediaEntry->GetMediaOffsetMS() > 0) {
         long long ct = GetMonotonicTimeMS();
         long long df = ct - m_mediaEntry->m_startTime;
@@ -264,6 +277,7 @@ int PlaylistEntryBoth::Process(void) {
 int PlaylistEntryBoth::Stop(void) {
     LogDebug(VB_PLAYLIST, "PlaylistEntryBoth::Stop()\n");
     std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
+    m_resumingFromHold = false;
     m_holdingForAudio = false;
 
     if (m_mediaEntry)
@@ -352,9 +366,29 @@ Json::Value PlaylistEntryBoth::GetMqttStatus(void) {
 
 void PlaylistEntryBoth::Pause() {
     std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
+    m_resumingFromHold = false;
     if (m_mediaEntry)
         m_mediaEntry->Pause();
     m_sequenceEntry->Pause();
+}
+void PlaylistEntryBoth::PauseAndHold() {
+    std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
+    m_resumingFromHold = false;
+    // Hold the sequence first, closing the media can take long enough for the
+    // sequence to visibly run on
+    m_sequenceEntry->PauseAndHold();
+    if (m_mediaEntry)
+        m_mediaEntry->PauseAndHold();
+}
+void PlaylistEntryBoth::ProcessPaused() {
+    std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
+    if (m_mediaEntry)
+        m_mediaEntry->ProcessPaused();
+}
+void PlaylistEntryBoth::EndMediaHold() {
+    std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
+    if (m_mediaEntry)
+        m_mediaEntry->EndMediaHold();
 }
 bool PlaylistEntryBoth::IsPaused() {
     std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
@@ -367,5 +401,11 @@ void PlaylistEntryBoth::Resume() {
     std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
     if (m_mediaEntry)
         m_mediaEntry->Resume();
+    if (m_mediaEntry && m_sequenceEntry->IsHolding()) {
+        // Process() lets it go once the media is audible
+        m_holdStartMS = GetMonotonicTimeMS();
+        m_resumingFromHold = true;
+        return;
+    }
     m_sequenceEntry->Resume();
 }

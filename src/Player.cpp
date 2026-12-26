@@ -607,6 +607,10 @@ void Player::Pause() {
     PlaylistSnapshot()->Pause();
 }
 
+void Player::PauseAndHold() {
+    PlaylistSnapshot()->PauseAndHold();
+}
+
 void Player::Resume() {
     PlaylistSnapshot()->Resume();
 }

@@ -2369,6 +2369,7 @@ int GStreamerOutput::Start(int msTime) {
     // Fresh pipeline — allow Stop()'s teardown to run for this track
     m_teardownComplete = false;
     m_audible = false;
+    m_startSeconds = msTime / 1000.0f;
 
     // Fresh lifetime guard for this pipeline's decodebin pad callbacks.  Any
     // connection left over from a previous pipeline holds the previous guard,
@@ -4497,6 +4498,9 @@ int GStreamerOutput::Stop(void) {
         // Stop video output consumers BEFORE tearing down the producer pipeline
         // to avoid pipewiresrc crash from disappearing PipeWire producer node
         if (m_videoPipeWireRouting) {
+            if (m_held) {
+                VideoOutputManager::Instance().SetProducerHeld(false);
+            }
             VideoOutputManager::Instance().StopConsumers();
         }
 
@@ -5326,6 +5330,11 @@ int GStreamerOutput::Process(void) {
     SetMainLoopPhase("GStreamer ProcessMessages");
     ProcessMessages();
 
+    // Nothing moves while held, which the watchdogs below would take for a stall
+    if (m_held) {
+        return m_playing ? 1 : 0;
+    }
+
     // Update position
     if (m_playing) {
         gint64 pos = 0, dur = 0;
@@ -5619,7 +5628,7 @@ int GStreamerOutput::Process(void) {
             }
             // Audible before this report, not just as of it: see below.
             bool wasAudible = m_audible;
-            if (elapsed > 0.0f) {
+            if (elapsed > m_startSeconds) {
                 m_audible = true;
             }
             setMediaElapsed(elapsed, remaining);
@@ -6748,6 +6757,70 @@ void GStreamerOutput::pushDiff(int diff, float rate) {
     }
     m_diffs[m_diffIdx].first = diff;
     m_diffs[m_diffIdx].second = rate;
+}
+
+bool GStreamerOutput::HoldAt(float seconds) {
+    std::unique_lock<std::recursive_mutex> opLock(m_opMutex, std::try_to_lock);
+    // Not before the first position: see SeekTo()
+    if (!opLock.owns_lock() || !m_pipeline || m_teardownComplete || m_stopRequested || !m_playing || m_wallStartMs == 0) {
+        return false;
+    }
+    if (m_held) {
+        return true;
+    }
+    LogDebug(VB_MEDIAOUT, "GStreamer: holding %s at %0.3fs\n", m_mediaFilename.c_str(), seconds);
+    if (gst_element_set_state(m_pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE) {
+        return false;
+    }
+    m_held = true;
+    if (m_currentRate != 1.0f) {
+        // a remote that was catching up with its player
+        ApplyRate(1.0f);
+        m_lastRates.clear();
+        m_currentRate = 1.0f;
+        m_rateDiff = 0;
+        m_lastDiff = 0;
+    }
+    if (m_videoPipeWireRouting) {
+        VideoOutputManager::Instance().SetProducerHeld(true);
+    }
+    gst_element_get_state(m_pipeline, nullptr, nullptr, HOLD_SETTLE_MS * GST_MSECOND);
+    // Back to what was heard and seen last: the sinks have been handed more
+    // than that.  This also drops the sound still queued.  Not at the very end,
+    // where it would finish the media.
+    gint64 pos = (gint64)(seconds * GST_SECOND);
+    if (m_maxDuration <= 0 || pos + 200 * GST_MSECOND < m_maxDuration) {
+        SeekTo(seconds);
+    }
+    m_startSeconds = seconds;
+    m_audible = false;
+    if (m_mediaOutputStatus && OwnsSlotStatus()) {
+        m_mediaOutputStatus->status = MEDIAOUTPUTSTATUS_IDLE;
+    }
+    return true;
+}
+
+bool GStreamerOutput::ReleaseHold(void) {
+    std::unique_lock<std::recursive_mutex> opLock(m_opMutex, std::try_to_lock);
+    if (!opLock.owns_lock() || !m_pipeline || m_teardownComplete || !m_playing || !m_held) {
+        return false;
+    }
+    LogDebug(VB_MEDIAOUT, "GStreamer: resuming %s at %0.3fs\n", m_mediaFilename.c_str(), m_startSeconds);
+    m_held = false;
+    if (m_videoPipeWireRouting) {
+        VideoOutputManager::Instance().SetProducerHeld(false);
+    }
+    // the stall watchdog starts afresh
+    m_lastPosition = -1;
+    m_stallStartMs = 0;
+    if (gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+        LogErr(VB_MEDIAOUT, "GStreamer: could not resume %s\n", m_mediaFilename.c_str());
+        return false;
+    }
+    if (m_mediaOutputStatus && OwnsSlotStatus()) {
+        m_mediaOutputStatus->status = MEDIAOUTPUTSTATUS_PLAYING;
+    }
+    return true;
 }
 
 bool GStreamerOutput::SeekTo(float seconds) {

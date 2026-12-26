@@ -7453,6 +7453,7 @@ function parseStatus (jsonStatus) {
 
 			// Enable Play
 			SetButtonState('#btnPlay', 'enable');
+			UpdatePauseButton('disable', false);
 			SetButtonState('#btnStopNow', 'disable');
 			SetButtonState('#btnPrev', 'disable');
 			SetButtonState('#btnNext', 'disable');
@@ -7498,6 +7499,7 @@ function parseStatus (jsonStatus) {
 			}
 
 			SetButtonState('#btnPlay', 'enable');
+			UpdatePauseButton('enable', fppStatus == STATUS_PAUSED);
 			SetButtonState('#btnStopNow', 'enable');
 			SetButtonState('#btnPrev', 'enable');
 			SetButtonState('#btnNext', 'enable');
@@ -7659,6 +7661,7 @@ function parseStatus (jsonStatus) {
 			playerStatusText =
 				"<strong>'" + EscapeHtml(jsonStatus.current_sequence) + "'</strong>";
 			SetButtonState('#btnPlay', 'disable');
+			UpdatePauseButton('disable', false);
 			SetButtonState('#btnPrev', 'enable');
 			SetButtonState('#btnNext', 'enable');
 			SetButtonState('#btnStopNow', 'enable');
@@ -7934,6 +7937,25 @@ function PlayerControlFailed (what) {
 function StopGracefully () {
 	$.post('api/playlists/stopgracefully').fail(function () {
 		PlayerControlFailed('stop the playlist gracefully');
+	});
+}
+
+// Shows Resume in place of Pause while the playlist is paused.
+function UpdatePauseButton (state, paused) {
+	SetButtonState('#btnPause', state);
+	$('#btnPause i').toggleClass('fa-play', paused).toggleClass('fa-pause', !paused);
+	$('#btnPause .playerControlButton-text').text(paused ? 'Resume' : 'Pause');
+	$('#btnPause').data('paused', paused);
+}
+
+function TogglePlaylistPause () {
+	var resume = $('#btnPause').data('paused') === true;
+	// Pause holds the current frame on the outputs rather than going dark
+	var obj = resume
+		? { command: 'Resume Playlist', args: [] }
+		: { command: 'Pause Playlist', args: ['true'] };
+	$.post('api/command', JSON.stringify(obj)).fail(function () {
+		PlayerControlFailed(resume ? 'resume the playlist' : 'pause the playlist');
 	});
 }
 

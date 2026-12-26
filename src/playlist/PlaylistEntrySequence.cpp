@@ -253,13 +253,31 @@ void PlaylistEntrySequence::Pause() {
     sequence->SendBlankingData();
     m_prepared = false;
 }
+void PlaylistEntrySequence::PauseAndHold() {
+    if (!sequence->IsSequenceRunning(m_sequenceName)) {
+        // nothing on the outputs to hold
+        Pause();
+        return;
+    }
+    sequence->HoldSequence();
+    m_pausedFrame = sequence->GetHeldFrame();
+}
+bool PlaylistEntrySequence::IsHolding() {
+    return m_pausedFrame >= 0 && sequence->GetHeldFrame() == m_pausedFrame && sequence->IsSequenceRunning(m_sequenceName);
+}
 bool PlaylistEntrySequence::IsPaused() {
     return m_pausedFrame != -1;
 }
 void PlaylistEntrySequence::Resume() {
     if (m_pausedFrame >= 0) {
-        PreparePlay(m_pausedFrame);
-        sequence->StartSequence();
+        if (IsHolding()) {
+            // Still open and holding our frame, just let it go
+            sequence->ReleaseSequenceHold();
+        } else {
+            // Closed by Pause(), or by something else that played while we were held
+            PreparePlay(m_pausedFrame);
+            sequence->StartSequence();
+        }
         m_startTme = SeqMonotonicMS() - m_pausedFrame * sequence->GetSeqStepTime();
         LogDebug(VB_PLAYLIST, "Started Sequence, ID: %s\n", m_sequenceName.c_str());
         m_pausedFrame = -1;

@@ -126,6 +126,8 @@ static constexpr int PING_V3_LEN = 294;
 static constexpr int PING_UUID_MAX = 64; // plus its NUL
 static constexpr int PING_V4_LEN = PING_V3_LEN + PING_UUID_MAX + 1;
 static constexpr int PING_V5_LEN = PING_V4_LEN + 2; // + web UI port
+static constexpr int PING_V6_LEN = PING_V5_LEN + 1; // + capabilities
+static constexpr uint8_t PING_CAP_HOLD = 0x01;      // stays on a frame by itself after a SYNC_PKT_HOLD
 
 // The web UI port of every system that serves it somewhere other than 80 -- a
 // desktop install, typically.  Kept here rather than in MultiSyncSystem, whose
@@ -719,6 +721,61 @@ void MultiSync::SetLocalHTTPPort(int port) {
     Ping();
 }
 
+void MultiSync::NoteHoldSupport(const std::string& address, bool supported) {
+    std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
+    if (supported) {
+        m_holdCapable.insert(address);
+    } else {
+        m_holdCapable.erase(address);
+    }
+}
+
+/*
+ * The remotes that play on through a hold unless every frame's sync says
+ * otherwise.  Only those that this player's sync packets go to anyway: another
+ * player's remotes are in the list of known systems too.
+ */
+void MultiSync::UpdateSteadyHoldDestinations() {
+    std::set<in_addr_t> older;
+    {
+        std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
+        for (auto& sys : m_remoteSystems) {
+            // supportsUnicast: a full FPP in remote mode
+            if (sys.supportsUnicast && !m_holdCapable.contains(sys.address)) {
+                in_addr_t addr = inet_addr(sys.address.c_str());
+                if (addr != INADDR_NONE && addr != 0) {
+                    older.insert(addr);
+                }
+            }
+        }
+    }
+    if (!m_sendMulticast && !m_sendBroadcast) {
+        std::set<in_addr_t> sentTo;
+        std::unique_lock<std::mutex> lock(m_socketLock);
+        for (auto& a : m_destAddr) {
+            sentTo.insert(a.sin_addr.s_addr);
+        }
+        if (m_sendUnicast) {
+            for (auto& a : m_unicastDestAddr) {
+                sentTo.insert(a.sin_addr.s_addr);
+            }
+        }
+        std::erase_if(older, [&sentTo](in_addr_t a) { return !sentTo.contains(a); });
+    }
+    if (older.size() != m_steadyHoldAddr.size()) {
+        LogDebug(VB_SYNC, "Holding %d remote(s) on an older FPP with a sync for every frame\n", (int)older.size());
+    }
+    m_steadyHoldAddr.clear();
+    for (in_addr_t a : older) {
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(FPP_CTRL_PORT);
+        addr.sin_addr.s_addr = a;
+        m_steadyHoldAddr.push_back(addr);
+    }
+}
+
 // Caller holds m_systemsLock.
 void MultiSync::ForgetHTTPPortIfUnused(const std::string& address) {
     for (auto& sys : m_remoteSystems) {
@@ -726,6 +783,7 @@ void MultiSync::ForgetHTTPPortIfUnused(const std::string& address) {
             return;
         }
     }
+    m_holdCapable.erase(address);
     std::unique_lock<std::mutex> lock(s_httpPortsLock);
     s_httpPorts.erase(address);
 }
@@ -2696,12 +2754,12 @@ int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int disc
     InitControlPacket(cpkt);
 
     cpkt->pktType = CTRL_PKT_PING;
-    cpkt->extraDataLen = PING_V5_LEN;
+    cpkt->extraDataLen = PING_V6_LEN;
 
     unsigned char* ed = (unsigned char*)(outBuf + 7);
     memset(ed, 0, cpkt->extraDataLen);
 
-    ed[0] = 5;                    // ping version 5
+    ed[0] = 6;                    // ping version 6
     ed[1] = discover > 0 ? 1 : 0; // 0 = ping, 1 = discover
     ed[2] = sysInfo.type;
     ed[3] = (sysInfo.majorVersion & 0xFF00) >> 8;
@@ -2730,6 +2788,8 @@ int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int disc
     int httpPort = s_localHTTPPort;
     ed[PING_V4_LEN] = (httpPort >> 8) & 0xFF;
     ed[PING_V4_LEN + 1] = httpPort & 0xFF;
+    // v6
+    ed[PING_V5_LEN] = PING_CAP_HOLD;
     return sizeof(ControlPkt) + cpkt->extraDataLen;
 }
 
@@ -2768,6 +2828,7 @@ void MultiSync::SendSeqOpenPacket(const std::string& filename) {
     }
     __atomic_store_n(&m_lastFrame, -1, __ATOMIC_RELAXED);
     __atomic_store_n(&m_lastFrameSent, -1, __ATOMIC_RELAXED);
+    m_lastHoldFrameSent = -1;
 
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
@@ -2809,6 +2870,7 @@ void MultiSync::SendSeqSyncStartPacket(const std::string& filename) {
     }
     __atomic_store_n(&m_lastFrame, -1, __ATOMIC_RELAXED);
     __atomic_store_n(&m_lastFrameSent, -1, __ATOMIC_RELAXED);
+    m_lastHoldFrameSent = -1;
 
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
@@ -2850,6 +2912,9 @@ void MultiSync::SendSeqSyncStopPacket(const std::string& filename) {
     for (auto a : getPluginsCopy()) {
         a->SendSeqSyncStopPacket(filename);
     }
+
+    // Before the stop goes out, so that no hold follows it
+    m_lastHoldFrameSent = HOLD_STOPPED;
 
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
@@ -2898,7 +2963,15 @@ void MultiSync::SendSeqSyncPacket(const std::string& filename, int frames, float
     // header).
     __atomic_store_n(&m_lastFrame, frames, __ATOMIC_RELAXED);
     int diff = frames - __atomic_load_n(&m_lastFrameSent, __ATOMIC_RELAXED);
-    if (frames > 32) {
+    int held = m_lastHoldFrameSent;
+    if (held >= 0) {
+        if (frames == held) {
+            return;
+        }
+        // First new frame after a hold, send it now so the remotes start moving again
+        // (unless a stop got in between).
+        m_lastHoldFrameSent.compare_exchange_strong(held, -1);
+    } else if (frames > 32) {
         // after 32 frames, we send every 10
         //  that's either twice a second (50ms sequences) or 4 times (25ms)
         if (diff < 10) {
@@ -2932,6 +3005,111 @@ void MultiSync::SendSeqSyncPacket(const std::string& filename, int frames, float
     strcpy(spkt->filename, filename.c_str());
 
     SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+}
+
+/*
+ * Called for every output frame while the player holds a frame.  A remote stays
+ * on the held frame until told otherwise, so it only needs to hear of the hold
+ * (a few packets in case one is lost) and then that the player is still there.
+ */
+void MultiSync::SendSeqSyncHoldPacket(const std::string& filename, int frames, float seconds) {
+    if (filename.empty()) {
+        return;
+    }
+    if (!FitsInSyncPacket(filename)) {
+        return; // logged when it was opened
+    }
+    if (m_controlSock < 0) {
+        LogErr(VB_SYNC, "ERROR: Tried to send hold packet but sync socket is not open.\n");
+        return;
+    }
+    const int last = m_lastHoldFrameSent;
+    if (last == HOLD_STOPPED) {
+        // The stop goes out just before the sequence is closed.  A hold after
+        // it would have the remotes open the sequence again.
+        return;
+    }
+    const long long now = GetMonotonicTimeMS();
+    if (last != frames) {
+        LogDebug(VB_SYNC, "SendSeqSyncHoldPacket( '%s', %d, %.2f)\n",
+                 filename.c_str(), frames, seconds);
+        m_holdPacketsSent = 0;
+    }
+    const bool due = m_holdPacketsSent < HOLD_PACKETS_AT_START || now - m_lastHoldPacketMS >= HOLD_PACKET_INTERVAL_MS;
+    if (due) {
+        UpdateSteadyHoldDestinations();
+    } else if (m_steadyHoldAddr.empty()) {
+        return;
+    }
+    int expected = last;
+    if (!m_lastHoldFrameSent.compare_exchange_strong(expected, frames)) {
+        return; // stopped just now
+    }
+    if (!due) {
+        SendSteadyHoldPacket(filename, frames, seconds);
+        return;
+    }
+    m_holdPacketsSent++;
+    m_lastHoldPacketMS = now;
+    for (auto a : getPluginsCopy()) {
+        a->SendSeqSyncPacket(filename, frames, seconds);
+    }
+    __atomic_store_n(&m_lastFrame, frames, __ATOMIC_RELAXED);
+    __atomic_store_n(&m_lastFrameSent, frames, __ATOMIC_RELAXED);
+
+    char outBuf[2048];
+    bzero(outBuf, sizeof(outBuf));
+
+    ControlPkt* cpkt = (ControlPkt*)outBuf;
+    SyncPkt* spkt = (SyncPkt*)(outBuf + sizeof(ControlPkt));
+
+    InitControlPacket(cpkt);
+
+    cpkt->pktType = CTRL_PKT_SYNC;
+    cpkt->extraDataLen = sizeof(SyncPkt) + filename.length();
+
+    spkt->fileType = SYNC_FILE_SEQ;
+    spkt->frameNumber = frames;
+    spkt->secondsElapsed = seconds;
+    strcpy(spkt->filename, filename.c_str());
+
+    // Remotes that don't know about SYNC_PKT_HOLD ignore it.  The normal sync
+    // packet for the same frame holds those if they get one for every frame
+    // (SendSteadyHoldPacket()), and slows down any that aren't known here.
+    for (uint8_t type : { SYNC_PKT_HOLD, SYNC_PKT_SYNC }) {
+        spkt->pktType = type;
+        SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    }
+}
+
+/*
+ * Remotes from before SYNC_PKT_HOLD play on between two sync packets, but not
+ * past the few frames that one for the same frame, every frame, allows them.
+ */
+void MultiSync::SendSteadyHoldPacket(const std::string& filename, int frames, float seconds) {
+    char outBuf[2048];
+    bzero(outBuf, sizeof(outBuf));
+
+    ControlPkt* cpkt = (ControlPkt*)outBuf;
+    SyncPkt* spkt = (SyncPkt*)(outBuf + sizeof(ControlPkt));
+
+    InitControlPacket(cpkt);
+
+    cpkt->pktType = CTRL_PKT_SYNC;
+    cpkt->extraDataLen = sizeof(SyncPkt) + filename.length();
+
+    spkt->pktType = SYNC_PKT_SYNC;
+    spkt->fileType = SYNC_FILE_SEQ;
+    spkt->frameNumber = frames;
+    spkt->secondsElapsed = seconds;
+    strcpy(spkt->filename, filename.c_str());
+
+    const int len = sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length();
+    std::unique_lock<std::mutex> lock(m_socketLock);
+    for (auto& addr : m_steadyHoldAddr) {
+        // One that is missing is made up for by the next frame's
+        sendto(m_controlSock, outBuf, len, MSG_DONTWAIT, (struct sockaddr*)&addr, sizeof(addr));
+    }
 }
 
 void MultiSync::SendMediaOpenPacket(const std::string& filename) {
@@ -2996,6 +3174,9 @@ void MultiSync::SendMediaPreparePacket(const std::string& filename) {
 }
 
 void MultiSync::SendMediaSyncStartPacket(const std::string& filename) {
+    SendMediaSyncStartPacket(filename, 0.0f);
+}
+void MultiSync::SendMediaSyncStartPacket(const std::string& filename, float seconds) {
     if (filename.empty()) {
         return;
     }
@@ -3008,7 +3189,7 @@ void MultiSync::SendMediaSyncStartPacket(const std::string& filename) {
         LogErr(VB_SYNC, "ERROR: Tried to send start packet but sync socket is not open.\n");
         return;
     }
-    LogDebug(VB_SYNC, "SendMediaSyncStartPacket('%s')\n", filename.c_str());
+    LogDebug(VB_SYNC, "SendMediaSyncStartPacket('%s', %.2f)\n", filename.c_str(), seconds);
 
     for (auto a : getPluginsCopy()) {
         a->SendMediaSyncStartPacket(filename);
@@ -3030,7 +3211,7 @@ void MultiSync::SendMediaSyncStartPacket(const std::string& filename) {
     spkt->pktType = SYNC_PKT_START;
     spkt->fileType = SYNC_FILE_MEDIA;
     spkt->frameNumber = 0;
-    spkt->secondsElapsed = 0;
+    spkt->secondsElapsed = seconds;
     strcpy(spkt->filename, filename.c_str());
 
     SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
@@ -3126,6 +3307,54 @@ void MultiSync::SendMediaSyncPacket(const std::string& filename, float seconds) 
     strcpy(spkt->filename, filename.c_str());
 
     SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+}
+
+void MultiSync::SendMediaSyncAction(uint8_t action, const std::string& filename, uint32_t frame, float seconds) {
+    char outBuf[2048];
+    bzero(outBuf, sizeof(outBuf));
+
+    ControlPkt* cpkt = (ControlPkt*)outBuf;
+    SyncPkt* spkt = (SyncPkt*)(outBuf + sizeof(ControlPkt));
+
+    InitControlPacket(cpkt);
+
+    cpkt->pktType = CTRL_PKT_SYNC;
+    cpkt->extraDataLen = sizeof(SyncPkt) + filename.length();
+
+    spkt->pktType = action;
+    spkt->fileType = SYNC_FILE_MEDIA;
+    spkt->frameNumber = frame;
+    spkt->secondsElapsed = seconds;
+    strcpy(spkt->filename, filename.c_str());
+
+    SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+}
+
+/*
+ * As for a sequence: a few at once in case one is lost, then a few a second so
+ * that the remotes know the player is still there.
+ */
+void MultiSync::SendMediaSyncHoldPacket(const std::string& filename, float seconds, bool first) {
+    if (filename.empty() || !FitsInSyncPacket(filename) || m_controlSock < 0) {
+        return;
+    }
+    std::unique_lock<std::mutex> lock(m_mediaHoldLock);
+    const long long now = GetMonotonicTimeMS();
+    if (first) {
+        LogDebug(VB_SYNC, "SendMediaSyncHoldPacket('%s', %.2f)\n", filename.c_str(), seconds);
+        m_mediaHoldPacketsSent = 0;
+        for (auto a : getPluginsCopy()) {
+            a->SendMediaSyncStopPacket(filename);
+        }
+        // Remotes that don't know about SYNC_PKT_HOLD would play on, stop those.
+        // The others see from the frame number that it isn't for them.
+        SendMediaSyncAction(SYNC_PKT_STOP, filename, SYNC_STOP_FOR_HOLD, seconds);
+    } else if (m_mediaHoldPacketsSent >= HOLD_PACKETS_AT_START && now - m_lastMediaHoldPacketMS < HOLD_PACKET_INTERVAL_MS) {
+        return;
+    }
+    m_mediaHoldPacketsSent++;
+    m_lastMediaHoldPacketMS = now;
+    SendMediaSyncAction(SYNC_PKT_HOLD, filename, 0, seconds);
 }
 
 void MultiSync::SendPluginData(const std::string& name, const uint8_t* data, int len) {
@@ -3316,6 +3545,19 @@ int MultiSync::OpenControlSockets() {
         LogErr(VB_SYNC, "Error opening MultiSync socket\n");
         WarningHolder::AddWarning(42, "MultiSync: could not open control socket");
         return 0;
+    }
+
+    // The kernel holds packets for a remote that doesn't answer ARP, up to about
+    // 200KB for each one, and counts them against this socket.  With enough of them
+    // missing that fills the default send buffer, and the packets to the remotes
+    // that are there fail.  Allow enough for many missing remotes.
+    int sndBuf = 8 * 1024 * 1024;
+    bool sndBufSet = false;
+#ifdef SO_SNDBUFFORCE
+    sndBufSet = setsockopt(sock, SOL_SOCKET, SO_SNDBUFFORCE, &sndBuf, sizeof(sndBuf)) == 0;
+#endif
+    if (!sndBufSet && setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sndBuf, sizeof(sndBuf)) < 0) {
+        LogWarn(VB_SYNC, "Error setting SO_SNDBUF on the control socket; %s\n", FPPstrerror(errno));
     }
 
     char loopch = 0;
@@ -4406,6 +4648,14 @@ void MultiSync::SyncSyncedSequence(const std::string& filename, int frameNumber,
     for (auto a : getPluginsCopy()) {
         a->ReceivedSeqSyncPacket(filename, frameNumber, secondsElapsed);
     }
+    if (sequence->GetHeldFrame() >= 0) {
+        if (frameNumber == m_masterHoldFrame) {
+            // the copy of the hold that is sent for remotes that don't support holding
+            m_lastHoldReceivedMS = GetMonotonicTimeMS();
+            return;
+        }
+        sequence->ReleaseSequenceHold();
+    }
     if (!sequence->IsSequenceRunning(filename) && !sequence->IsSequenceRunning("fallback.fseq")) {
         sequence->StartSequence(filename, frameNumber);
     }
@@ -4422,9 +4672,56 @@ void MultiSync::SyncSyncedSequence(const std::string& filename, int frameNumber,
     }
 }
 
+/*
+ * The master is paused and is holding a frame, stay on that same frame.
+ */
+void MultiSync::HoldSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed) {
+    LogExcess(VB_SYNC, "HoldSyncedSequence('%s', %d, %.2f)\n",
+              filename.c_str(), frameNumber, secondsElapsed);
+
+    if (!sequence->IsSequenceRunning(filename) && !sequence->IsSequenceRunning("fallback.fseq")) {
+        sequence->StartSequence(filename, frameNumber);
+    }
+    if (sequence->IsSequenceRunning(filename)) {
+        m_masterHoldFrame = frameNumber;
+        m_lastHoldReceivedMS = GetMonotonicTimeMS();
+        if (secondsElapsed > 0.0001f) {
+            // recalculate the frame number based on the seconds
+            frameNumber = std::round(secondsElapsed * 1000.0f / sequence->GetSeqStepTime());
+        }
+        sequence->HoldSequence(frameNumber);
+        UpdateMasterPosition(frameNumber);
+    }
+}
+
+/*
+ * A held sequence never ends by itself.  If the master went away, or its stop
+ * was lost, the remote would stay lit for good, so go dark as for a stop.  If the
+ * master is still there after all, its next packet starts the sequence again.
+ */
+void MultiSync::CheckHoldTimeout() {
+    if (IsMediaOutputHeld() && GetMonotonicTimeMS() - m_lastMediaHoldReceivedMS >= HOLD_TIMEOUT_MS) {
+        LogWarn(VB_SYNC, "No sync packet received in %d seconds while holding media - player appears to have gone away, closing the media\n",
+                HOLD_TIMEOUT_MS / 1000);
+        m_lastSyncedMediaPacketMS = 0;
+        CloseMediaOutput();
+    }
+    if (sequence->GetHeldFrame() < 0 || GetMonotonicTimeMS() - m_lastHoldReceivedMS < HOLD_TIMEOUT_MS) {
+        return;
+    }
+    LogWarn(VB_SYNC, "No sync packet received in %d seconds while holding a frame - player appears to have gone away, closing the sequence\n",
+            HOLD_TIMEOUT_MS / 1000);
+    sequence->CloseSequenceFile();
+}
+
 void MultiSync::OpenSyncedMedia(const std::string& filename) {
     LogDebug(VB_SYNC, "OpenSyncedMedia(%s)\n", filename.c_str());
 
+    if (IsMediaOutputHeld() && MatchesRunningMediaFilename(filename)) {
+        // Resuming on a master that opens its media again.  Its start follows.
+        m_lastMediaHoldReceivedMS = GetMonotonicTimeMS();
+        return;
+    }
     if (mediaOutput) {
         LogDebug(VB_SYNC, "Start media %s received while playing media %s\n",
                  filename.c_str(), mediaOutput->m_mediaFilename.c_str());
@@ -4451,6 +4748,9 @@ void MultiSync::StartSyncedMedia(const std::string& filename, float secondsElaps
     }
     int msTime = (secondsElapsed > 0.0f) ? (int)(secondsElapsed * 1000.0f) : 0;
     m_lastSyncedMediaPacketMS = (uint64_t)GetTimeMS();
+    if (ReleaseMediaOutput(filename, secondsElapsed)) {
+        return;
+    }
     StartMediaOutput(filename, msTime);
 }
 
@@ -4538,7 +4838,22 @@ void MultiSync::SyncSyncedMedia(const std::string& filename, int frameNumber, fl
     }
 
     m_lastSyncedMediaPacketMS = (uint64_t)GetTimeMS();
+    if (IsMediaOutputHeld() && !ReleaseMediaOutput(filename, secondsElapsed)) {
+        // Lost its start, and not a resume either
+        StartMediaOutput(filename, (int)(secondsElapsed * 1000.0f));
+    }
     UpdateMasterMediaPosition(filename, secondsElapsed);
+}
+
+/*
+ * The master is paused.  Media that isn't open here stays that way.
+ */
+void MultiSync::HoldSyncedMedia(const std::string& filename, float secondsElapsed) {
+    LogExcess(VB_SYNC, "HoldSyncedMedia('%s', %.2f)\n", filename.c_str(), secondsElapsed);
+    if (HoldMediaOutput(filename, secondsElapsed)) {
+        m_lastSyncedMediaPacketMS = (uint64_t)GetTimeMS();
+        m_lastMediaHoldReceivedMS = GetMonotonicTimeMS();
+    }
 }
 
 /*
@@ -4664,6 +4979,15 @@ void MultiSync::ProcessSyncPacket(ControlPkt* pkt, int len, MultiSyncStats* stat
                                frameNumber, secondsElapsed);
             BumpStat(stats->pktSyncSeqSync);
             break;
+        case SYNC_PKT_HOLD:
+            secondsElapsed = secondsIn - m_remoteOffset;
+            if (secondsElapsed < 0)
+                secondsElapsed = 0.0;
+
+            HoldSyncedSequence(filename,
+                               frameNumber, secondsElapsed);
+            BumpStat(stats->pktSyncSeqSync);
+            break;
         }
     } else if (spkt->fileType == SYNC_FILE_MEDIA) {
         switch (spkt->pktType) {
@@ -4683,7 +5007,9 @@ void MultiSync::ProcessSyncPacket(ControlPkt* pkt, int len, MultiSyncStats* stat
             BumpStat(stats->pktSyncMedStart);
             break;
         case SYNC_PKT_STOP:
-            StopSyncedMedia(filename);
+            if (wireFrame != SYNC_STOP_FOR_HOLD) {
+                StopSyncedMedia(filename);
+            }
             BumpStat(stats->pktSyncMedStop);
             break;
         case SYNC_PKT_SYNC:
@@ -4693,6 +5019,14 @@ void MultiSync::ProcessSyncPacket(ControlPkt* pkt, int len, MultiSyncStats* stat
 
             SyncSyncedMedia(filename,
                             frameNumber, secondsElapsed);
+            BumpStat(stats->pktSyncMedSync);
+            break;
+        case SYNC_PKT_HOLD:
+            secondsElapsed = secondsIn - m_remoteOffset;
+            if (secondsElapsed < 0)
+                secondsElapsed = 0.0;
+
+            HoldSyncedMedia(filename, secondsElapsed);
             BumpStat(stats->pktSyncMedSync);
             break;
         }
@@ -4859,6 +5193,9 @@ void MultiSync::ProcessPingPacket(ControlPkt* pkt, int len, const std::string& s
         }
     }
 
+    // v6: what the sender can do.  Without it, nothing listed there.
+    const uint8_t capabilities = pkt->extraDataLen >= PING_V6_LEN ? extraData[PING_V5_LEN] : 0;
+
     if (isInstance) {
         std::string uuid = isLocal ? getSetting("SystemUUID") : (pktUUID.empty() ? "Unknown" : pktUUID);
         multiSync->UpdateSystem(type, majorVersion, minorVersion,
@@ -4867,6 +5204,7 @@ void MultiSync::ProcessPingPacket(ControlPkt* pkt, int len, const std::string& s
                                 systemMode & 0x04 ? true : false);
         if (!isLocal) {
             multiSync->NoteHTTPPort(address, httpPort);
+            multiSync->NoteHoldSupport(address, capabilities & PING_CAP_HOLD);
         }
 
         // A discover ping is what an instance sends as its fppd starts (fppd.cpp

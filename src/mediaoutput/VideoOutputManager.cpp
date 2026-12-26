@@ -1022,6 +1022,27 @@ void VideoOutputManager::StopConsumers() {
         StopSAPAnnouncer();
 }
 
+void VideoOutputManager::SetProducerHeld(bool held) {
+#ifdef HAS_GSTREAMER_VIDEO_OUTPUT
+    guint64 timeout = held ? HELD_TIMEOUT_NS : SOURCE_TIMEOUT_NS;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto& consumer : m_consumers) {
+        if (!consumer.sourceNode.empty() || !consumer.running || !consumer.pipeline) {
+            continue;
+        }
+        // Read for every frame, so this takes effect at once
+        GstIterator* it = gst_bin_iterate_all_by_element_factory_name(GST_BIN(consumer.pipeline), "intervideosrc");
+        gst_iterator_foreach(
+            it,
+            [](const GValue* item, gpointer timeout) {
+                g_object_set(g_value_get_object(item), "timeout", *(guint64*)timeout, NULL);
+            },
+            &timeout);
+        gst_iterator_free(it);
+    }
+#endif
+}
+
 void VideoOutputManager::ActivateConsumer(ConsumerInfo& consumer) {
 #ifdef HAS_GSTREAMER_VIDEO_OUTPUT
     if (consumer.overlayState) {
@@ -1590,7 +1611,7 @@ bool VideoOutputManager::StartConsumer(ConsumerInfo& consumer, const std::string
         LogWarn(VB_MEDIAOUT, "VideoOutputManager: consumer '%s' has no source to read\n", consumer.name.c_str());
         return false;
     }
-    const std::string srcDesc = "intervideosrc timeout=5000000000 channel="
+    const std::string srcDesc = "intervideosrc timeout=" + std::to_string(SOURCE_TIMEOUT_NS) + " channel="
                               + channel + " ! videoconvert ! ";
     pipelineDesc = srcDesc + "videoscale ! ";
 

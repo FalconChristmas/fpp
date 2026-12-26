@@ -100,6 +100,10 @@ public:
     /// slot is idle or the seek failed.
     bool SeekSlot(int slot, float seconds);
 
+    /// Freeze a slot where it is, or let it play on (MediaOutputBase::HoldAt()).
+    /// Returns false if the slot is idle or couldn't.
+    bool HoldSlot(int slot, bool hold);
+
     /// Get status JSON for all slots (for /api/fppd/status extension).
     Json::Value GetAllSlotsStatus();
 

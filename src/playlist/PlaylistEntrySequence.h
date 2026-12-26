@@ -35,6 +35,9 @@ public:
     int StopAfter(int ms);
 
     virtual void Pause() override;
+    virtual void PauseAndHold() override;
+    // Paused by PauseAndHold() and nothing else has taken over the outputs since
+    bool IsHolding();
     virtual bool IsPaused() override;
     virtual void Resume() override;
 

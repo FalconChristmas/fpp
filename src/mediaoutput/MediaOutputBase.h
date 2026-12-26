@@ -51,6 +51,15 @@ public:
     // sound reaches the speaker, or 0 if not known.
     virtual uint64_t SoundEndMS(void) { return 0; }
 
+    // Freeze at `seconds`, silent and with the picture still showing, until
+    // ReleaseHold() plays on from there or the output is stopped.  False, with
+    // nothing changed, if this output can't (or not at the moment).
+    virtual bool HoldAt(float seconds) { return false; }
+    virtual bool ReleaseHold(void) { return false; }
+    virtual bool IsHeld(void) { return false; }
+    // Whether there is a picture to keep showing
+    virtual bool HasPicture(void) { return false; }
+
     float getMediaOffset() { return mediaOffset; };
     int getMediaOffsetMS() { return mediaOffsetMS; };
 

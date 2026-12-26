@@ -2853,6 +2853,7 @@ void MainLoop(void) {
             }
 
         } else if (getFPPmode() == REMOTE_MODE) {
+            multiSync->CheckHoldTimeout();
             if (mediaOutputStatus.status == MEDIAOUTPUTSTATUS_PLAYING) {
                 MAIN_LOOP_PHASE("Player::ProcessMedia");
                 Player::INSTANCE.ProcessMedia();

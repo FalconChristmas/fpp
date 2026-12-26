@@ -364,7 +364,12 @@ void RunChannelOutputThread(void) {
             // short and the only writers are the open/close paths, so this costs
             // far less than the sync packet it feeds.
             const unsigned long frame = channelOutputFrame.load(relaxed);
-            multiSync->SendSeqSyncPacket(sequence->GetSeqFilenameCopy(), frame, 1.0 * ((float)frame) / RefreshRate.load(relaxed));
+            const float seconds = 1.0 * ((float)frame) / RefreshRate.load(relaxed);
+            if (sequence->GetHeldFrame() >= 0) {
+                multiSync->SendSeqSyncHoldPacket(sequence->GetSeqFilenameCopy(), frame, seconds);
+            } else {
+                multiSync->SendSeqSyncPacket(sequence->GetSeqFilenameCopy(), frame, seconds);
+            }
         }
 
         doForceOutput |= forceOutput();
@@ -402,7 +407,12 @@ void RunChannelOutputThread(void) {
                 // The plain load first keeps the exchange (a locked RMW)
                 // off the frames with nothing to skip, which is nearly all.
                 if (FrameSkip.load(relaxed) != 0) {
-                    sequence->SkipFrames(FrameSkip);
+                    if (sequence->GetHeldFrame() >= 0) {
+                        // Counted before the hold; it would move the held frame
+                        CancelFrameSkip();
+                    } else {
+                        sequence->SkipFrames(FrameSkip);
+                    }
                 }
             }
             sequence->ReadNextSequenceData(framesLoaded);
@@ -849,6 +859,10 @@ void UpdateMasterPosition(int frameNumber) {
 void UpdateMasterPosition(int frameNumber, double framePosition) {
     MasterFramesPlayed = frameNumber;
     masterPositionAtUs = GetMonotonicTimeMicros();
+    if (sequence->GetHeldFrame() >= 0) {
+        // frozen on the master's frame, there is nothing to catch up to
+        return;
+    }
     // The master sends frame F's sync packet just before it puts F on the
     // wire, so F goes out there about when the packet arrives (the earliest
     // arrival of the last few, MasterFrame0()).  The frame this thread sends
