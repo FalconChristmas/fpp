@@ -15,6 +15,10 @@
 #include "PortNumberStringTester.h"
 #include "../PixelString.h"
 
+// On a smart receiver port the receiver is shown after the port number: this
+// many pixels off, then one white pixel for A, two for B and so on.
+constexpr int RECEIVER_GAP = 2;
+
 uint8_t* OutputPortNumberPixelStringTester::createTestData(PixelString* ps, int cycleCount, float percentOfCycle, uint8_t* inChannelData, uint32_t& newLen) {
     newLen = ps->m_outputBytes;
     uint8_t* data = ps->m_outputBuffer;
@@ -36,13 +40,29 @@ uint8_t* OutputPortNumberPixelStringTester::createTestData(PixelString* ps, int 
         break;
     }
     int curPixel = 0;
+    int receiver = 0;
+    const int portPixels = ps->m_portNumber + 1;
     for (auto& vs : ps->m_virtualStrings) {
         if (vs.receiverNum == -1) {
             for (int x = 0; x < vs.startNulls * vs.channelsPerNode(); ++x) {
                 *out++ = 0;
+                ++inCh;
             }
             for (int x = 0; x < vs.pixelCount; ++x) {
-                if (curPixel <= ps->m_portNumber) {
+                bool white = curPixel < portPixels;
+                bool off = false;
+                if (ps->m_isSmartReceiver && !white) {
+                    int past = curPixel - portPixels;
+                    off = past < RECEIVER_GAP;
+                    white = !off && past <= RECEIVER_GAP + receiver;
+                }
+                if (off) {
+                    for (int y = 0; y < vs.channelsPerNode(); ++y) {
+                        *out = vs.brightnessMap[0];
+                        ++out;
+                        ++inCh;
+                    }
+                } else if (white) {
                     uint8_t brightness = vs.brightnessMap[255];
                     for (int y = 0; y < vs.channelsPerNode(); ++y) {
                         *out = brightness;
@@ -66,8 +86,13 @@ uint8_t* OutputPortNumberPixelStringTester::createTestData(PixelString* ps, int 
             }
             for (int x = 0; x < vs.endNulls * vs.channelsPerNode(); ++x) {
                 *out++ = 0;
+                ++inCh;
             }
         } else {
+            // The receivers of a port share its data line, but each one drives
+            // its own string: number the pixels from the start of each.
+            curPixel = 0;
+            receiver = vs.receiverNum;
             fillInSmartReceiver(ps, vs, inChannelData, inCh, out);
         }
     }
