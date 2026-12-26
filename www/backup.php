@@ -106,13 +106,15 @@ $system_config_areas = array(
         'special' => true,
     ),
     'network' => array(
-        'friendly_name' => 'Network Settings (Wired & WiFi, DNS)',
+        'friendly_name' => 'Network Settings (Wired & WiFi, DNS, Gateway, DHCP Leases)',
         'file' => array(
             //Std. Network Interfaces
             'wired_network' => array('type' => 'file', 'location' => $settings['configDirectory'] . "/interface.eth0"),
             'wifi_network' => array('type' => 'file', 'location' => $settings['configDirectory'] . "/interface.wlan0"),
             //Manual/Custom DNS Settings stored here
             'dns' => array('type' => 'file', 'location' => $settings['configDirectory'] . "/dns"),
+            //The default gateway, shared by every interface with a static address
+            'gateway' => array('type' => 'file', 'location' => $settings['configDirectory'] . "/gateway"),
         ),
         'special' => true,
     ),
@@ -1286,10 +1288,11 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
             //$network_data = $restore_area_data[$network_type][0];
             foreach ($restore_area_data as $net_type => $net_data) {
                 //An unknown key becomes a file name under config/, so only an
-                //interface config (interface.<ifname>) is accepted -- never a
-                //path, and never some other config file.
+                //interface config (interface.<ifname>) or its static DHCP leases
+                //(leases.<ifname>) is accepted -- never a path, and never some
+                //other config file.
                 if (!array_key_exists($net_type, (array) $system_config_areas['network']['file']) &&
-                    !preg_match('/^interface\.[A-Za-z0-9_][A-Za-z0-9_.:-]{0,14}$/', (string) $net_type)) {
+                    !preg_match('/^(interface|leases)\.[A-Za-z0-9_][A-Za-z0-9_.:-]{0,14}$/', (string) $net_type)) {
                     continue;
                 }
                 //Check if the net_type in the network config area
@@ -1322,6 +1325,11 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
                     }
                 }
 
+                //A backup from before this file was backed up says nothing about it: keep this player's
+                if (!isset($restore_area_data[$network_type])) {
+                    continue;
+                }
+
                 $settings_restored[$restore_area_key][$network_type]['ATTEMPT'] = true;
                 //Get the actual location for the network setting
                 $network_setting_filepath = $network_setting_filepath['location'];
@@ -1339,6 +1347,12 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
                             //One KEY=VALUE per entry: a line break inside one would
                             //add lines the network save path never allows.
                             if (!is_string($ini_value) || strpbrk($ini_value, "\r\n\0") !== false) {
+                                continue;
+                            }
+                            //The leases go into the systemd-networkd config as they are,
+                            //so only the lines the Network page writes are restored.
+                            if (strpos($network_type, 'leases.') === 0 &&
+                                !preg_match('/^(\[DHCPServerStaticLease\]|MACAddress=[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}|Address=[0-9]{1,3}(\.[0-9]{1,3}){3}|)$/', $ini_value)) {
                                 continue;
                             }
                             $ini_string .= "$ini_value\n";
@@ -3628,7 +3642,8 @@ if ($skipHTMLCodeOutput === false) {
                                                 if ($network_settings_restored) {
                                                     //Print the IP addresses out
                                                     foreach ($network_settings_restored_applied_ips as $idx => $network_ip_address) {
-                                                        if (!empty($network_ip_address)) {
+                                                        //Only an interface has a PROTO: not the DNS, gateway or DHCP leases
+                                                        if (!empty($network_ip_address['PROTO'])) {
                                                             echo ucwords(str_replace("_", " ", $idx)) . " - Network Settings" . "<br/>";
                                                             //If there is a SSID, print it also
                                                             if (is_array($network_ip_address) && array_key_exists('SSID', $network_ip_address)) {
@@ -3639,7 +3654,8 @@ if ($skipHTMLCodeOutput === false) {
                                                             if (strtolower($network_ip_address['PROTO']) == 'static') {
                                                                 echo "IP: " . "<a href='http://" . $network_ip_address['ADDRESS'] . "'>" . $network_ip_address['ADDRESS'] . "</a>" . "<br/>";
                                                                 echo "Netmask: " . ($network_ip_address['NETMASK']) . "<br/>";
-                                                                echo "GW: " . ($network_ip_address['GATEWAY']) . "<br/>";
+                                                                //The gateway is its own file now; an older backup has it in the interface's
+                                                                echo "GW: " . htmlspecialchars($network_ip_address['GATEWAY'] ?? $network_settings_restored_applied_ips['gateway']['GATEWAY'] ?? '') . "<br/>";
                                                             }
                                                             echo "<br/>";
                                                         }
