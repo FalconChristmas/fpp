@@ -59,7 +59,7 @@ public:
     virtual int IsPlaying(void) override;
     virtual int AdjustSpeed(float masterPos) override;
     // True once the reported position -- already backed up to what is leaving
-    // the card -- has moved past the start of the media.
+    // the card -- has moved past where Start() was asked to start.
     virtual bool IsAudible(void) override { return m_audible; }
     virtual uint64_t SoundEndMS(void) override { return m_soundEndMs.load(); }
 
@@ -597,6 +597,7 @@ private:
     void ReleasePipeWireStream();
 
     std::atomic<bool> m_audible{false};
+    float m_startSeconds = 0.0f;
 
     // The output whose audio feeds the WLED tap.  Only read or written
     // under s_sampleMutex, and never dereferenced by the tap's reader: the

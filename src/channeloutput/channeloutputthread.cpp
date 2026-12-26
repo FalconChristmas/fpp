@@ -402,7 +402,12 @@ void RunChannelOutputThread(void) {
                 // The plain load first keeps the exchange (a locked RMW)
                 // off the frames with nothing to skip, which is nearly all.
                 if (FrameSkip.load(relaxed) != 0) {
-                    sequence->SkipFrames(FrameSkip);
+                    if (sequence->GetHeldFrame() >= 0) {
+                        // Counted before the hold; it would move the held frame
+                        CancelFrameSkip();
+                    } else {
+                        sequence->SkipFrames(FrameSkip);
+                    }
                 }
             }
             sequence->ReadNextSequenceData(framesLoaded);

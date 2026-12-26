@@ -390,6 +390,7 @@ int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int 
     readLock.unlock();
 
     seqFlag(m_seqPaused).store(0);
+    m_heldFrame = -1;
     m_seqMSDuration = 0;
     m_seqMSElapsed = 0;
     m_seqMSRemaining = 0;
@@ -875,15 +876,48 @@ int Sequence::SequenceIsPaused(void) {
 }
 
 void Sequence::ToggleSequencePause(void) {
+    if (m_heldFrame >= 0) {
+        LogDebug(VB_SEQUENCE, "Not toggling the pause, the playlist is holding the sequence\n");
+        return;
+    }
     seqFlag(m_seqPaused).fetch_xor(1);
 }
 
+void Sequence::HoldSequence(void) {
+    std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+    if (!IsSequenceRunning() || m_heldFrame >= 0) {
+        return;
+    }
+    int frame = m_seqStepTime ? m_seqMSElapsed / m_seqStepTime : 0;
+    LogDebug(VB_SEQUENCE, "HoldSequence() at %d\n", frame);
+    m_heldFrame = frame;
+    seqFlag(m_seqPaused).store(1);
+}
+
+void Sequence::ReleaseSequenceHold(void) {
+    std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+    if (m_heldFrame < 0) {
+        return;
+    }
+    LogDebug(VB_SEQUENCE, "ReleaseSequenceHold() at %d\n", (int)m_heldFrame);
+    m_heldFrame = -1;
+    seqFlag(m_seqPaused).store(0);
+    // drop any timing correction that was in progress when the hold started
+    SetChannelOutputRefreshRate(m_seqRefreshRate);
+}
+
 void Sequence::SingleStepSequence(void) {
+    if (m_heldFrame >= 0) {
+        return;
+    }
     seqFlag(m_seqSingleStep).store(1);
 }
 
 // Broken per issue #986
 void Sequence::SingleStepSequenceBack(void) {
+    if (m_heldFrame >= 0) {
+        return;
+    }
     seqFlag(m_seqSingleStepBack).store(1);
 }
 
@@ -1337,6 +1371,7 @@ void Sequence::CloseSequenceFile(void) {
     }
     m_seqSyncName.clear();
     seqFlag(m_seqPaused).store(0);
+    m_heldFrame = -1;
 
     if ((!IsEffectRunning()) &&
             ((getFPPmode() != REMOTE_MODE) &&

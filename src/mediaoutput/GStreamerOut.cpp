@@ -2369,6 +2369,7 @@ int GStreamerOutput::Start(int msTime) {
     // Fresh pipeline — allow Stop()'s teardown to run for this track
     m_teardownComplete = false;
     m_audible = false;
+    m_startSeconds = msTime / 1000.0f;
 
     // Fresh lifetime guard for this pipeline's decodebin pad callbacks.  Any
     // connection left over from a previous pipeline holds the previous guard,
@@ -5619,7 +5620,7 @@ int GStreamerOutput::Process(void) {
             }
             // Audible before this report, not just as of it: see below.
             bool wasAudible = m_audible;
-            if (elapsed > 0.0f) {
+            if (elapsed > m_startSeconds) {
                 m_audible = true;
             }
             setMediaElapsed(elapsed, remaining);

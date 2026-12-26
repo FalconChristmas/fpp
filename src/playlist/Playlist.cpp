@@ -1384,6 +1384,29 @@ void Playlist::Pause() {
         }
     }
 }
+void Playlist::PauseAndHold() {
+    LogDebug(VB_PLAYLIST, "Playlist::PauseAndHold called on %s\n", GetPlaylistName().c_str());
+    PlaylistTransitionGuard guard;
+    std::unique_lock<std::recursive_mutex> lck(m_playlistMutex);
+    if (std::shared_ptr<Playlist> cur = CurrentIfNotThis()) {
+        lck.unlock();
+        return cur->PauseAndHold();
+    }
+    if (m_status == FPP_STATUS_PLAYLIST_PAUSED) {
+        // the media is already closed, pausing again would lose the saved position
+        return;
+    }
+    if (IsPlaying()) {
+        PlaylistEntryBase* entry = CurrentEntry();
+        if (entry && entry->IsPlaying()) {
+            entry->PauseAndHold();
+            if (entry->IsPaused() && m_status != FPP_STATUS_PLAYLIST_PAUSED) {
+                m_statusBeforePause = m_status;
+                m_status = FPP_STATUS_PLAYLIST_PAUSED;
+            }
+        }
+    }
+}
 void Playlist::Resume() {
     LogDebug(VB_PLAYLIST, "Playlist::Resume called on %s\n", GetPlaylistName().c_str());
     PlaylistTransitionGuard guard;
