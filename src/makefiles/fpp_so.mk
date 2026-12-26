@@ -79,6 +79,7 @@ OBJECTS_fpp_so += \
 	mediaoutput/PipeWireOutputStream.o \
 	mediaoutput/DrmCards.o \
 	mediaoutput/VideoDisplay.o \
+	mediaoutput/VideoMask.o \
 	mediaoutput/GStreamerOut.o \
 	mediaoutput/StreamSlotManager.o \
 	mediaoutput/V4L2Device.o \

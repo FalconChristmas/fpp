@@ -199,6 +199,7 @@
 			"description": "Simple Video",
 			"settings": [
 				"VideoOutput",
+				"VideoMask",
 				"HardwareDecoding",
 				"mediaOffset",
 				"remoteIgnoreSync"
@@ -3480,6 +3481,17 @@
 			"optionsURL": "api/settings/VideoOutput/options",
 			"platforms": [
 				"!MacOS"
+			]
+		},
+		"VideoMask": {
+			"name": "VideoMask",
+			"description": "Video Mask Image",
+			"tip": "An image from the File Manager's Images tab to lay over every video played on HDMI, for projection mapping.  The video shows where the image is transparent.  An image with no transparency is used as a black and white mask: the video shows where it is white.  Make it the same size as the display.  Changes apply from the next video.",
+			"type": "select",
+			"default": "",
+			"optionsURL": "api/settings/VideoMask/options",
+			"platforms": [
+				"Raspberry Pi"
 			]
 		},
 		"HardwareDecoding": {

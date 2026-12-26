@@ -57,6 +57,7 @@
 <h4>Simple Video (shown when Media Backend = Simple)</h4>
 <ul>
     <li><b>Default Video Output Device</b> (dropdown) — Where playlist videos play: a Pixel Overlay model on any platform, or HDMI/composite on Raspberry Pi.</li>
+    <li><b>Video Mask Image</b> (dropdown, Raspberry Pi) — Lays an image from the File Manager over every HDMI video, for projection mapping. The video shows where the image is transparent; an image with no transparency is used as a black and white mask (white shows the video). Make it the same size as the display. Changes apply from the next video, no restart needed.</li>
     <li><b>Hardware Decoding</b> (checkbox) — Use the hardware decoder for video. On is faster; off uses more CPU but can give finer control.</li>
     <li><b>Local Media/Sequence Offset</b> (number, ms) — Shifts media vs. sequence on this device only. Positive moves media ahead. For per-file fixes, edit the file instead. <i>Requires restart.</i></li>
     <li><b>Ignore Media Sync Packets</b> (checkbox, Remote only) — Remote starts/stops video with the Player but does not chase sync during playback. Smoother but may drift.</li>

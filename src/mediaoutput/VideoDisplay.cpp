@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "GStreamerOut.h"
+#include "VideoMask.h"
 #include "Warnings.h"
 #include "common.h"
 #include "log.h"
@@ -441,6 +442,8 @@ void VideoDisplay::ReleaseLeaseAndConnector() {
 }
 
 uint64_t VideoDisplay::AttachFeed(GstElement* appsink, bool activate) {
+    // The lease outlives the track, so a mask changed since is picked up here.
+    VideoMask::Refresh();
     uint64_t token;
     GstCaps* caps = nullptr;
     {
