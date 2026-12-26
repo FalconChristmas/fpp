@@ -533,6 +533,7 @@ private:
     // The web UI ports ("port" in GetSystems(); s_httpPorts in MultiSync.cpp).
     // Forget...() needs m_systemsLock held; the others take it themselves.
     void NoteHTTPPort(const std::string& address, int port);
+    void NoteHoldSupport(const std::string& address, bool supported);
     void ForgetHTTPPortIfUnused(const std::string& address);
     void SetLocalHTTPPort(int port);
     void ProcessPluginPacket(ControlPkt* pkt, int len, MultiSyncStats* stats);
@@ -717,6 +718,14 @@ private:
     int m_mediaHoldPacketsSent = 0;
     long long m_lastMediaHoldPacketMS = 0;
     long long m_lastMediaHoldReceivedMS = 0;
+
+    // Remotes that stay on a held frame by themselves (from their pings), and
+    // the others that this player's packets go to.  The first is guarded by
+    // m_systemsLock, the second used by the output thread only.
+    void UpdateSteadyHoldDestinations();
+    void SendSteadyHoldPacket(const std::string& filename, int frames, float seconds);
+    std::set<std::string> m_holdCapable;
+    std::vector<struct sockaddr_in> m_steadyHoldAddr;
 };
 
 extern MultiSync* multiSync;

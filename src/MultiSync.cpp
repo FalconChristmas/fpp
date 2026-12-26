@@ -126,6 +126,8 @@ static constexpr int PING_V3_LEN = 294;
 static constexpr int PING_UUID_MAX = 64; // plus its NUL
 static constexpr int PING_V4_LEN = PING_V3_LEN + PING_UUID_MAX + 1;
 static constexpr int PING_V5_LEN = PING_V4_LEN + 2; // + web UI port
+static constexpr int PING_V6_LEN = PING_V5_LEN + 1; // + capabilities
+static constexpr uint8_t PING_CAP_HOLD = 0x01;      // stays on a frame by itself after a SYNC_PKT_HOLD
 
 // The web UI port of every system that serves it somewhere other than 80 -- a
 // desktop install, typically.  Kept here rather than in MultiSyncSystem, whose
@@ -719,6 +721,61 @@ void MultiSync::SetLocalHTTPPort(int port) {
     Ping();
 }
 
+void MultiSync::NoteHoldSupport(const std::string& address, bool supported) {
+    std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
+    if (supported) {
+        m_holdCapable.insert(address);
+    } else {
+        m_holdCapable.erase(address);
+    }
+}
+
+/*
+ * The remotes that play on through a hold unless every frame's sync says
+ * otherwise.  Only those that this player's sync packets go to anyway: another
+ * player's remotes are in the list of known systems too.
+ */
+void MultiSync::UpdateSteadyHoldDestinations() {
+    std::set<in_addr_t> older;
+    {
+        std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
+        for (auto& sys : m_remoteSystems) {
+            // supportsUnicast: a full FPP in remote mode
+            if (sys.supportsUnicast && !m_holdCapable.contains(sys.address)) {
+                in_addr_t addr = inet_addr(sys.address.c_str());
+                if (addr != INADDR_NONE && addr != 0) {
+                    older.insert(addr);
+                }
+            }
+        }
+    }
+    if (!m_sendMulticast && !m_sendBroadcast) {
+        std::set<in_addr_t> sentTo;
+        std::unique_lock<std::mutex> lock(m_socketLock);
+        for (auto& a : m_destAddr) {
+            sentTo.insert(a.sin_addr.s_addr);
+        }
+        if (m_sendUnicast) {
+            for (auto& a : m_unicastDestAddr) {
+                sentTo.insert(a.sin_addr.s_addr);
+            }
+        }
+        std::erase_if(older, [&sentTo](in_addr_t a) { return !sentTo.contains(a); });
+    }
+    if (older.size() != m_steadyHoldAddr.size()) {
+        LogDebug(VB_SYNC, "Holding %d remote(s) on an older FPP with a sync for every frame\n", (int)older.size());
+    }
+    m_steadyHoldAddr.clear();
+    for (in_addr_t a : older) {
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(FPP_CTRL_PORT);
+        addr.sin_addr.s_addr = a;
+        m_steadyHoldAddr.push_back(addr);
+    }
+}
+
 // Caller holds m_systemsLock.
 void MultiSync::ForgetHTTPPortIfUnused(const std::string& address) {
     for (auto& sys : m_remoteSystems) {
@@ -726,6 +783,7 @@ void MultiSync::ForgetHTTPPortIfUnused(const std::string& address) {
             return;
         }
     }
+    m_holdCapable.erase(address);
     std::unique_lock<std::mutex> lock(s_httpPortsLock);
     s_httpPorts.erase(address);
 }
@@ -2696,12 +2754,12 @@ int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int disc
     InitControlPacket(cpkt);
 
     cpkt->pktType = CTRL_PKT_PING;
-    cpkt->extraDataLen = PING_V5_LEN;
+    cpkt->extraDataLen = PING_V6_LEN;
 
     unsigned char* ed = (unsigned char*)(outBuf + 7);
     memset(ed, 0, cpkt->extraDataLen);
 
-    ed[0] = 5;                    // ping version 5
+    ed[0] = 6;                    // ping version 6
     ed[1] = discover > 0 ? 1 : 0; // 0 = ping, 1 = discover
     ed[2] = sysInfo.type;
     ed[3] = (sysInfo.majorVersion & 0xFF00) >> 8;
@@ -2730,6 +2788,8 @@ int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int disc
     int httpPort = s_localHTTPPort;
     ed[PING_V4_LEN] = (httpPort >> 8) & 0xFF;
     ed[PING_V4_LEN + 1] = httpPort & 0xFF;
+    // v6
+    ed[PING_V5_LEN] = PING_CAP_HOLD;
     return sizeof(ControlPkt) + cpkt->extraDataLen;
 }
 
@@ -2974,12 +3034,20 @@ void MultiSync::SendSeqSyncHoldPacket(const std::string& filename, int frames, f
         LogDebug(VB_SYNC, "SendSeqSyncHoldPacket( '%s', %d, %.2f)\n",
                  filename.c_str(), frames, seconds);
         m_holdPacketsSent = 0;
-    } else if (m_holdPacketsSent >= HOLD_PACKETS_AT_START && now - m_lastHoldPacketMS < HOLD_PACKET_INTERVAL_MS) {
+    }
+    const bool due = m_holdPacketsSent < HOLD_PACKETS_AT_START || now - m_lastHoldPacketMS >= HOLD_PACKET_INTERVAL_MS;
+    if (due) {
+        UpdateSteadyHoldDestinations();
+    } else if (m_steadyHoldAddr.empty()) {
         return;
     }
     int expected = last;
     if (!m_lastHoldFrameSent.compare_exchange_strong(expected, frames)) {
         return; // stopped just now
+    }
+    if (!due) {
+        SendSteadyHoldPacket(filename, frames, seconds);
+        return;
     }
     m_holdPacketsSent++;
     m_lastHoldPacketMS = now;
@@ -3006,10 +3074,41 @@ void MultiSync::SendSeqSyncHoldPacket(const std::string& filename, int frames, f
     strcpy(spkt->filename, filename.c_str());
 
     // Remotes that don't know about SYNC_PKT_HOLD ignore it.  The normal sync
-    // packet for the same frame doesn't stop those, but it slows them down.
+    // packet for the same frame holds those if they get one for every frame
+    // (SendSteadyHoldPacket()), and slows down any that aren't known here.
     for (uint8_t type : { SYNC_PKT_HOLD, SYNC_PKT_SYNC }) {
         spkt->pktType = type;
         SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    }
+}
+
+/*
+ * Remotes from before SYNC_PKT_HOLD play on between two sync packets, but not
+ * past the few frames that one for the same frame, every frame, allows them.
+ */
+void MultiSync::SendSteadyHoldPacket(const std::string& filename, int frames, float seconds) {
+    char outBuf[2048];
+    bzero(outBuf, sizeof(outBuf));
+
+    ControlPkt* cpkt = (ControlPkt*)outBuf;
+    SyncPkt* spkt = (SyncPkt*)(outBuf + sizeof(ControlPkt));
+
+    InitControlPacket(cpkt);
+
+    cpkt->pktType = CTRL_PKT_SYNC;
+    cpkt->extraDataLen = sizeof(SyncPkt) + filename.length();
+
+    spkt->pktType = SYNC_PKT_SYNC;
+    spkt->fileType = SYNC_FILE_SEQ;
+    spkt->frameNumber = frames;
+    spkt->secondsElapsed = seconds;
+    strcpy(spkt->filename, filename.c_str());
+
+    const int len = sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length();
+    std::unique_lock<std::mutex> lock(m_socketLock);
+    for (auto& addr : m_steadyHoldAddr) {
+        // One that is missing is made up for by the next frame's
+        sendto(m_controlSock, outBuf, len, MSG_DONTWAIT, (struct sockaddr*)&addr, sizeof(addr));
     }
 }
 
@@ -5094,6 +5193,9 @@ void MultiSync::ProcessPingPacket(ControlPkt* pkt, int len, const std::string& s
         }
     }
 
+    // v6: what the sender can do.  Without it, nothing listed there.
+    const uint8_t capabilities = pkt->extraDataLen >= PING_V6_LEN ? extraData[PING_V5_LEN] : 0;
+
     if (isInstance) {
         std::string uuid = isLocal ? getSetting("SystemUUID") : (pktUUID.empty() ? "Unknown" : pktUUID);
         multiSync->UpdateSystem(type, majorVersion, minorVersion,
@@ -5102,6 +5204,7 @@ void MultiSync::ProcessPingPacket(ControlPkt* pkt, int len, const std::string& s
                                 systemMode & 0x04 ? true : false);
         if (!isLocal) {
             multiSync->NoteHTTPPort(address, httpPort);
+            multiSync->NoteHoldSupport(address, capabilities & PING_CAP_HOLD);
         }
 
         // A discover ping is what an instance sends as its fppd starts (fppd.cpp
