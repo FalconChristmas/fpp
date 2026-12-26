@@ -608,25 +608,25 @@
                                     <div class="col-xs-12 col-md-6 col-lg-8 col-xxl-7">
                                         <div id="playerControls"
                                             class="container text-center col-xs-12 col-md-8 col-lg-8 col-xxl-7">
-                                            <button id="btnPlay" type="button"
+                                            <button id="btnPlay" type="button" title="Play" aria-label="Play"
                                                 class="btn btn-rounded btn-success disableButtons"
                                                 onClick="StartPlaylistNow();">
                                                 <i class='fas fa-fw fa-play'></i>
                                                 <span class="playerControlButton-text">Play</span>
                                             </button>
-                                            <button id="btnPrev" type="button"
+                                            <button id="btnPrev" type="button" title="Previous" aria-label="Previous"
                                                 class="btn btn-rounded btn-pleasant disableButtons"
                                                 onClick="this.blur();PreviousPlaylistEntry();">
                                                 <i class='fas fa-fw fa-step-backward'></i>
                                                 <span class="playerControlButton-text">Previous</span>
                                             </button>
-                                            <button id="btnNext" type="button"
+                                            <button id="btnNext" type="button" title="Next" aria-label="Next"
                                                 class="btn btn-rounded btn-pleasant disableButtons"
                                                 onClick="this.blur();NextPlaylistEntry();">
                                                 <i class='fas fa-fw fa-step-forward'></i>
                                                 <span class="playerControlButton-text">Next</span>
                                             </button>
-                                            <button id="btnStopGracefully" type="button"
+                                            <button id="btnStopGracefully" type="button" title="Stop Gracefully" aria-label="Stop Gracefully"
                                                 class="btn btn-rounded btn-graceful disableButtons"
                                                 onClick="StopGracefully();">
                                                 <i class='fas fa-fw fa-stop'></i>
@@ -635,7 +635,7 @@
                                                     <span class="playerControlButton-text-important">Graceful</span>ly
                                                 </span>
                                             </button>
-                                            <button id="btnStopGracefullyAfterLoop" type="button"
+                                            <button id="btnStopGracefullyAfterLoop" type="button" title="Stop After Loop" aria-label="Stop After Loop"
                                                 class="btn btn-rounded btn-detract disableButtons"
                                                 onClick="StopGracefullyAfterLoop();">
                                                 <i class='fas fa-fw fa-hourglass-half'></i>
@@ -644,7 +644,7 @@
                                                     <span class="playerControlButton-text-important">After Loop</span>
                                                 </span>
                                             </button>
-                                            <button id="btnStopNow" type="button"
+                                            <button id="btnStopNow" type="button" title="Stop Now" aria-label="Stop Now"
                                                 class="btn btn-rounded btn-danger disableButtons" onClick="StopNow();">
                                                 <i class='fas fa-fw fa-hand-paper'></i>
                                                 <span class="playerControlButton-text">

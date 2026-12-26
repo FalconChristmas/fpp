@@ -32,7 +32,7 @@
 <ul>
     <li><b>Player Status</b> (<code>#txtPlayerStatus</code>) — idle / playing, with the current playlist entry highlighted.</li>
     <li><b>Playlist selector</b> (<code>#playlistSelect</code>) — Dropdown of all playlists via <code>PopulatePlaylists(true)</code>. Populated on load and drives the details below. <b>Repeat</b> checkbox (<code>#chkRepeat</code>) and badges <b>Randomised: On</b> and <b>Global Pause: Configured</b> (shown when the selected playlist has those features).</li>
-    <li><b>Player Controls</b> (<code>#controlsSection</code>, pinned to top via <code>Zebra_Pin</code> when scrolled) — Large buttons:
+    <li><b>Player Controls</b> (<code>#controlsSection</code>, pinned to top via <code>Zebra_Pin</code> when scrolled) — Large buttons (on a phone held upright they share one row and show icons only: play, back, forward, square = Stop Gracefully, hourglass = Stop After Loop, hand = Stop Now):
         <ul>
             <li><b>Play</b> (green, <code>StartPlaylistNow()</code>) — Starts the selected playlist from the beginning.</li>
             <li><b>Previous</b> (<code>PreviousPlaylistEntry()</code> via <code>POST api/command</code> “Prev Playlist Item”) — Jumps to previous entry.</li>

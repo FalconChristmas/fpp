@@ -4229,16 +4229,22 @@ pre.testData,
 		display: none;
 	}
 
-	#btnPrev,
-	#btnNext {
-		width: calc(50% - 0.35em);
+	/* Phones: all playback buttons on one row, icons only */
+	#playerControls {
+		display: flex;
+		gap: 0.35em;
 	}
 
-	#btnPlay,
-	#btnStopNow,
-	#btnStopGracefully,
-	#btnStopGracefullyAfterLoop {
-		width: 100%;
+	#playerControls .btn {
+		flex: 1 1 0;
+		min-width: 0;
+		padding-left: 0;
+		padding-right: 0;
+		font-size: 1.2em;
+	}
+
+	#playerControls .playerControlButton-text {
+		display: none;
 	}
 
 	.tblPlaylistDetailsHeader > div {
