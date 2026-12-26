@@ -67,6 +67,13 @@ public:
     /// so this is for repairing a stream that has genuinely left the show
     /// timeline, not for routine correction.  Returns false if the seek failed.
     bool SeekTo(float seconds);
+    /// Pauses the pipeline, which leaves the last frame on every video sink.
+    /// Like SeekTo(), only tries for the output's lock: callers may hold
+    /// StreamSlotManager's.
+    virtual bool HoldAt(float seconds) override;
+    virtual bool ReleaseHold(void) override;
+    virtual bool IsHeld(void) override { return m_held; }
+    virtual bool HasPicture(void) override { return m_hasVideoStream; }
     virtual void SetVolume(int volume) override;
     /// SetVolume() that says whether the output took the volume: false when
     /// it has no volume element to set -- before Start(), once its teardown
@@ -302,6 +309,8 @@ private:
     uint64_t m_measuredLatMs = 0;
     bool m_warnedNoSinkLatency = false;
     uint64_t m_playStartMs = 0;   // when Start() set m_playing=true (GetMonotonicTimeMS()) — anchors the preroll watchdog
+    // How long HoldAt() lets the pipeline settle in PAUSED before it seeks
+    static constexpr int HOLD_SETTLE_MS = 500;
     static constexpr int STALL_TIMEOUT_MS = 5000; // 5 seconds before declaring stall
     // Preroll watchdog: if the pipeline is set to PLAYING but never produces a
     // valid position (never actually starts), it is wedged in preroll/PAUSED —
@@ -598,6 +607,7 @@ private:
 
     std::atomic<bool> m_audible{false};
     float m_startSeconds = 0.0f;
+    std::atomic<bool> m_held{false};
 
     // The output whose audio feeds the WLED tap.  Only read or written
     // under s_sampleMutex, and never dereferenced by the tap's reader: the

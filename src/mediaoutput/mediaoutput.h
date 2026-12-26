@@ -38,6 +38,12 @@ int OpenMediaOutput(const std::string& filename);
 int StartMediaOutput(const std::string& filename, int msTime = 0);
 void UpdateMasterMediaPosition(const std::string& filename, float seconds);
 void CloseMediaOutput();
+// A remote's media while its player is paused, see MediaOutputBase::HoldAt().
+// HoldMediaOutput() is true while `filename` is held.  ReleaseMediaOutput() is
+// false if it wasn't, or was held somewhere other than `seconds`.
+bool HoldMediaOutput(const std::string& filename, float seconds);
+bool ReleaseMediaOutput(const std::string& filename, float seconds);
+bool IsMediaOutputHeld();
 
 MediaOutputBase* CreateMediaOutput(const std::string& mediaFilename, const std::string& videoOut, int streamSlot = 1);
 

@@ -44,6 +44,8 @@ public:
 
     virtual void Pause() override;
     virtual void PauseAndHold() override;
+    virtual void ProcessPaused() override;
+    virtual void EndMediaHold() override;
     virtual bool IsPaused() override;
     virtual void Resume() override;
 

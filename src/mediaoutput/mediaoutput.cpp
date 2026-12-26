@@ -1429,6 +1429,44 @@ void CloseMediaOutput() {
     PluginManager::INSTANCE.mediaCallback(root, MediaDetails::INSTANCE);
 }
 
+static float mediaHeldAt = 0.0f; // guarded by mediaOutputLock
+
+bool HoldMediaOutput(const std::string& filename, float seconds) {
+    if (!MatchesRunningMediaFilename(filename)) {
+        return false;
+    }
+    std::unique_lock<std::mutex> lock(mediaOutputLock);
+    if (!mediaOutput) {
+        return false;
+    }
+    if (mediaOutput->IsHeld()) {
+        return true;
+    }
+    if (!mediaOutput->HoldAt(seconds)) {
+        return false;
+    }
+    mediaHeldAt = seconds;
+    masterMediaPosition = seconds;
+    return true;
+}
+
+bool ReleaseMediaOutput(const std::string& filename, float seconds) {
+    if (!IsMediaOutputHeld() || !MatchesRunningMediaFilename(filename)) {
+        return false;
+    }
+    std::unique_lock<std::mutex> lock(mediaOutputLock);
+    // A sync can be a little on already.  Anything further away isn't a resume.
+    if (!mediaOutput || std::abs(seconds - mediaHeldAt) > 2.0f) {
+        return false;
+    }
+    return mediaOutput->ReleaseHold();
+}
+
+bool IsMediaOutputHeld() {
+    std::unique_lock<std::mutex> lock(mediaOutputLock);
+    return mediaOutput && mediaOutput->IsHeld();
+}
+
 void UpdateMasterMediaPosition(const std::string& filename, float seconds) {
     if (getFPPmode() != REMOTE_MODE) {
         return;

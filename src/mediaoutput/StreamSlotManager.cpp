@@ -268,6 +268,25 @@ bool StreamSlotManager::SeekSlot(int slot, float seconds) {
     return false;
 }
 
+bool StreamSlotManager::HoldSlot(int slot, bool hold) {
+#ifdef HAS_GSTREAMER
+    if (slot < 1 || slot > MAX_SLOTS) return false;
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    GStreamerOutput* output = m_slots[slot - 1].activeOutput;
+    if (output && hold) {
+        float seconds = 0;
+        if (output->m_mediaOutputStatus) {
+            std::lock_guard<std::mutex> fieldsLock(MediaOutputStatus::FieldsLock());
+            seconds = output->m_mediaOutputStatus->mediaSeconds;
+        }
+        return output->HoldAt(seconds);
+    } else if (output) {
+        return output->ReleaseHold();
+    }
+#endif
+    return false;
+}
+
 Json::Value StreamSlotManager::GetAllSlotsStatus() {
     Json::Value result(Json::arrayValue);
     std::lock_guard<std::recursive_mutex> lock(m_mutex);

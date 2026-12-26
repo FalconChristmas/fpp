@@ -34,6 +34,12 @@ public:
     virtual int Stop(void) override;
 
     virtual void Pause() override;
+    // Video stays open, paused on its current frame.  Sound alone is closed as
+    // by Pause(); the remotes are told of the hold either way, as they may be
+    // showing a video that goes with it.
+    virtual void PauseAndHold() override;
+    virtual void ProcessPaused() override;
+    virtual void EndMediaHold() override;
     virtual bool IsPaused() override;
     virtual void Resume() override;
 
@@ -55,6 +61,7 @@ public:
         int slot = 2;
         std::string videoOut;
         bool sync = false;
+        bool held = false; // paused rather than stopped
     };
 
     virtual uint64_t GetLengthInMS() override;
@@ -87,7 +94,8 @@ public:
 
 private:
     int OpenMediaOutput(void);
-    int CloseMediaOutput(void);
+    // keepHold: for PauseAndHold(), don't tell the remotes to stop
+    int CloseMediaOutput(bool keepHold = false);
 
     unsigned int m_fileSeed;
     int GetFileList(void);
@@ -96,6 +104,7 @@ private:
     /// startMS > 0 resumes the companions at that offset instead of from zero.
     void StartExtraMedia(int startMS = 0);
     void StopExtraMedia(void);
+    void HoldExtraMedia(void);
 
     std::vector<ExtraMedia> m_extraMedia;
     bool m_extraMediaStarted = false;
@@ -120,5 +129,6 @@ private:
     std::string m_preparedFile;
 
     std::atomic<int> m_pausedTime;
+    std::atomic<bool> m_holding{ false }; // the remotes were told to hold
     MediaOutputStatus m_pausedStatus;
 };

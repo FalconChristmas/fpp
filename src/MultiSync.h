@@ -70,6 +70,9 @@ typedef struct {
 // ignore an action they don't know.
 #define SYNC_PKT_PREPARE 4
 #define SYNC_PKT_HOLD 5
+// The frame number of a media stop that comes with a hold, for the remotes that
+// don't know the hold.  Those that do ignore it.
+#define SYNC_STOP_FOR_HOLD 1
 
 #define SYNC_FILE_SEQ 0
 #define SYNC_FILE_MEDIA 1
@@ -401,8 +404,13 @@ public:
     // would change their vtable (see the PLUGIN ABI note above).
     void SendMediaPreparePacket(const std::string& filename);
     void SendMediaSyncStartPacket(const std::string& filename);
+    // Starting part-way in, after a pause
+    void SendMediaSyncStartPacket(const std::string& filename, float seconds);
     void SendMediaSyncStopPacket(const std::string& filename);
     void SendMediaSyncPacket(const std::string& filename, float seconds);
+    // The media is paused at `seconds`.  Call with first set when it is paused,
+    // then as often as you like until it plays on or stops.
+    void SendMediaSyncHoldPacket(const std::string& filename, float seconds, bool first = false);
 
     void SendFPPCommandPacket(const std::string& host, const std::string& cmd, const std::vector<std::string>& args);
     void SendBlankingDataPacket(void);
@@ -419,6 +427,7 @@ public:
     void HoldSyncedSequence(const std::string& filename, int frameNumber, float secondsElapsed);
     // Main loop, remote mode
     void CheckHoldTimeout();
+    void HoldSyncedMedia(const std::string& filename, float secondsElapsed);
 
     void OpenSyncedMedia(const std::string& filename);
     void PrepareSyncedMedia(const std::string& filename);
@@ -701,6 +710,13 @@ private:
     static constexpr int HOLD_TIMEOUT_MS = 10000;
     int m_masterHoldFrame = -1; // frame number in the last hold packet received
     long long m_lastHoldReceivedMS = 0;
+
+    // The same for media.  Sent by the main loop, and by whatever pauses it.
+    void SendMediaSyncAction(uint8_t action, const std::string& filename, uint32_t frame, float seconds);
+    std::mutex m_mediaHoldLock;
+    int m_mediaHoldPacketsSent = 0;
+    long long m_lastMediaHoldPacketMS = 0;
+    long long m_lastMediaHoldReceivedMS = 0;
 };
 
 extern MultiSync* multiSync;

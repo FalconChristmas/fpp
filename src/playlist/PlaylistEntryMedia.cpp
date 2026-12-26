@@ -462,7 +462,13 @@ void PlaylistEntryMedia::StartExtraMedia(int startMS) {
     if (m_extraMedia.empty() || m_extraMediaStarted)
         return;
     m_extraMediaStarted = true;
-    for (const auto& em : m_extraMedia) {
+    for (auto& em : m_extraMedia) {
+        if (em.held) {
+            em.held = false;
+            if (StreamSlotManager::Instance().HoldSlot(em.slot, false)) {
+                continue;
+            }
+        }
         std::vector<std::string> args = {
             em.mediaName,
             "1", // play once; it is stopped with the entry
@@ -487,13 +493,35 @@ void PlaylistEntryMedia::StartExtraMedia(int startMS) {
 }
 
 void PlaylistEntryMedia::StopExtraMedia(void) {
-    if (!m_extraMediaStarted)
-        return;
+    bool started = m_extraMediaStarted;
     m_extraMediaStarted = false;
-    for (const auto& em : m_extraMedia) {
+    for (auto& em : m_extraMedia) {
+        if (!started && !em.held) {
+            continue;
+        }
+        em.held = false;
         std::vector<std::string> args = { std::to_string(em.slot) };
         LogDebug(VB_COMMAND, "Media entry: stopping extra media '%s', running \"Stop Media Slot\" on slot %d\n", em.mediaName.c_str(), em.slot);
         CommandManager::INSTANCE.run("Stop Media Slot", args);
+    }
+}
+
+void PlaylistEntryMedia::HoldExtraMedia(void) {
+    if (!m_extraMediaStarted)
+        return;
+    m_extraMediaStarted = false;
+    for (auto& em : m_extraMedia) {
+        // The slot is busy at times, on the main loop
+        for (int i = 0; i < 5 && !em.held; i++) {
+            if (i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            em.held = StreamSlotManager::Instance().HoldSlot(em.slot, true);
+        }
+        if (!em.held) {
+            std::vector<std::string> args = { std::to_string(em.slot) };
+            CommandManager::INSTANCE.run("Stop Media Slot", args);
+        }
     }
 }
 
@@ -592,13 +620,20 @@ int PlaylistEntryMedia::OpenMediaOutput(void) {
 /*
  *
  */
-int PlaylistEntryMedia::CloseMediaOutput(void) {
+int PlaylistEntryMedia::CloseMediaOutput(bool keepHold) {
     LogDebug(VB_PLAYLIST, "PlaylistEntryMedia::CloseMediaOutput()\n");
 
     m_slotStatus->status = MEDIAOUTPUTSTATUS_IDLE;
 
+    bool wasHolding = !keepHold && m_holding.exchange(false);
+
     std::unique_lock<std::mutex> lock(m_mediaOutputLock);
     if (!m_mediaOutput) {
+        lock.unlock();
+        if (wasHolding && multiSync->isMultiSyncEnabled()) {
+            // closed when it was paused, but the remotes still hold it
+            multiSync->SendMediaSyncStopPacket(m_mediaFilename);
+        }
         return 0;
     }
 
@@ -615,7 +650,7 @@ int PlaylistEntryMedia::CloseMediaOutput(void) {
     m_hasMediaOutput = false;
     lock.unlock();
 
-    if (multiSync->isMultiSyncEnabled())
+    if (!keepHold && multiSync->isMultiSyncEnabled())
         multiSync->SendMediaSyncStopPacket(m_mediaFilename);
 
     delete out;
@@ -761,6 +796,43 @@ void PlaylistEntryMedia::Pause() {
     Events::Publish("playlist/media/title", "");
     Events::Publish("playlist/media/artist", "");
 }
+void PlaylistEntryMedia::PauseAndHold() {
+    if (IsPaused()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(MediaOutputStatus::FieldsLock());
+        m_pausedStatus = *m_slotStatus;
+    }
+    m_pausedTime = GetElapsedMS();
+    bool held = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mediaOutputLock);
+        held = m_mediaOutput && m_mediaOutput->HasPicture() && m_mediaOutput->HoldAt(m_pausedTime / 1000.0f);
+    }
+    m_holding = true;
+    if (multiSync->isMultiSyncEnabled()) {
+        multiSync->SendMediaSyncHoldPacket(m_mediaFilename, m_pausedTime / 1000.0f, true);
+    }
+    HoldExtraMedia();
+    if (!held) {
+        CloseMediaOutput(true);
+    }
+    Events::Publish("playlist/media/status", "");
+    Events::Publish("playlist/media/title", "");
+    Events::Publish("playlist/media/artist", "");
+}
+void PlaylistEntryMedia::ProcessPaused() {
+    if (m_holding && multiSync->isMultiSyncEnabled()) {
+        multiSync->SendMediaSyncHoldPacket(m_mediaFilename, m_pausedTime / 1000.0f);
+    }
+}
+void PlaylistEntryMedia::EndMediaHold() {
+    if (m_holding) {
+        StopExtraMedia();
+        CloseMediaOutput();
+    }
+}
 bool PlaylistEntryMedia::IsPaused() {
     return m_pausedTime >= 0;
 }
@@ -769,12 +841,32 @@ void PlaylistEntryMedia::Resume() {
         // Captured before the block below clears m_pausedTime, and used to put
         // the companions back at the same offset as this entry's own media.
         int resumeMS = m_pausedTime;
+        bool wasHolding = m_holding;
+        bool released = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mediaOutputLock);
+            released = m_mediaOutput && m_mediaOutput->ReleaseHold();
+        }
+        if (released) {
+            if (multiSync->isMultiSyncEnabled()) {
+                multiSync->SendMediaSyncStartPacket(m_mediaFilename, resumeMS / 1000.0f);
+            }
+            m_syncStartSent = true;
+            m_holding = false;
+            m_pausedTime = -1;
+            Events::Publish("playlist/media/status", m_mediaFilename);
+            Events::Publish("playlist/media/title", MediaDetails::INSTANCE.title);
+            Events::Publish("playlist/media/artist", MediaDetails::INSTANCE.artist);
+            StartExtraMedia(resumeMS);
+            return;
+        }
         // PreparePlay()'s return is intentionally not treated as fatal here;
         // if it failed, m_mediaOutput will be left null and is handled below
         // instead of blindly dereferencing it.
         m_resuming = true;
         PreparePlay();
         m_resuming = false;
+        m_holding = false;
 
         // If Start() fails, the failed output is swapped out under the lock
         // and deleted after it's released — its destructor runs the blocking
@@ -794,11 +886,14 @@ void PlaylistEntryMedia::Resume() {
                 std::lock_guard<std::mutex> lock(MediaOutputStatus::FieldsLock());
                 *m_slotStatus = m_pausedStatus;
             }
+            if (wasHolding && multiSync->isMultiSyncEnabled()) {
+                multiSync->SendMediaSyncStopPacket(m_mediaFilename);
+            }
             return;
         }
 
         if (multiSync->isMultiSyncEnabled())
-            multiSync->SendMediaSyncStartPacket(m_mediaFilename);
+            multiSync->SendMediaSyncStartPacket(m_mediaFilename, m_pausedTime / 1000.0f);
         m_syncStartSent = true; // sent just above, offset or not
 
         if (!m_mediaOutput->Start(m_pausedTime)) {

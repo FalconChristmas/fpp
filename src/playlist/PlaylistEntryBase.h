@@ -85,8 +85,12 @@ public:
     int GetPositionInPlaylist() { return m_playlistPosition; }
 
     // Pause, but keep outputting the current sequence frame instead of blanking.
-    // Entries without a sequence just pause.
+    // The picture of a video stays on too.  Entries with neither just pause.
     virtual void PauseAndHold() { Pause(); }
+    // Called on every pass of the main loop while paused
+    virtual void ProcessPaused() {}
+    // Still paused, but something else is about to play: let go of the media
+    virtual void EndMediaHold() {}
 
 protected:
     int CanPlay(void);

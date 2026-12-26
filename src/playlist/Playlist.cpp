@@ -1641,6 +1641,8 @@ int Playlist::Process(void) {
     if (!m_currentSection->at(m_sectionPosition)->IsPaused() && m_currentSection->at(m_sectionPosition)->IsPlaying()) {
         m_currentSection->at(m_sectionPosition)->Process();
         PrepareNextIfDue();
+    } else if (m_currentSection->at(m_sectionPosition)->IsPaused()) {
+        m_currentSection->at(m_sectionPosition)->ProcessPaused();
     }
 
     Playlist* pl = nullptr;
@@ -2464,6 +2466,8 @@ void Playlist::InsertPlaylistImmediate(const std::string& filename, const int po
         Pause();
         PlaylistEntryBase* entry = CurrentEntry();
         if (entry && entry->IsPaused()) {
+            // the inserted playlist needs the outputs
+            entry->EndMediaHold();
             m_immediatePlaylist = filename;
             m_immediatePlaylistPosition = position;
             m_immediatePlaylistEndPosition = endPosition;
