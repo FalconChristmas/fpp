@@ -3318,6 +3318,19 @@ int MultiSync::OpenControlSockets() {
         return 0;
     }
 
+    // The kernel holds packets for a remote that doesn't answer ARP, up to about
+    // 200KB for each one, and counts them against this socket.  With enough of them
+    // missing that fills the default send buffer, and the packets to the remotes
+    // that are there fail.  Allow enough for many missing remotes.
+    int sndBuf = 8 * 1024 * 1024;
+    bool sndBufSet = false;
+#ifdef SO_SNDBUFFORCE
+    sndBufSet = setsockopt(sock, SOL_SOCKET, SO_SNDBUFFORCE, &sndBuf, sizeof(sndBuf)) == 0;
+#endif
+    if (!sndBufSet && setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sndBuf, sizeof(sndBuf)) < 0) {
+        LogWarn(VB_SYNC, "Error setting SO_SNDBUF on the control socket; %s\n", FPPstrerror(errno));
+    }
+
     char loopch = 0;
     if (setsockopt(sock, IPPROTO_IP, IP_MULTICAST_LOOP, (char*)&loopch, sizeof(loopch)) < 0) {
         LogErr(VB_SYNC, "Error setting IP_MULTICAST_LOOP: %s\n",
