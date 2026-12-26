@@ -1200,9 +1200,10 @@ bool DPIPixelsOutput::InitializeWS281x(void) {
                     // Update the FB pixels making up the leading high of the WS
                     // bit (T0H).  These FB pixels will never be modified again.
                     for (int i = 0; i < DPI_T0H_PX; i++) {
-                        *(protoDest++) = (onOff >> 16);
-                        *(protoDest++) = (onOff >> 8);
+                        // Low byte first, to match WriteDataAtPosition()
                         *(protoDest++) = (onOff);
+                        *(protoDest++) = (onOff >> 8);
+                        *(protoDest++) = (onOff >> 16);
                     }
 
                     // Skip over the rest of the current WS bit.  The 16 px data
