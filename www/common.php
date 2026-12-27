@@ -2881,6 +2881,50 @@ function get_sequence_file_info($mediaName)
 }
 
 /**
+ * The entries of one of the two caches below, by file name.  Empty when the
+ * file is missing, older than 30 days or damaged.
+ *
+ * A listing reads the cache once and looks each of its files up with
+ * media_cache_value().  Through the *_cache() functions it would read and
+ * decode the whole cache again for every file.  The lock is there because one
+ * read now stands for every file: without it, a read while an entry is being
+ * stored finds the file cut short, and every file would count as unknown.
+ *
+ * @param string $cache_name file name in the config directory
+ * @return array
+ */
+function read_media_cache($cache_name)
+{
+    global $settings;
+    $file_path = $settings['configDirectory'] . "/" . $cache_name;
+
+    if (!file_exists($file_path) || (time() - filemtime($file_path) > 86400 * 30)) {
+        return array();
+    }
+    $fp = @fopen($file_path, 'r');
+    if ($fp === false) {
+        return array();
+    }
+    flock($fp, LOCK_SH);
+    $cache = json_decode((string) stream_get_contents($fp), true);
+    fclose($fp);
+    return is_array($cache) ? $cache : array();
+}
+
+/**
+ * The $field a cache from read_media_cache() holds for a file, or null when it
+ * has none for a file of this size.
+ */
+function media_cache_value($cache, $name, $filesize, $field)
+{
+    //if file sizes are the same - then it's the same file
+    if (array_key_exists($name, $cache) && $cache[$name]['filesize'] == $filesize) {
+        return $cache[$name][$field];
+    }
+    return null;
+}
+
+/**
  * Retrieving the duration of media files takes roughly 100+ms on a Pi2, over large playlists the delays can add up
  * to speed things up we'll try cache the durations so we don't unnecessarily keep hitting the media files
  *
@@ -2905,17 +2949,7 @@ function media_duration_cache($media, $duration_seconds = null, $filesize = null
     };
 
     if ($duration_seconds === null) {
-        // Lookup only. No lock: a torn read fails to decode and reads as a
-        // miss, which the caller handles by probing.
-        if (!file_exists($file_path) || (time() - filemtime($file_path) > $time)) {
-            return null;
-        }
-        $cache = $decode(file_get_contents($file_path));
-        //if file sizes are the same - then it's the same file
-        if (array_key_exists($media, $cache) && $cache[$media]['filesize'] == $filesize) {
-            return $cache[$media]['duration'];
-        }
-        return null;
+        return media_cache_value(read_media_cache("media_durations.cache"), $media, $filesize, 'duration');
     }
 
     // Store. Read-modify-write under an exclusive lock. Concurrent callers
