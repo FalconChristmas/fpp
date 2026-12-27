@@ -90,6 +90,17 @@ Json::Value LocaleHolder::GetLocale() {
                 }
             }
         }
+
+        // And the ones every Locale has, which the Scheduler page offers too
+        // (LoadLocale() in www/config.php).  Last: the first match counts, and
+        // the Locale's or the user's own holiday of that name goes first.
+        std::string globalFile = getFPPDDir("/etc/locale/Global.json");
+        Json::Value global;
+        if ((localeFile != globalFile) && LoadJsonFromFile(globalFile, global, JsonRoot::Object)) {
+            for (const auto& holiday : global["holidays"]) {
+                locale["holidays"].append(holiday);
+            }
+        }
         return locale;
     }
 
