@@ -466,12 +466,11 @@ void Events::RunPublishThread() {
 
     // Loop forever. We are running both publishes in one thread
     // just to minimize the number of threads
-    seconds sleepDuration(0);
+    system_clock::duration sleepDuration(0);
     // Thread will exit when the semaphore can be acquired
     while (!EVENT_PUBLISH_THREAD_STOP.try_acquire_for(sleepDuration)) {
         auto now = system_clock::now();
 
-        sleepDuration = seconds::max();
         for (auto& pNotifier : eventNotifiers) {
             // next_time is wall-clock seconds (EventNotifier is plugin ABI, so
             // its clock can't change).  A due time more than one period away
@@ -484,7 +483,17 @@ void Events::RunPublishThread() {
                 pNotifier->notify();
                 pNotifier->next_time = system_clock::to_time_t(now + seconds(pNotifier->frequency));
             }
-            sleepDuration = std::min(sleepDuration, seconds(pNotifier->frequency));
         }
+
+        // Until the next one is due, but never longer than the shortest
+        // period, so that a clock that stepped back is noticed.  Not from the
+        // `now` above: publishing takes time too.
+        now = system_clock::now();
+        sleepDuration = system_clock::duration::max();
+        for (auto& pNotifier : eventNotifiers) {
+            sleepDuration = std::min({ sleepDuration, system_clock::from_time_t(pNotifier->next_time) - now,
+                                       system_clock::duration(seconds(pNotifier->frequency)) });
+        }
+        sleepDuration = std::max(sleepDuration, system_clock::duration::zero());
     }
 }
