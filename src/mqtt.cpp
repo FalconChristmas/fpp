@@ -15,6 +15,7 @@
 #include "fpp-json.h"
 #include "fppversion.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <fcntl.h>
@@ -147,11 +148,11 @@ static std::mutex s_callbackTopicsLock;
 
 // What was published while the broker was away.  libmosquitto keeps every QoS 1
 // message it can't send, without a limit, and sends them all once it is back:
-// hours of old statuses and events at once.  So they wait here instead, only
-// the newest for each topic, and one that isn't retained (an event, not a
-// state) only for a while: long enough for a short drop or for the network to
-// come up after a boot.  Guarded by m_mosqLock; file statics for the same
-// reason as above.
+// hours of old statuses and events at once.  So they wait here instead.  Of a
+// retained message (a state) only the newest for its topic is kept.  One that
+// isn't retained is an event: each is kept, but only for a while, long enough
+// for a short drop or for the network to come up after a boot, and only so
+// many.  Guarded by m_mosqLock; file statics for the same reason as above.
 struct HeldMessage {
     std::string topic;
     std::string msg;
@@ -161,6 +162,34 @@ struct HeldMessage {
 };
 static std::list<HeldMessage> s_heldMessages;
 static constexpr long long HELD_EVENT_MS = 30000;
+static constexpr int HELD_EVENTS_MAX = 500;
+
+static void HoldMessage(const std::string& topic, const std::string& msg, bool retain, int qos) {
+    long long now = GetMonotonicTimeMS();
+    if (retain) {
+        s_heldMessages.remove_if([&topic](const HeldMessage& m) { return m.retain && m.topic == topic; });
+    } else {
+        s_heldMessages.remove_if([now](const HeldMessage& m) { return !m.retain && now - m.heldAt > HELD_EVENT_MS; });
+        auto isEvent = [](const HeldMessage& m) { return !m.retain; };
+        if (std::count_if(s_heldMessages.begin(), s_heldMessages.end(), isEvent) >= HELD_EVENTS_MAX) {
+            s_heldMessages.erase(std::find_if(s_heldMessages.begin(), s_heldMessages.end(), isEvent));
+        }
+    }
+    s_heldMessages.push_back({ topic, msg, retain, qos, now });
+}
+
+static void PublishHeldMessages(struct mosquitto* mosq) {
+    long long now = GetMonotonicTimeMS();
+    for (auto& m : s_heldMessages) {
+        if (m.retain || now - m.heldAt <= HELD_EVENT_MS) {
+            int result = mosquitto_publish(mosq, NULL, m.topic.c_str(), m.msg.size(), m.msg.c_str(), m.qos, m.retain);
+            if (result != MOSQ_ERR_SUCCESS) {
+                LogErr(VB_CONTROL, "Error running mosquitto_publish: %d\n", result);
+            }
+        }
+    }
+    s_heldMessages.clear();
+}
 
 static std::list<std::string> CopyTopics(const std::list<std::string>& topics) {
     std::lock_guard<std::mutex> lock(s_callbackTopicsLock);
@@ -377,14 +406,12 @@ int MosquittoClient::PublishRaw(const std::string& topic, const std::string& msg
         // coverage of the previous pthread_mutex_lock()/unlock() pair.
         std::lock_guard<std::mutex> lock(m_mosqLock);
         if (!m_isConnected) {
-            LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker\n");
             // QoS 0 messages are just lost, as they are in libmosquitto.
             if (qos > 0) {
-                long long now = GetMonotonicTimeMS();
-                s_heldMessages.remove_if([&topic, now](const HeldMessage& m) {
-                    return m.topic == topic || (!m.retain && now - m.heldAt > HELD_EVENT_MS);
-                });
-                s_heldMessages.push_back({ topic, msg, retain, qos, now });
+                LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker yet; holding the message\n");
+                HoldMessage(topic, msg, retain, qos);
+            } else {
+                LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker\n");
             }
             return 0;
         }
@@ -514,13 +541,7 @@ void MosquittoClient::HandleConnect() {
         // In one step, so that nothing newer goes out ahead of a held message.
         std::lock_guard<std::mutex> lock(m_mosqLock);
         m_isConnected = true;
-        long long now = GetMonotonicTimeMS();
-        for (auto& m : s_heldMessages) {
-            if (m.retain || now - m.heldAt <= HELD_EVENT_MS) {
-                mosquitto_publish(m_mosq, NULL, m.topic.c_str(), m.msg.size(), m.msg.c_str(), m.qos, m.retain);
-            }
-        }
-        s_heldMessages.clear();
+        PublishHeldMessages(m_mosq);
     }
     LogWarn(VB_CONTROL, "Mosquitto Connected\n");
     if (!m_canProcessMessages) {
