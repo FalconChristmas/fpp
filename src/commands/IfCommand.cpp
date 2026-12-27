@@ -63,13 +63,11 @@ IfCommand::IfCommand() :
 namespace
 {
 
-    struct CommandListEntry {
-        std::string command;
-        std::vector<std::string> args;
-    };
-
-    std::vector<CommandListEntry> ParseCommandList(const std::string& json) {
-        std::vector<CommandListEntry> result;
+    // Each entry stays the command JSON it was saved as and is run as that, so
+    // its "multisyncCommand" and "multisyncHosts" count as in a preset or a
+    // schedule.
+    std::vector<Json::Value> ParseCommandList(const std::string& json) {
+        std::vector<Json::Value> result;
         if (json.empty()) {
             return result;
         }
@@ -88,30 +86,22 @@ namespace
                         TruncateForLog(SaveJsonToString(entry)).c_str());
                 continue;
             }
-            CommandListEntry e;
-            e.command = entry.get("command", "").asString();
-            if (e.command.empty()) {
+            if (entry.get("command", "") == "") {
                 continue;
             }
-            if (entry.isMember("args") && entry["args"].isArray()) {
-                for (auto& a : entry["args"]) {
-                    e.args.push_back(a.asString());
-                }
-            }
-            result.push_back(e);
+            result.push_back(entry);
         }
         return result;
     }
 
-    std::string DescribeEntry(const CommandListEntry& entry) {
-        std::string argsStr;
-        for (auto& a : entry.args) {
-            if (!argsStr.empty()) {
-                argsStr += ", ";
-            }
-            argsStr += "\"" + TruncateForLog(a) + "\"";
+    std::string DescribeEntry(const Json::Value& entry) {
+        std::string s = entry["command"].isString() ? entry["command"].asString() : "";
+        s += "(" + TruncateForLog(SaveJsonToString(entry["args"])) + ")";
+        if (entry.isMember("multisyncCommand")) {
+            s += " multisync=" + TruncateForLog(SaveJsonToString(entry["multisyncCommand"])) +
+                 " hosts=" + TruncateForLog(SaveJsonToString(entry["multisyncHosts"]));
         }
-        return entry.command + "(" + argsStr + ")";
+        return s;
     }
 
     // A Sequential Then/Else list that isn't finished yet - the next entry
@@ -126,7 +116,7 @@ namespace
     // per-frame playback path, via a frame-triggered Command Preset) and
     // from GPIO edge handlers, where a 1-second stall is a real problem.
     struct PendingChain {
-        std::vector<CommandListEntry> remaining;
+        std::vector<Json::Value> remaining;
         std::unique_ptr<Command::Result> inFlight;
         long long startTimeMS = 0;
     };
@@ -170,14 +160,14 @@ namespace
             chain.inFlight.reset();
             return;
         }
-        CommandListEntry entry = std::move(chain.remaining.front());
+        Json::Value entry = std::move(chain.remaining.front());
         chain.remaining.erase(chain.remaining.begin());
         // Deliberately not gated on WillLog(): a line at Debug or below is
         // retained in the crash ring even when the configured level discards it
         // (see CrashLogRingWillCapture), so gating would drop the If tracing
         // out of crash dumps - which is exactly where it earns its keep.
         LogDebug(VB_COMMAND, "If: running command %s\n", DescribeEntry(entry).c_str());
-        chain.inFlight = CommandManager::INSTANCE.run(entry.command, entry.args);
+        chain.inFlight = CommandManager::INSTANCE.run(entry);
         chain.startTimeMS = GetMonotonicTimeMS();
     }
 
@@ -186,7 +176,7 @@ namespace
     // waits on this thread. Parallel: the exact loop shape TriggerPreset
     // already uses (fire each entry, never wait on isDone() between them) -
     // unchanged, was never the source of the stall risk.
-    void RunCommandList(std::vector<CommandListEntry> list, bool sequential) {
+    void RunCommandList(std::vector<Json::Value> list, bool sequential) {
         if (list.empty()) {
             return;
         }
@@ -195,7 +185,7 @@ namespace
             for (auto& entry : list) {
                 // Ungated for the same reason as StartNextEntry() above.
                 LogDebug(VB_COMMAND, "If: running command %s\n", DescribeEntry(entry).c_str());
-                CommandManager::INSTANCE.run(entry.command, entry.args);
+                CommandManager::INSTANCE.run(entry);
             }
             return;
         }
