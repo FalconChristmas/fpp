@@ -3740,8 +3740,9 @@ int GStreamerOutput::Start(int msTime) {
     // The volume element rejects anything over 10.0 (+20 dB) and keeps the
     // old value -- mid-ramp that would leave the song stuck at a fraction.
     targetVolume = std::min(targetVolume, 10.0);
+    m_level->store(targetVolume);
 
-    // Start muted — the background thread will ramp up to targetVolume
+    // Start muted — the background thread will ramp up to m_level
     // after the pipeline reaches PLAYING.  This eliminates audible clicks
     // caused by USB/ALSA/PipeWire sink initialisation transients.
     //
@@ -3838,7 +3839,6 @@ int GStreamerOutput::Start(int msTime) {
         // The thread holds its own ref, as Go()'s does, and puts a cancelled
         // pipeline back to NULL itself (see the RefGuard there).
         m_preparedSinkName = pipelineSinkName;
-        m_preparedTargetVolume = targetVolume;
         m_prepared = true;  // before the bus can carry an error
         m_startThreadCancel = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<std::atomic<bool>> cancel = m_startThreadCancel;
@@ -3904,7 +3904,7 @@ int GStreamerOutput::Start(int msTime) {
         }).detach();
         return 1;
     }
-    return Go(msTime, pipelineSinkName, targetVolume);
+    return Go(msTime, pipelineSinkName);
 }
 
 // What Prepare() set aside, now that the prepared output is to play.
@@ -3946,7 +3946,7 @@ int GStreamerOutput::StartPrepared() {
         LogDebug(VB_MEDIAOUT, "GStreamer: %s starts %d ms late, as the last track's sound was ahead of the master\n",
                  m_mediaFilename.c_str(), -m_startAdjustMs);
     }
-    return Go(0, m_preparedSinkName, m_preparedTargetVolume);
+    return Go(0, m_preparedSinkName);
 }
 
 bool GStreamerOutput::Prepare() {
@@ -3968,7 +3968,7 @@ bool GStreamerOutput::Prepare() {
 #endif
 }
 
-int GStreamerOutput::Go(int msTime, const std::string& pipelineSinkName, double targetVolume) {
+int GStreamerOutput::Go(int msTime, const std::string& pipelineSinkName) {
     // A prepared pipeline has prerolled, so it knows already when the file
     // has no sound (no-more-pads found none): nothing to feed the stream,
     // and no reason to wait for it to open and drain before playing.
@@ -4018,6 +4018,7 @@ int GStreamerOutput::Go(int msTime, const std::string& pipelineSinkName, double 
         GstElement* pipeline = m_pipeline;
         gst_object_ref(pipeline);
         GstElement* volume = m_volume ? GST_ELEMENT(gst_object_ref(m_volume)) : nullptr;
+        std::shared_ptr<std::atomic<double>> level = m_level;
         // A per-slot singleton that is never freed, so safe to capture.
         PipeWireOutputStream* pwStream = m_pwStream;
         // Only a pipeline whose clocked sinks are the stream's feed and the
@@ -4061,7 +4062,7 @@ int GStreamerOutput::Go(int msTime, const std::string& pipelineSinkName, double 
         // See VideoOutputManager::ProducerGeneration(): consumers are started
         // from this thread, possibly after this output has been stopped.
         const uint64_t producerGeneration = VideoOutputManager::Instance().ProducerGeneration();
-        std::thread([pipeline, volume, cancel, seekPending, seekMs, holdMs, videoPW, targetVolume,
+        std::thread([pipeline, volume, cancel, seekPending, seekMs, holdMs, videoPW, level,
                      streamSlot, pwStream, timelineShift, handover, pwFeed, displayFeed,
                      producerGeneration, flushesDeferred]() {
             // Releases our owning refs on exit no matter which path we return on.
@@ -4219,19 +4220,27 @@ int GStreamerOutput::Go(int msTime, const std::string& pipelineSinkName, double 
                 return;
             }
 
-            // Fade volume from 0 to target over ~50ms to eliminate startup
+            // Fade volume from 0 to its level over ~50ms to eliminate startup
             // clicks from sink initialisation transients.  (Not needed, and
             // harmful, when feeding the persistent stream -- see Start().)
+            // The level is read at each step: the slot's volume is only set
+            // once this thread is running (SetActiveOutput()), and can change
+            // at any time after.
             if (volume && !pwStream && !cancel->load()) {
                 constexpr int kRampSteps = 10;
                 constexpr int kRampStepUs = 5000; // 5ms per step = 50ms total
                 for (int i = 1; i <= kRampSteps && !cancel->load(); i++) {
-                    double v = targetVolume * ((double)i / kRampSteps);
+                    double v = level->load() * ((double)i / kRampSteps);
                     g_object_set(volume, "volume", v, NULL);
                     std::this_thread::sleep_for(std::chrono::microseconds(kRampStepUs));
                 }
-                if (!cancel->load())
-                    g_object_set(volume, "volume", targetVolume, NULL);
+                // Again if TrySetVolume() stored a new one meanwhile: its
+                // write to the element may have come before this one.
+                double v = -1.0;
+                while (!cancel->load() && v != level->load()) {
+                    v = level->load();
+                    g_object_set(volume, "volume", v, NULL);
+                }
             }
 
             // Confirm the async transition actually completed.  ASYNC only means
@@ -6881,7 +6890,8 @@ bool GStreamerOutput::TrySetVolume(int volume) {
     GstElement* vol = RefVolumeElement();
     if (vol) {
         // volume parameter is 0-100 percentage
-        double linearVol = volume / 100.0 * m_fileGain;
+        double linearVol = std::min(volume / 100.0 * m_fileGain, 10.0);
+        m_level->store(linearVol);
         g_object_set(vol, "volume", linearVol, NULL);
         gst_object_unref(vol);
         LogDebug(VB_MEDIAOUT, "GStreamer volume set to %d%% (%.2f)\n", volume, linearVol);
@@ -7056,6 +7066,7 @@ void GStreamerOutput::SetVolumeAdjustment(int volAdj) {
     }
     if (GstElement* vol = RefVolumeElement()) {
         double linearVol = std::min(m_fileGain * pow(10.0, volAdj / 2000.0), 10.0);
+        m_level->store(linearVol);
         g_object_set(vol, "volume", linearVol, NULL);
         gst_object_unref(vol);
     }
