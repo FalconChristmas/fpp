@@ -48,6 +48,7 @@
 #include <string>
 #include <strings.h>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -258,6 +259,56 @@ static bool GetIPForHost(std::string& target) {
 // 169.254/16: what an interface holds when DHCP hasn't answered (yet).
 static bool IsIPv4LinkLocal(const std::string& address) {
     return startsWith(address, "169.254.");
+}
+
+// Whether `address` is on the network of one of this host's interfaces.
+static bool IsOnLocalNetwork(const std::string& address) {
+    struct in_addr a;
+    struct ifaddrs* interfaces = nullptr;
+    if (inet_pton(AF_INET, address.c_str(), &a) != 1 || getifaddrs(&interfaces) != 0) {
+        return false;
+    }
+    bool found = false;
+    for (struct ifaddrs* i = interfaces; i && !found; i = i->ifa_next) {
+        if (i->ifa_addr && i->ifa_netmask && i->ifa_addr->sa_family == AF_INET &&
+            (i->ifa_flags & IFF_UP) && (i->ifa_flags & IFF_RUNNING)) {
+            uint32_t mine = ((struct sockaddr_in*)i->ifa_addr)->sin_addr.s_addr;
+            uint32_t mask = ((struct sockaddr_in*)i->ifa_netmask)->sin_addr.s_addr;
+            found = mask != 0 && ((a.s_addr ^ mine) & mask) == 0;
+        }
+    }
+    freeifaddrs(interfaces);
+    return found;
+}
+
+// The one address to reach a system at that is listed under several, each with
+// the time it was last seen there.  One it has lost (a new DHCP lease, a cable
+// pulled) stays listed for up to two hours, so only those announced last count:
+// a system announces all it has at once.  Of these, prefer one on a network
+// this host is on too: the others may not be reachable from here.
+static std::string AddressToReach(const std::vector<std::pair<unsigned long, std::string>>& seen) {
+    static constexpr unsigned long SAME_ANNOUNCEMENT_S = 10;
+    if (seen.size() == 1) {
+        return seen[0].second;
+    }
+    unsigned long newest = 0;
+    for (auto& s : seen) {
+        newest = std::max(newest, s.first);
+    }
+    std::string best;
+    std::tuple<bool, bool, unsigned long> bestRank;
+    for (auto& [when, address] : seen) {
+        if (when + SAME_ANNOUNCEMENT_S < newest) {
+            continue;
+        }
+        std::tuple<bool, bool, unsigned long> rank(IsOnLocalNetwork(address), !IsIPv4LinkLocal(address), when);
+        // Of equals the last one listed, which was learned last
+        if (best.empty() || rank >= bestRank) {
+            best = address;
+            bestRank = rank;
+        }
+    }
+    return best;
 }
 
 // Adds the hosts in a comma-separated remote list setting (MultiSyncRemotes,
@@ -5222,7 +5273,8 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
             if (name.empty()) {
                 continue;
             }
-            std::map<std::string, std::string> known; // by system
+            // The addresses it is listed under and when each was seen, by system
+            std::map<std::string, std::vector<std::pair<unsigned long, std::string>>> known;
             {
                 // This can run on API/command threads, so neither list of
                 // systems may be read without m_systemsLock.
@@ -5233,17 +5285,14 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
                 }
                 for (auto& sys : m_remoteSystems) {
                     if (sys.hostname == name && sys.address.find(':') == std::string::npos) {
-                        std::string& address = known[sys.uuid.empty() ? sys.address : sys.uuid];
-                        if (address.empty() || IsIPv4LinkLocal(address)) {
-                            address = sys.address;
-                        }
+                        known[sys.uuid.empty() ? sys.address : sys.uuid].emplace_back(sys.lastSeen, sys.address);
                     }
                 }
             }
             if (known.empty()) {
                 std::string address = name;
                 if (GetIPForHost(address)) {
-                    known[name] = address;
+                    known[name].emplace_back(0, address);
                 } else {
                     // Broadcast or multicast may still reach it.
                     LogWarn(VB_SYNC, "Could not look up the address of %s to send it a command\n", name.c_str());
@@ -5251,8 +5300,9 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
                 }
             }
             for (auto& k : known) {
-                if (addresses.insert(k.second).second) {
-                    targets.emplace_back(name, k.second);
+                std::string address = AddressToReach(k.second);
+                if (addresses.insert(address).second) {
+                    targets.emplace_back(name, address);
                 }
             }
         }
