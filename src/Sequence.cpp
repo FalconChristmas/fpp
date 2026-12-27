@@ -1411,10 +1411,11 @@ void Sequence::CommitBridgeRanges(const std::vector<std::pair<uint32_t, uint32_t
         a.startChannel = r.first;
         a.expires[r.second] = expireMS;
     }
+    // Not setDataNotProcessed(): hasBridgeData() alone has the output thread
+    // process again, and m_seqData may well hold a processed frame.  Marked as
+    // not processed, that went through the output processors and plugins a
+    // second time instead of starting from the frame as read.
     m_hasBridgeRanges.store(true, std::memory_order_relaxed);
-    lock.unlock();
-
-    setDataNotProcessed();
 }
 
 void Sequence::SetBridgeData(uint8_t* data, int startChannel, int len, uint64_t expireMS) {
@@ -1425,10 +1426,7 @@ void Sequence::SetBridgeData(uint8_t* data, int startChannel, int len, uint64_t 
     auto& a = m_bridgeRanges[startChannel];
     a.startChannel = startChannel;
     a.expires[len] = expireMS;
-    m_hasBridgeRanges.store(true, std::memory_order_relaxed);
-    lock.unlock();
-
-    setDataNotProcessed();
+    m_hasBridgeRanges.store(true, std::memory_order_relaxed); // see CommitBridgeRanges()
 }
 
 bool Sequence::hasBridgeData() {
