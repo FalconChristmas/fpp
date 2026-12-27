@@ -937,10 +937,33 @@ error_reporting(E_ALL);
             }
 
             // The page reloads next; the notice is shown once it is back.
-            function renameNotSaved() {
+            function noticeAfterReload(text) {
                 try {
-                    sessionStorage.setItem('schedulerNotice', 'Holidays saved, but could not update schedule entries using a renamed holiday. Re-select their dates.');
+                    var earlier = sessionStorage.getItem('schedulerNotice');
+                    sessionStorage.setItem('schedulerNotice', earlier ? earlier + ' ' + text : text);
                 } catch (e) { }
+            }
+
+            function renameNotSaved() {
+                noticeAfterReload('Holidays saved, but could not update schedule entries using a renamed holiday. Re-select their dates.');
+            }
+
+            // fppd works out the holidays' dates when it loads the schedule.
+            function reloadPlayerSchedule(callback) {
+                $.ajax({
+                    url: 'api/schedule/reload',
+                    type: 'POST',
+                    contentType: 'application/json',
+                    success: function () {
+                        callback();
+                    },
+                    error: function (xhr) {
+                        noticeAfterReload('Schedule not reloaded: the holidays were saved, but fppd did not confirm the reload (' +
+                            (xhr.status ? xhr.status + ' ' + xhr.statusText : 'no answer') +
+                            '). If fppd is running it may still pick them up; if not, they take effect when fppd starts.');
+                        callback();
+                    }
+                });
             }
 
             $.ajax({
@@ -954,15 +977,17 @@ error_reporting(E_ALL);
 
                     // Update schedule entries with renamed holidays
                     updateScheduleWithRenamedHolidays(function () {
-                        $.jGrowl('User holidays saved', { themeState: 'success' });
+                        reloadPlayerSchedule(function () {
+                            $.jGrowl('User holidays saved', { themeState: 'success' });
 
-                        var modal = bootstrap.Modal.getInstance(document.getElementById('holidayEditorModal'));
-                        if (modal) {
-                            modal.hide();
-                        }
+                            var modal = bootstrap.Modal.getInstance(document.getElementById('holidayEditorModal'));
+                            if (modal) {
+                                modal.hide();
+                            }
 
-                        // Refresh schedule display to show new holidays
-                        ReloadSchedule();
+                            // Refresh schedule display to show new holidays
+                            ReloadSchedule();
+                        });
                     });
                 },
                 error: function () {
