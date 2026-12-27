@@ -77,7 +77,8 @@ private:
     // A reference, not a raw pointer: an output reload can remove the model
     // while this entry is drawing into it.
     std::shared_ptr<PixelOverlayModel> m_model;
-    PixelOverlayState::PixelState m_modelOrigState = PixelOverlayState::PixelState::Disabled;
+    // Counted among the entries that keep the model on (see s_turnedOn).
+    bool m_holdsModel = false;
 
     unsigned char* m_buffer;
     int m_bufferSize;
