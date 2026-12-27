@@ -346,6 +346,17 @@ void CommandManager::Init() {
                 args = splitWithQuotes(ntopic, '/');
                 command = args[0];
                 args.erase(args.begin());
+                size_t first = payload.find_first_not_of(" \t\r\n");
+                if (args.empty() && first != std::string::npos && payload[first] == '[') {
+                    // The list of arguments POST /api/command/${command} takes.
+                    // Anything else is a single argument, as it stands.
+                    Json::Value val;
+                    if (LoadJsonFromString(payload, val) && val.isArray()) {
+                        LogDebug(VB_COMMAND, "MQTT topic \"%s\" running command \"%s\" (JSON payload)\n", topic.c_str(), command.c_str());
+                        CommandManager::INSTANCE.run(command, val);
+                        return;
+                    }
+                }
                 bool foundp = false;
                 for (int x = 0; x < args.size(); x++) {
                     if (args[x] == "{Payload}") {
@@ -356,18 +367,8 @@ void CommandManager::Init() {
                 if (!payload.empty() && !foundp) {
                     args.push_back(payload);
                 }
-                if (args.size() == 0 && payload != "") {
-                    Json::Value val = LoadJsonFromString(payload);
-                    if (val.isObject()) {
-                        LogDebug(VB_COMMAND, "MQTT topic \"%s\" running command \"%s\" (JSON payload)\n", topic.c_str(), command.c_str());
-                        CommandManager::INSTANCE.run(command, val);
-                    } else {
-                        LogWarn(VB_COMMAND, "Invalid JSON Payload for topic %s: %s\n", topic.c_str(), payload.c_str());
-                    }
-                } else {
-                    LogDebug(VB_COMMAND, "MQTT topic \"%s\" running command \"%s\"\n", topic.c_str(), command.c_str());
-                    CommandManager::INSTANCE.run(command, args);
-                }
+                LogDebug(VB_COMMAND, "MQTT topic \"%s\" running command \"%s\"\n", topic.c_str(), command.c_str());
+                CommandManager::INSTANCE.run(command, args);
             }
         };
     Events::AddCallback("/set/command", f);
