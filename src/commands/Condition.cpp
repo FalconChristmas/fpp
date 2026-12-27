@@ -243,31 +243,46 @@ static std::string EvaluateNameOrExpression(const std::string& text, bool& compi
     return EvaluateConditionExpression(text);
 }
 
-// A Check's Value. The two limits of a "between" are evaluated one by one: as
-// one text, "-10,5" is a formula, and the calculator only gives its last number,
-// 5. A single variable that holds both limits is still looked up as a whole.
-static std::string EvaluateValue(const std::string& comparatorStr, const std::string& text, bool& compiled) {
-    size_t comma = std::string::npos;
-    if (comparatorStr == "between") {
-        int depth = 0; // the comma in "min(2,3),5" that is not in brackets
-        for (size_t i = 0; i < text.size() && comma == std::string::npos; i++) {
-            if (text[i] == '(') {
-                depth++;
-            } else if (text[i] == ')') {
-                depth--;
-            } else if (text[i] == ',' && depth <= 0) {
-                comma = i;
-            }
+static std::string TrimSpaces(const std::string& s); // below
+
+// The two limits in a Check's Value, if it is a "between" that has two. They
+// are evaluated one by one: as one text, "-10,5" is a formula, and the
+// calculator only gives its last number, 5. A single variable that holds both
+// limits is still looked up as a whole.
+static bool SplitLimits(const std::string& comparatorStr, const std::string& text, std::string& low, std::string& high) {
+    if (comparatorStr != "between") {
+        return false;
+    }
+    int depth = 0;       // the comma in "min(2,3),5" that is not in brackets
+    bool inName = false; // nor in a wrapped name, %%mqtt-yard,temp%%
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text.compare(i, 2, "%%") == 0) {
+            inName = !inName;
+            i++;
+        } else if (text[i] == '(') {
+            depth++;
+        } else if (text[i] == ')') {
+            depth--;
+        } else if (text[i] == ',' && depth <= 0 && !inName) {
+            low = TrimSpaces(text.substr(0, i));
+            high = TrimSpaces(text.substr(i + 1));
+            return WithoutVariableNames(text).find(',') != std::string::npos;
         }
     }
-    if (comma == std::string::npos || WithoutVariableNames(text).find(',') == std::string::npos) {
+    return false;
+}
+
+// A Check's Value: a "between" has two, see SplitLimits().
+static std::string EvaluateValue(const std::string& comparatorStr, const std::string& text, bool& compiled) {
+    std::string low, high;
+    if (!SplitLimits(comparatorStr, text, low, high)) {
         return EvaluateNameOrExpression(text, compiled);
     }
-    std::string low = EvaluateNameOrExpression(text.substr(0, comma), compiled);
+    low = EvaluateNameOrExpression(low, compiled);
     if (!compiled) {
         return "";
     }
-    return low + "," + EvaluateNameOrExpression(text.substr(comma + 1), compiled);
+    return low + "," + EvaluateNameOrExpression(high, compiled);
 }
 
 // Same branch order as EvaluateNameOrExpression() above (kept as a separate
