@@ -380,20 +380,42 @@ bool Variables::deleteVariable(const std::string& name) {
     }
     return existed;
 }
-// A double holds 15 decimal digits.  In a sum the larger number uses them up,
-// and what comes after its last one is rounding noise: 20.3 - 20 is
+
+// The power of ten of v's last digit, in the shortest text that reads back as
+// v: -2 for 20.25.  exponent is that of its first digit.
+static int LastDigitPlace(double v, int& exponent) {
+    char buf[40];
+    for (int digits = 0; digits <= 16; digits++) {
+        snprintf(buf, sizeof(buf), "%.*e", digits, v);
+        exponent = atoi(strchr(buf, 'e') + 1);
+        if ((strtod(buf, nullptr) == v) || (digits == 16)) {
+            return exponent - digits;
+        }
+    }
+    return 0; // not reached
+}
+
+// The exact sum of two decimal numbers ends where the longer of them does.
+// What a double has after that is rounding noise: 20.3 - 20 is
 // 0.300000000000001, and a Check on 0.3 would never be true.
 static double RoundSum(double sum, double a, double b) {
-    double larger = std::max(std::fabs(a), std::fabs(b));
-    if ((larger == 0.0) || !std::isfinite(sum)) {
+    if ((sum == 0.0) || (a == 0.0) || (b == 0.0) || !std::isfinite(sum)) {
         return sum;
     }
-    int decimals = std::min(14 - (int)std::floor(std::log10(larger)), 300);
-    if (decimals < 0) {
-        return sum;
+    int exponent = 0;
+    int place = std::min(LastDigitPlace(a, exponent), LastDigitPlace(b, exponent));
+    LastDigitPlace(sum, exponent);
+    if (exponent - place > 16) {
+        return sum; // more digits than a double has
     }
-    char buf[400];
-    snprintf(buf, sizeof(buf), "%.*f", decimals, sum);
+    char buf[40];
+    if (exponent < place) {
+        // Less than one of that last digit: 100.1 - 100 is 0.0999999999999943.
+        snprintf(buf, sizeof(buf), "1e%d", place);
+        double one = strtod(buf, nullptr);
+        return (std::fabs(sum) < one / 2) ? 0.0 : std::copysign(one, sum);
+    }
+    snprintf(buf, sizeof(buf), "%.*e", exponent - place, sum);
     return strtod(buf, nullptr);
 }
 
