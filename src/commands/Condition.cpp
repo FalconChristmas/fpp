@@ -132,8 +132,33 @@ static std::string WithoutVariableNames(const std::string& text) {
     }
     return remaining;
 }
+
+// A date the way fpp_current_date has it, YYYY-MM-DD, at text[pos], and not
+// part of a longer number.
+static constexpr size_t DATE_LENGTH = 10;
+static bool IsDateAt(const std::string& text, size_t pos) {
+    auto digit = [&text](size_t i) { return i < text.size() && text[i] >= '0' && text[i] <= '9'; };
+    if (pos + DATE_LENGTH > text.size() || (pos > 0 && digit(pos - 1)) || digit(pos + DATE_LENGTH)) {
+        return false;
+    }
+    for (size_t i = 0; i < DATE_LENGTH; i++) {
+        bool dash = (i == 4 || i == 7);
+        if (dash ? (text[pos + i] != '-') : !digit(pos + i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool LooksLikeFormula(const std::string& text) {
-    return WithoutVariableNames(text).find_first_of("+-*/()<>=!^") != std::string::npos;
+    // The dashes of a date are not math: 2026-12-24 is not 1990.
+    std::string remaining = text;
+    for (size_t i = 0; i < remaining.size(); i++) {
+        if (IsDateAt(remaining, i)) {
+            remaining.erase(i, DATE_LENGTH);
+        }
+    }
+    return WithoutVariableNames(remaining).find_first_of("+-*/()<>=!^") != std::string::npos;
 }
 
 // A formula-looking text that fails to compile is literal text when it reads
@@ -529,6 +554,17 @@ static bool CompareValues(const std::string& comparatorStr, const std::string& l
         auto commaPos = rhs.find(',');
         if (commaPos == std::string::npos) {
             return false;
+        }
+        // Dates written YYYY-MM-DD sort as text.
+        std::string day = TrimSpaces(lhs);
+        std::string first = TrimSpaces(rhs.substr(0, commaPos));
+        std::string last = TrimSpaces(rhs.substr(commaPos + 1));
+        auto isDate = [](const std::string& s) { return s.size() == DATE_LENGTH && IsDateAt(s, 0); };
+        if (isDate(day) && isDate(first) && isDate(last)) {
+            if (last < first) {
+                std::swap(first, last);
+            }
+            return day >= first && day <= last;
         }
         double mn, mx, v;
         if (!ParseFullyNumeric(rhs.substr(0, commaPos), mn) ||
