@@ -391,6 +391,24 @@
             $('#' + rowID + ' > td:nth-child(1)').attr('rowspan', rowSpan);
         }
 
+        /**
+         * Puts a system's own warnings under its row, in place of the ones it had;
+         * with none, the warning row is hidden.  For an FPP system
+         * validateMultiSyncSettings() then adds the page's own warnings again.
+         */
+        function setRowWarnings(rowID, html) {
+            $('#' + rowID + '_warningCell').html(html);
+            var $row = $('#' + rowID + '_warnings');
+            if (html === '') {
+                $row.hide();
+                return;
+            }
+            $row.removeAttr('style');
+            // Ensure child rows match parent striping color
+            if ($('#' + rowID).hasClass('odd'))
+                $row.addClass('odd');
+        }
+
         function isProxied(ip) {
             return proxies.includes(ip);
         }
@@ -1870,18 +1888,16 @@
                         // time_elapsed is the remote's own string; nothing above escapes it.
                         item.elapsed = msEscape(elapsed);
 
-                        if (data.warnings != null && data.warnings.length > 0) {
-                            $('#' + rowID + '_warnings').removeAttr('style');
-
-                            // Ensure child rows match parent striping color
-                            if ($('#' + rowID).hasClass('odd'))
-                                $('#' + rowID + '_warnings').addClass('odd');
-
+                        // A remote that can't be reached keeps the warnings it had,
+                        // as it keeps the rest of its row.
+                        if (data.status_name != 'unreachable') {
                             var wHTML = "";
-                            for (var i = 0; i < data.warnings.length; i++) {
-                                wHTML += "<span class='warning-text'>" + msRemoteWarningHtml(ip, data.warnings[i]) + "</span><br>";
+                            if (data.warnings != null) {
+                                for (var i = 0; i < data.warnings.length; i++) {
+                                    wHTML += "<span class='warning-text'>" + msRemoteWarningHtml(ip, data.warnings[i]) + "</span><br>";
+                                }
                             }
-                            $('#' + rowID + '_warningCell').html(wHTML);
+                            setRowWarnings(rowID, wHTML);
                         }
                         rowSpanSet(rowID);
 
@@ -2978,6 +2994,7 @@
                 item.status = status;
                 item.utilization = '';
                 item.ipaddress = (item._baseIpHtml || '') + (item._extraIpHtml || '');
+                setRowWarnings(rowId, '');
             }
             return true;
         }
@@ -3079,17 +3096,10 @@
                         item.utilization = u;
                         item.status = (s.status_name == null) ? s.status_name : msEscape(s.status_name);
 
-                        if (testmode == true || overtemp == true) {
-                            $('#' + rowId + '_warnings').removeAttr('style');
-                            if ($('#' + rowId).hasClass('odd'))
-                                $('#' + rowId + '_warnings').addClass('odd');
-
-                            var wHTML = "";
-                            if (testmode == true) wHTML += "<span class='warning-text'>Controller Test mode is active</span><br>";
-                            if (overtemp == true) wHTML += "<span class='warning-text'>Pixel brightness reduced due to high temperatures</span><br>";
-
-                            $('#' + rowId + '_warningCell').html(wHTML);
-                        }
+                        var wHTML = "";
+                        if (testmode == true) wHTML += "<span class='warning-text'>Controller Test mode is active</span><br>";
+                        if (overtemp == true) wHTML += "<span class='warning-text'>Pixel brightness reduced due to high temperatures</span><br>";
+                        setRowWarnings(rowId, wHTML);
                     });
                     safeInitBody($tbl);
                 })());
