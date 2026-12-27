@@ -100,6 +100,11 @@ public:
     }
 };
 
+bool WLEDEffect::disablesModelWhenDone(const RunningEffect* e) {
+    const WLEDRunningEffect* w = dynamic_cast<const WLEDRunningEffect*>(e);
+    return w && w->autoDisable;
+}
+
 class BlinkEffect : public WLEDEffect {
 public:
     BlinkEffect() :

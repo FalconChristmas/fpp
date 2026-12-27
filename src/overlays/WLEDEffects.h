@@ -51,6 +51,9 @@ public:
     static std::list<PixelOverlayEffect*> getWLEDEffects();
     static void cleanupWLEDEffects();
 
+    // Whether e is a running WLED effect that disables its model when it ends.
+    static bool disablesModelWhenDone(const RunningEffect* e);
+
     // WLED modes FPP no longer offers (getWLEDEffects() leaves them out), by
     // the names they had.
     static std::list<std::string> getRetiredWLEDEffectNames();
