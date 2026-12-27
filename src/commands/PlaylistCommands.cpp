@@ -178,7 +178,7 @@ std::unique_ptr<Command::Result> TogglePlaylistCommand::run(const std::vector<st
     if (Player::INSTANCE.GetStatus() != FPP_STATUS_IDLE) {
         LogInfo(VB_COMMAND, "TogglePlaylistCommand: Stopping current playlist\n");
         Player::INSTANCE.ClearForceStopped();
-        Player::INSTANCE.StopNow(1);
+        Player::INSTANCE.StopNowAllLevels(1); // see StartPlaylistCommand
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         LogInfo(VB_COMMAND, "TogglePlaylistCommand: After stop wait, status=%d\n", Player::INSTANCE.GetStatus());
     }
