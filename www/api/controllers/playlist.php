@@ -576,11 +576,12 @@ function cleanMedialNamesInPlaylist(&$playlistObj, $section)
 /**
  * Lock a playlist file for a change to it: taken before reading what is there
  * and held until the new version is written, so that no other request writes
- * in between and has its change overwritten.  Waits for the lock.
+ * in between and has its change overwritten.  Waits for the lock.  Where the
+ * file can't be locked, that is logged and the change is made without.
  *
  * @param string $filename Path of the playlist file.
- * @return resource|false Open file holding the lock, released by fclose();
- *                        false if there is no such file yet.
+ * @return resource|false Open file holding the lock, for UnlockPlaylistFile();
+ *                        false if there is no such file yet, or it can't be read.
  */
 function LockPlaylistFile($filename)
 {
@@ -588,8 +589,13 @@ function LockPlaylistFile($filename)
     // can hold the lock of a file that is no longer there: lock the new one.
     // Not endlessly, where a file system gives no lasting inode numbers.
     for ($try = 0; $try < 100; $try++) {
-        $lock = @fopen($filename, 'r');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
+        // NFS only locks a file for writing that is open for writing.
+        $lock = @fopen($filename, 'r+') ?: @fopen($filename, 'r');
+        if ($lock === false) {
+            break;
+        }
+        if (!flock($lock, LOCK_EX)) {
+            error_log("LockPlaylistFile: unable to lock $filename");
             break;
         }
         clearstatcache(true, $filename);
@@ -682,7 +688,7 @@ function playlist_insert()
     } else {
         http_response_code(500);
         $playlist['Status'] = 'Error';
-        $playlist['Message'] = 'Unable to open file for writing';
+        $playlist['Message'] = 'Could not write the playlist';
     }
 
     return json($playlist);
@@ -961,7 +967,7 @@ function playlist_update()
     } else {
         http_response_code(500);
         $playlist['Status'] = 'Error';
-        $playlist['Message'] = 'Unable to open file for writing';
+        $playlist['Message'] = 'Could not write the playlist';
     }
 
     return json($playlist);
@@ -1076,7 +1082,7 @@ function PlaylistSectionInsertItem()
         } else {
             http_response_code(500);
             $resp['Status'] = 'Error';
-            $resp['Message'] = 'Unable to open file for writing';
+            $resp['Message'] = 'Could not write the playlist';
         }
     } else {
         $resp['Status'] = 'Error';
