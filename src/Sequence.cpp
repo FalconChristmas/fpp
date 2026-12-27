@@ -353,7 +353,7 @@ void Sequence::OutputRangesChanged() {
     // The frames already read ahead, about 2 seconds of them, still go out
     // without the new channels, and while paused the current one stays up
     // without them.  Reading them again would hold up the lights that are on.
-    // With the last frame read this is for a jump back.
+    // Right after the last frame was read, the new channels are set all the same.
     prepareRead(file.get(), std::min<int>(m_lastFrameRead + 1, file->getNumFrames() - 1));
 }
 
