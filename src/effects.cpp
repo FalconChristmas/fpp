@@ -366,11 +366,16 @@ void StopEffectHelper(int effectID) {
 int StopEffect(const std::string& effectName) {
     LogDebug(VB_EFFECT, "StopEffect(%s)\n", effectName.c_str());
 
-    std::unique_lock<std::mutex> lock(effectsLock);
     std::vector<std::string> names = split(effectName, ',');
 
-    // A list, unless a running effect has exactly this name: a file name can
-    // have a comma in it.
+    // A list, unless there is an effect with exactly this name, running or as
+    // a file: a file name can have a comma in it.
+    if (names.size() > 1 &&
+        (FileExists(FPP_DIR_EFFECT("/" + effectName + ".eseq")) || FileExists(FPP_DIR_SEQUENCE("/" + effectName + ".fseq")))) {
+        names = { effectName };
+    }
+
+    std::unique_lock<std::mutex> lock(effectsLock);
     for (int i = 0; i < MAX_EFFECTS; i++) {
         if (effects[i] && effects[i]->name == effectName) {
             names = { effectName };
