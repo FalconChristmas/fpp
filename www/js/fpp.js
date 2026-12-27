@@ -12406,9 +12406,9 @@ function SummarizeConditionItemHtml (item) {
 	var s = '<span class="text-info">' + lhs + '</span>';
 	s += ' <span class="text-muted">' + EscapeHtml(item.comparator || 'equal to') + '</span>';
 	if (item.value !== '') {
-		// Value is unconditionally run through the same expression evaluator
-		// as an Expression Source (Condition.cpp's LeafNode::evaluate() calls
-		// EvaluateConditionExpression() on it regardless of Source) - shown as
+		// Value can hold a variable or an expression whatever the Source is, as
+		// an Expression Source's Name can (Condition.cpp's
+		// EvaluateNameOrExpression()) - shown as
 		// "Expression(...)" here too, not quoted like a literal, so the
 		// summary doesn't imply Value is somehow just fixed text while the
 		// left side is "the real expression". Comparator stays outside both -
@@ -12661,6 +12661,24 @@ function SummarizeConditionItem (item) {
 	return s;
 }
 
+// Is this Check's Value compared as the name it is, not tried as a formula?
+// Mirrors Condition.cpp's SourceIsName() and the explicit syntax that still
+// counts there. A Value that is exactly a variable's name is still looked up;
+// callers check that first.
+function ConditionValueIsName (cond) {
+	var value = cond.value || '';
+	if (value.indexOf('=') === 0 || value.indexOf('%%') !== -1 || value.indexOf('==') !== -1) {
+		return false;
+	}
+	if (cond.source === 'Current Playlist' || cond.source === 'Current Song') {
+		return true;
+	}
+	return (
+		cond.source === 'Expression' &&
+		['fpp_current_playlist', 'fpp_current_song', 'fpp_current_sequence', 'fpp_next_playlist'].indexOf((cond.name || '').trim()) !== -1
+	);
+}
+
 // Renders the Source/Name/Comparator/Value fields for one condition into
 // $container - used both for the sole-inline-condition case and inside a
 // per-condition modal. When Source is "Expression", Name gets the same
@@ -12704,7 +12722,8 @@ function RenderConditionFields ($container, cond, onChange) {
 	// for what's still genuinely broken: a real variable name embedded in
 	// otherwise-literal, non-formula text (e.g. "Status: fpp_mode_name"),
 	// where nothing auto-substitutes it.
-	function FindUnwrappedVariableReference (text) {
+	// A Value that is a name (ConditionValueIsName()) is never a formula.
+	function FindUnwrappedVariableReference (text, isName) {
 		if (!text) {
 			return null;
 		}
@@ -12733,7 +12752,7 @@ function RenderConditionFields ($container, cond, onChange) {
 				remaining = remaining.slice(0, idx) + remaining.slice(idx + n.length);
 			}
 		}
-		if (/[+\-*/()<>=!^]/.test(remaining)) {
+		if (!isName && /[+\-*/()<>=!^]/.test(remaining)) {
 			return null; // looks like a formula - auto-prepended "=" handles it, no wrapping needed
 		}
 		var m = text.match(/\bmqtt-\S+|\bfpp_\S+/);
@@ -12745,9 +12764,11 @@ function RenderConditionFields ($container, cond, onChange) {
 		// every other Source (Variable, GPIO Pin, Sun) it's a plain exact-match
 		// lookup key (Variables::getVariable(name, "") etc.), so a bare
 		// "fpp-..."/"mqtt-..." there is completely correct, not a mistake.
-		// Value is unconditionally expression-evaluated regardless of Source,
-		// so it's always worth checking.
-		var hit = (cond.source === 'Expression' ? FindUnwrappedVariableReference(cond.name) : null) || FindUnwrappedVariableReference(cond.value);
+		// Value can name a variable whatever the Source, so it's always worth
+		// checking.
+		var hit =
+			(cond.source === 'Expression' ? FindUnwrappedVariableReference(cond.name) : null) ||
+			FindUnwrappedVariableReference(cond.value, ConditionValueIsName(cond));
 		if (!hit) {
 			$warning.hide();
 			return;
@@ -12884,12 +12905,10 @@ function RenderConditionFields ($container, cond, onChange) {
 		onChange();
 	});
 
-	// Value is always run through the same tinyexpr engine as Source ==
-	// "Expression" (Condition.cpp's LeafNode::evaluate() now calls
-	// EvaluateConditionExpression() unconditionally) - a plain literal like
-	// "1" or "ON" compiles to itself unchanged, so this is a strict superset
-	// of the old fixed-Value behavior, not a separate mode needing its own
-	// toggle.
+	// Value is read as an Expression's Name is (Condition.cpp's
+	// EvaluateNameOrExpression()), whatever the Source - a plain literal like
+	// "1" or "ON" stays itself, and so does any name with a Source that gives
+	// one (ConditionValueIsName()), so this needs no toggle of its own.
 	var valueFieldId = 'condValue_' + ++conditionFieldIdSeq;
 	// textarea for the same reason as Name/Expression above - this field is
 	// unconditionally expression-capable for every Source, not just
@@ -13253,6 +13272,9 @@ function ShowConditionEvaluationPopup (cond) {
 	// report the final post-computation LHS/RHS number, which doesn't say
 	// what fed into it.
 	var varValues = $.Deferred();
+	// A name keeps what is in it: only one that is exactly a variable's name
+	// stands for that variable's value.
+	var valueIsName = ConditionValueIsName(cond);
 	FetchConditionNameOptions('Variable', function (knownNames) {
 		// Classified per field, not concatenated together - an exact-match
 		// check (see FindReferencedVariableNames) needs to see each field's
@@ -13261,6 +13283,9 @@ function ShowConditionEvaluationPopup (cond) {
 		// always fall through to the (less precise) substring scan instead.
 		var nameRefs = FindReferencedVariableNames(cond.name || '', knownNames);
 		var valueRefs = FindReferencedVariableNames(cond.value || '', knownNames);
+		if (valueIsName && valueRefs[0] !== (cond.value || '').trim()) {
+			valueRefs = [];
+		}
 		var refs = nameRefs.concat(
 			valueRefs.filter(function (r) {
 				return nameRefs.indexOf(r) === -1;
@@ -13324,7 +13349,10 @@ function ShowConditionEvaluationPopup (cond) {
 		// "(not found)" placeholder instead of its actual value.
 		var lhsFound = !!data.found;
 		var lhsSubstituted = cond.source === 'Expression' ? SubstituteVariableValues(cond.name || '', valueMap) : cond.name || '';
-		var rhsSubstituted = SubstituteVariableValues(cond.value || '', valueMap);
+		var rhsSubstituted = cond.value || '';
+		if (!valueIsName || rhsSubstituted.trim() in valueMap) {
+			rhsSubstituted = SubstituteVariableValues(rhsSubstituted, valueMap);
+		}
 		var lhsDisplay = cond.source === 'Expression' ? 'Expression(' + EscapeHtml(lhsSubstituted) + ')' : EscapeHtml(cond.source) + (cond.name ? ' ' + EscapeHtml(lhsSubstituted) : '');
 
 		if (!lhsFound) {

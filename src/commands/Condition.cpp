@@ -594,7 +594,8 @@ public:
         // Same auto-detecting path as the merged Variable/Expression Source
         // (EvaluateNameOrExpression, above): an exact match to a real
         // variable name is a plain lookup, a bare formula like
-        // "fpp_next_playlist_start+1" is computed automatically, and
+        // "fpp_next_playlist_start+1" is computed automatically (but not where
+        // it is compared with a name, see SourceIsName()), and
         // anything else (e.g. a fixed literal like "1" or "ON") passes
         // through unchanged - so Value can reference variables/math (e.g.
         // comparing one computed value against another) without needing any
