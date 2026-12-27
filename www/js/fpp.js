@@ -12615,6 +12615,30 @@ function RenderConditionLeafRow ($container, tree, item, i, onChange, depth) {
 	return row;
 }
 
+// The parts of a Check's Value that are evaluated by themselves: the two limits
+// of a "between", else all of it. Mirrors Condition.cpp's SplitLimits().
+function ConditionValueParts (cond, knownNames) {
+	var value = cond.value || '';
+	if (cond.comparator !== 'between' || knownNames.indexOf(value.trim()) !== -1) {
+		return [value];
+	}
+	var depth = 0;
+	var inName = false;
+	for (var i = 0; i < value.length; i++) {
+		if (value.substr(i, 2) === '%%') {
+			inName = !inName;
+			i++;
+		} else if (value[i] === '(') {
+			depth++;
+		} else if (value[i] === ')') {
+			depth--;
+		} else if (value[i] === ',' && depth <= 0 && !inName) {
+			return [value.slice(0, i).trim(), value.slice(i + 1).trim()];
+		}
+	}
+	return [value];
+}
+
 // Deeply nested AND/OR trees are hard for a human to reason about
 // regardless of how clean the UI is - the depth-shading CSS itself only
 // cycles 3 distinct colors and indentation caps at 3 levels (see
@@ -12747,7 +12771,10 @@ function RenderConditionFields ($container, cond, onChange) {
 		// "fpp-..."/"mqtt-..." there is completely correct, not a mistake.
 		// Value is unconditionally expression-evaluated regardless of Source,
 		// so it's always worth checking.
-		var hit = (cond.source === 'Expression' ? FindUnwrappedVariableReference(cond.name) : null) || FindUnwrappedVariableReference(cond.value);
+		var hit = cond.source === 'Expression' ? FindUnwrappedVariableReference(cond.name) : null;
+		ConditionValueParts(cond, CONDITION_NAME_OPTIONS_CACHE['Variable'] || []).forEach(function (part) {
+			hit = hit || FindUnwrappedVariableReference(part);
+		});
 		if (!hit) {
 			$warning.hide();
 			return;
@@ -12879,6 +12906,8 @@ function RenderConditionFields ($container, cond, onChange) {
 
 	var compSel = BuildInlineSelect(CONDITION_COMPARATORS, cond.comparator, function (v) {
 		cond.comparator = v;
+		// "between" reads Value as two limits.
+		DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true, cond);
 		onChange();
 	});
 
@@ -12900,7 +12929,7 @@ function RenderConditionFields ($container, cond, onChange) {
 		.val(cond.value)
 		.on('input', function () {
 			cond.value = $(this).val();
-			DebounceValidateExpression(this, valueFieldId + '_kindBadge', true);
+			DebounceValidateExpression(this, valueFieldId + '_kindBadge', true, cond);
 			onChange();
 		});
 	// No trailing valid/invalid icon here anymore - what kind of thing this
@@ -12911,7 +12940,7 @@ function RenderConditionFields ($container, cond, onChange) {
 	var $valueWrap = $("<div class='d-flex flex-column' style='width:260px'></div>");
 	$valueWrap.append($("<div class='d-flex align-items-center'></div>").append(valInp));
 	if (cond.value) {
-		DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true);
+		DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true, cond);
 	}
 	// Day/Month/Player Status only have a handful of valid answers - a
 	// <datalist> would be the usual way to suggest them (see the Name
@@ -13456,7 +13485,9 @@ var expressionValidateSeq = {};
 // still used by the generic "expression" CommandArg widget (e.g. Set
 // Variable's Expression field), which validates via a bare
 // ExpressionProcessor::compile() call with no such classification.
-function DebounceValidateExpression (inputEl, targetId, conditionExpr) {
+// cond, for a Check's Value field, is that Check: its comparator says whether
+// the Value is one text or the two limits of a "between".
+function DebounceValidateExpression (inputEl, targetId, conditionExpr, cond) {
 	var value = inputEl.value;
 	clearTimeout(expressionValidateTimers[targetId]);
 	if (!value) {
@@ -13475,7 +13506,11 @@ function DebounceValidateExpression (inputEl, targetId, conditionExpr) {
 		expressionValidateSeq[targetId] = seq;
 		$.ajax({
 			dataType: 'json',
-			url: 'api/variables?validateExpression=' + encodeURIComponent(value) + (conditionExpr ? '&conditionExpr=true' : ''),
+			url:
+				'api/variables?validateExpression=' +
+				encodeURIComponent(value) +
+				(conditionExpr ? '&conditionExpr=true' : '') +
+				(cond ? '&comparator=' + encodeURIComponent(cond.comparator) : ''),
 			success: function (data) {
 				if (expressionValidateSeq[targetId] !== seq) {
 					return;

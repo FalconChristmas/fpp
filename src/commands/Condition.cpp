@@ -325,6 +325,26 @@ ConditionNode::ExpressionKind ConditionNode::ClassifyNameOrExpression(const std:
     return ExpressionKind::Literal;
 }
 
+// As EvaluateValue() reads it.
+ConditionNode::ExpressionKind ConditionNode::ClassifyValue(const std::string& comparatorStr, const std::string& text, bool& compileOk) {
+    std::string low, high;
+    if (!SplitLimits(comparatorStr, text, low, high)) {
+        return ClassifyNameOrExpression(text, compileOk);
+    }
+    bool highOk = true;
+    ExpressionKind lowKind = ClassifyNameOrExpression(low, compileOk);
+    ExpressionKind highKind = ClassifyNameOrExpression(high, highOk);
+    compileOk = compileOk && highOk;
+    // One word for both: a limit that is calculated says more than one that
+    // is looked up, and that more than plain text.
+    for (ExpressionKind kind : { ExpressionKind::Formula, ExpressionKind::Variable }) {
+        if (lowKind == kind || highKind == kind) {
+            return kind;
+        }
+    }
+    return ExpressionKind::Literal;
+}
+
 static std::string CurrentTimeHHMM() {
     std::time_t t = std::time(nullptr);
     struct tm local;
