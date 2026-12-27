@@ -325,26 +325,6 @@ ConditionNode::ExpressionKind ConditionNode::ClassifyNameOrExpression(const std:
     return ExpressionKind::Literal;
 }
 
-// As EvaluateValue() reads it.
-ConditionNode::ExpressionKind ConditionNode::ClassifyValue(const std::string& comparatorStr, const std::string& text, bool& compileOk) {
-    std::string low, high;
-    if (!SplitLimits(comparatorStr, text, low, high)) {
-        return ClassifyNameOrExpression(text, compileOk);
-    }
-    bool highOk = true;
-    ExpressionKind lowKind = ClassifyNameOrExpression(low, compileOk);
-    ExpressionKind highKind = ClassifyNameOrExpression(high, highOk);
-    compileOk = compileOk && highOk;
-    // One word for both: a limit that is calculated says more than one that
-    // is looked up, and that more than plain text.
-    for (ExpressionKind kind : { ExpressionKind::Formula, ExpressionKind::Variable }) {
-        if (lowKind == kind || highKind == kind) {
-            return kind;
-        }
-    }
-    return ExpressionKind::Literal;
-}
-
 static std::string CurrentTimeHHMM() {
     std::time_t t = std::time(nullptr);
     struct tm local;
@@ -462,11 +442,11 @@ static bool ParseFullyNumeric(const std::string& s, double& out) {
 }
 
 static std::string TrimSpaces(const std::string& s) {
-    size_t start = s.find_first_not_of(" \t");
+    size_t start = s.find_first_not_of(" \t\r\n");
     if (start == std::string::npos) {
         return "";
     }
-    return s.substr(start, s.find_last_not_of(" \t") - start + 1);
+    return s.substr(start, s.find_last_not_of(" \t\r\n") - start + 1);
 }
 
 // Time of day, day of week and month are cyclic: their order wraps (23:59 ->
@@ -653,6 +633,38 @@ static bool CompareValues(const std::string& comparatorStr, const std::string& l
         }
     }
     return false;
+}
+
+// Text that "between" can't use as a limit, such as a mistyped variable name.
+static bool IsNoLimit(const std::string& text) {
+    double number;
+    int pos;
+    return !ParseFullyNumeric(text, number) && ParseCyclic(text, pos) == CyclicKind::None &&
+           !(text.size() == DATE_LENGTH && IsDateAt(text, 0));
+}
+
+// As EvaluateValue() reads it.
+ConditionNode::ExpressionKind ConditionNode::ClassifyValue(const std::string& comparatorStr, const std::string& text, bool& compileOk) {
+    std::string low, high;
+    if (!SplitLimits(comparatorStr, text, low, high)) {
+        return ClassifyNameOrExpression(text, compileOk);
+    }
+    bool highOk = true;
+    ExpressionKind lowKind = ClassifyNameOrExpression(low, compileOk);
+    ExpressionKind highKind = ClassifyNameOrExpression(high, highOk);
+    compileOk = compileOk && highOk;
+    // One word for both.  Text that is no limit makes the Check false, so it
+    // goes first; then a limit that is calculated, then one that is looked up.
+    if (compileOk && ((lowKind == ExpressionKind::Literal && IsNoLimit(low)) ||
+                      (highKind == ExpressionKind::Literal && IsNoLimit(high)))) {
+        return ExpressionKind::Literal;
+    }
+    for (ExpressionKind kind : { ExpressionKind::Formula, ExpressionKind::Variable }) {
+        if (lowKind == kind || highKind == kind) {
+            return kind;
+        }
+    }
+    return ExpressionKind::Literal;
 }
 
 class LeafNode : public ConditionNode {

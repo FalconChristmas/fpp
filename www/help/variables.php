@@ -34,7 +34,7 @@
     <li><b>fpp_was_scheduled</b> — 1 if the current/most recent playlist was started by the Scheduler.</li>
     <li><b>fpp_scheduler_enabled</b> — 1 if Scheduler is enabled.</li>
     <li><b>fpp_current_time</b> — Local time HH:MM (24h) — same format as the “Time” If-condition Source.</li>
-    <li><b>fpp_current_date</b> — Local date YYYY-MM-DD. In an If, compare it with a date written the same way: 2026-12-24, or with “between” 2026-12-01,2026-12-31.</li>
+    <li><b>fpp_current_date</b> — Local date YYYY-MM-DD. In an If, compare it with a date written the same way: 2026-12-24, or with “between” 2026-12-01,2026-12-31. Three numbers that could be a date are read as one; put = in front to calculate them: =3600-10-30.</li>
     <li><b>fpp_day_of_week</b> — Local day name, e.g. Monday.</li>
     <li><b>fpp_current_month</b> — Local month name, e.g. July.</li>
     <li><b>fpp_warning_count</b> — Number of active system warnings.</li>
