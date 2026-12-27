@@ -136,17 +136,14 @@ public:
             v["color2"] = color2;
         }
         virtual int32_t doIteration() override {
-            // The next color, or at an end of the Intensity slider the only
-            // one: the other's share of the time is 0 there, and returning 0
-            // ends the effect.  1 for a share that rounds down to 0.
+            // The next color, or at an end of the Intensity slider the only one.
             isColor2 = intensity == 0 || (intensity < 100 && !isColor2);
             fill(isColor2 ? color2 : color1);
             flush();
-            if (intensity == 0 || intensity == 100) {
-                return std::max(speed, 25);
-            }
+            // At least a frame: 0 would end the effect, and a few ms keep the
+            // effect thread from the other effects.
             const int time1 = (int64_t)speed * intensity / 100;
-            return std::max(1, isColor2 ? speed - time1 : time1);
+            return std::max(25, isColor2 ? speed - time1 : time1);
         }
 
         int brightness;
