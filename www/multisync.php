@@ -3011,6 +3011,9 @@
                     var $tbl = $('#fppSystemsTable');
                     Object.entries(alldata).forEach(function (entry) {
                         var ip = entry[0], data = entry[1];
+                        if (data == null || showNoStatus(ip, data)) {
+                            return;
+                        }
                         var rowId = hostRows[ip.replace(/\./g, '_')];
                         var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
                         if (!item) return;
@@ -3120,13 +3123,16 @@
                 var $tbl = $('#fppSystemsTable');
                 Object.entries(alldata).forEach(function (entry) {
                     var ip = entry[0], data = entry[1];
-                    if (data == null || data == "" || data == "null") {
+                    if (data == null || data == "" || data == "null" || showNoStatus(ip, data)) {
                         return;
                     }
-                    var rssi = data.wifi.rssi;
-                    var quality = data.wifi.signal;
-                    var wifiDesc = quality < 25 ? 'weak' : quality < 50 ? 'fair' : quality < 75 ? 'good' : 'excellent';
-                    var wifiIcon = '<span title="' + msEscape(quality) + '% ' + msEscape(rssi) + 'dBm" class="wifi-icon wifi-' + wifiDesc + '"></span>';
+                    var wifiIcon = '';
+                    if (data.wifi && data.wifi.signal != null) {
+                        var rssi = data.wifi.rssi;
+                        var quality = data.wifi.signal;
+                        var wifiDesc = quality < 25 ? 'weak' : quality < 50 ? 'fair' : quality < 75 ? 'good' : 'excellent';
+                        wifiIcon = '<span title="' + msEscape(quality) + '% ' + msEscape(rssi) + 'dBm" class="wifi-icon wifi-' + wifiDesc + '"></span>';
+                    }
 
                     var uf = formatUptime(parseInt(data.uptime));
 
@@ -3197,7 +3203,7 @@
                     // A controller can answer without a "system" block; reading
                     // through it unguarded threw and abandoned every device left
                     // in this response, including the safeInitBody() below.
-                    if (data == null || data == "" || data == "null" || data.system == null) {
+                    if (data == null || data == "" || data == "null" || showNoStatus(ip, data) || data.system == null) {
                         return;
                     }
                     var uf = formatUptime(data.system.uptime_seconds);
@@ -3250,7 +3256,7 @@
                 var $tbl = $('#fppSystemsTable');
                 Object.entries(alldata).forEach(function (entry) {
                     var ip = entry[0], data = entry[1];
-                    if (data == null || data == "" || data == "null") {
+                    if (data == null || data == "" || data == "null" || showNoStatus(ip, data)) {
                         return;
                     }
                     var uf = formatUptime(data.uptime);
