@@ -5,7 +5,7 @@ A schedule entry is malformed or incomplete, so it cannot run as expected. The m
 - **Invalid Schedule Entry (… elements)** — the saved entry is missing fields (often a leftover from an older format).
 - **Schedule entry N is invalid and was skipped** — a field in the saved entry has the wrong type (for example a number saved as text), so FPP skipped that entry instead of loading it.
 - **Unknown holiday** — the entry starts or ends on a holiday that is not in the list any more: it was deleted in **Edit Holidays**, or the Locale chosen in Settings does not have it. FPP leaves the entry out of the schedule. Choose another date for it, add the holiday again, or change the Locale back.
-- **Unknown holiday calculation / lunar calendar type** — a holiday in the list has a calendar type FPP does not recognize, so its date cannot be calculated.
+- **Unknown holiday calculation / lunar calendar type** — a holiday in the list has a calendar type FPP does not recognize, so its date cannot be calculated. An entry on it is left out too: **holiday … has no date**.
 
 1. Open the [Scheduler](../../scheduler.php) and review the listed schedule entry.
 2. Re-set the start and end times (and the date/holiday options if used), then save the schedule.
