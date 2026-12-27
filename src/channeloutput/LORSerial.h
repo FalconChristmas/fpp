@@ -88,8 +88,8 @@ public:
     }
 
     // Sends a frame.  Changes the line has no room for go out with the next
-    // one.  After a stop there is none, and lights nobody told to go off
-    // stayed on: the frame is kept, and the heartbeat thread sends the rest.
+    // one; the frame is kept until then, and if none comes, as after a stop,
+    // the heartbeat thread sends the rest of it.
     void SendFrame(const unsigned char* channelData, int channelCount) {
         std::unique_lock<std::mutex> lk(lock);
         framesStoppedAt = GetMonotonicTimeMicros() + LOR_FRAMES_STOPPED;
