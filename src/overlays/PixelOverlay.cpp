@@ -34,6 +34,7 @@
 
 #include <magick/type.h>
 
+#include "../channeloutput/ChannelOutputSetup.h" // OverlayModelsChanged
 #include "../channeloutput/channeloutputthread.h"
 #include "../common.h"
 #include "../effects.h"
@@ -550,6 +551,9 @@ void PixelOverlayManager::reloadModels() {
         } catch (const std::exception& e) {
             LogErr(VB_CHANNELOUT, "model-overlays.json: skipping a model: %s\n", e.what());
         }
+    }
+    if (!retired.empty() || !toAdd.empty()) {
+        OverlayModelsChanged();
     }
 }
 
@@ -2788,6 +2792,7 @@ void PixelOverlayManager::addAutoOverlayModel(const std::string& name,
     val["autoCreated"] = true;
 
     addModel(val);
+    OverlayModelsChanged();
 }
 void PixelOverlayManager::removeAutoOverlayModel(const std::string& name) {
     std::unique_lock<std::recursive_mutex> lock(modelsLock);
@@ -2798,6 +2803,7 @@ void PixelOverlayManager::removeAutoOverlayModel(const std::string& name) {
     std::shared_ptr<PixelOverlayModel> owner = retireModelLocked(name);
     lock.unlock();
     finishRetiring(std::move(owner));
+    OverlayModelsChanged();
 }
 
 Json::Value PixelOverlayManager::getActiveOverlayEffects() {

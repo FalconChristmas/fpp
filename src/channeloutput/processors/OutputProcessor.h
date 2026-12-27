@@ -69,6 +69,10 @@ public:
     OutputProcessor* find(std::function<bool(OutputProcessor*)> f) const;
 
     void loadFromJSON(const Json::Value& config);
+    // Whether an overlay model that loadFromJSON() looked up has other channels
+    // now, or came or went: its processors then have to be loaded again.  Main
+    // loop only, like loadFromJSON().
+    bool modelsChanged() const;
 
     void GetRequiredChannelRanges(const std::function<void(int, int)>& addRange);
 

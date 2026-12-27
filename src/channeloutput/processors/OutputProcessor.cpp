@@ -15,8 +15,10 @@
 #include "fpp-json.h"
 
 #include <algorithm>
+#include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../../log.h"
@@ -126,6 +128,29 @@ void OutputProcessors::removeAll() {
     processors.clear();
 }
 
+// Submodels, xLights groups and framebuffers have no range of output channels:
+// getStartChannel() is 0 for all of them.
+static bool hasOwnChannels(const PixelOverlayModel& m) {
+    return m.getType() == "Channel";
+}
+
+// The start channel and channel count of each model loadFromJSON() looked up,
+// 0 and 0 for one it could not use.
+static std::map<std::string, std::pair<int, int>> modelChannelsUsed;
+
+static std::pair<int, int> modelChannels(const PixelOverlayModel* m) {
+    return m && hasOwnChannels(*m) ? std::pair<int, int>(m->getStartChannel(), m->getChannelCount()) : std::pair<int, int>(0, 0);
+}
+
+bool OutputProcessors::modelsChanged() const {
+    for (auto& [name, channels] : modelChannelsUsed) {
+        if (modelChannels(PixelOverlayManager::INSTANCE.getModelShared(name).get()) != channels) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Set while loadFromJSON() creates the processors, on the main loop.
 static std::vector<std::string>* configWarnings = nullptr;
 
@@ -173,6 +198,7 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
         }
     };
     configWarnings = &raised;
+    modelChannelsUsed.clear();
     for (Json::Value::const_iterator itr = config.begin(); itr != config.end(); ++itr) {
         std::string name = itr.key().asString();
         if (name == "outputProcessors") {
@@ -275,17 +301,12 @@ OutputProcessor::OutputProcessor() :
 OutputProcessor::~OutputProcessor() {
 }
 
-// Submodels, xLights groups and framebuffers have no range of output channels:
-// getStartChannel() is 0 for all of them.
-static bool hasOwnChannels(const PixelOverlayModel& m) {
-    return m.getType() == "Channel";
-}
-
 void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count, int channelsPerCount) {
     if (config.isMember("model")) {
         model = config["model"].asString();
         if (!model.empty() && model != "<Use Start Channel>") {
             auto m_model = PixelOverlayManager::INSTANCE.getModelShared(model);
+            modelChannelsUsed[model] = modelChannels(m_model.get());
             if (!m_model || !hasOwnChannels(*m_model)) {
                 // start counts from the model's first channel, so without one
                 // it means nothing: used as a channel of the whole show it put

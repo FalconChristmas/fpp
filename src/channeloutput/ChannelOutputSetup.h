@@ -36,6 +36,9 @@ int PrepareChannelData(char* channelData);
 int SendChannelData(const char* channelData);
 void OverlayOutputTestData(std::set<std::string> types, unsigned char* channelData, int cycleCnt, float percentOfCycle, int testType, const Json::Value& extraConfig);
 std::set<std::string> GetOutputTypes();
+// Overlay models were added, removed or changed: output processors on a model
+// that now has other channels are loaded again, on the main loop.  Any thread.
+void OverlayModelsChanged();
 
 // For an output's constructor or Init(): raises a warning about its
 // configuration that comes down the next time that output's config file is
