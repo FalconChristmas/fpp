@@ -723,6 +723,11 @@ void GPIOManager::GPIOState::doAction(int v) {
         futureValue = v;
         pendingValue = v;
         pendingTime = 0;
+        if (v == 0) {
+            // The press is over all the same: cancel its pending hold.
+            holdStartTime = 0;
+            holdFired = false;
+        }
         return;
     }
 
