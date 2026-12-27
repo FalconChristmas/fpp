@@ -493,6 +493,12 @@ int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int 
         WarningHolder::AddWarningTimeout(60, UNREADABLE_SEQUENCE_WARNING_ID,
                                          std::string("Sequence file ") + tmpFilename + " could not be opened: it may be damaged, or in a format this version of FPP does not support");
         m_seqStarting = 0;
+        seqLock.unlock();
+        if (multiSync->isMultiSyncEnabled()) {
+            // They were told to open it above, and hold its first frame.
+            multiSync->SendSeqSyncStopPacket(filename);
+            multiSync->SendBlankingDataPacket();
+        }
         return 0;
     }
 
