@@ -1032,7 +1032,11 @@ void Sequence::ProcessSequenceData(int ms) {
             m_lastFrameData->readFrame((uint8_t*)m_seqData, FPPD_MAX_CHANNELS);
     }
 
-    if (m_bridgeData && hasBridgeData()) {
+    // WriteBridgeData() drops what arrives while a sequence that comes first
+    // plays.  What arrived just before stays off its channels too: it would
+    // stand still there until it expired.
+    const bool sequenceFirst = m_prioritize_sequence_over_bridge && IsSequenceRunning();
+    if (m_bridgeData && !sequenceFirst && hasBridgeData()) {
         // Prune expired ranges and merge the live ones, all under the lock.
         // m_bridgeRanges is keyed by startChannel so the scratch vector comes
         // out sorted. WriteBridgeData() copies each packet in under the same
