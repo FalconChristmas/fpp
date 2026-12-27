@@ -254,9 +254,9 @@ char* ProcessCommand(char* command, char* response) {
             (!sequence->IsSequenceRunning())) {
             // "<name>,<second>": the name can hold commas itself, so the
             // second is what follows the last one.  (saveptr can be NULL, see
-            // SetSetting; a comma at the very end is an empty field.)
+            // SetSetting; commas at the very end are empty fields.)
             std::string name(saveptr ? saveptr : "");
-            if (endsWith(name, ",")) {
+            while (endsWith(name, ",")) {
                 name.pop_back();
             }
             size_t comma = name.rfind(',');
