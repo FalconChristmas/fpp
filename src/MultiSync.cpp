@@ -114,6 +114,47 @@ static void QueueHTTPPing(std::deque<std::string>& queue, const std::string& add
     }
 }
 
+// The calls into MultiSyncPlugins that are running, one entry per call, guarded
+// by MultiSync's m_pluginsLock. removeMultiSyncPlugin() waits for a plugin's to
+// end. File-static, so MultiSync's layout is unchanged for plugins, and
+// ahead of INSTANCE, so that they outlive it.
+struct PluginCall {
+    MultiSyncPlugin* plugin;
+    std::thread::id thread;
+};
+static std::vector<PluginCall> s_pluginCalls;
+static std::condition_variable s_pluginCallDone;
+
+// Calls f for each plugin, without the lock held. The list is copied, so just
+// before each call the plugin is looked up again: one removed since the copy
+// was taken may be freed.
+template<class F>
+void MultiSync::ForEachPlugin(F&& f) {
+    std::unique_lock<std::mutex> lock(m_pluginsLock);
+    const std::vector<MultiSyncPlugin*> snapshot = m_plugins;
+    for (auto* a : snapshot) {
+        if (std::find(m_plugins.begin(), m_plugins.end(), a) == m_plugins.end()) {
+            continue;
+        }
+        s_pluginCalls.push_back({ a, std::this_thread::get_id() });
+        lock.unlock();
+        // Takes the lock back and ends the call, if f throws too.
+        struct Done {
+            std::unique_lock<std::mutex>& lock;
+            MultiSyncPlugin* plugin;
+            ~Done() {
+                lock.lock();
+                auto it = std::find_if(s_pluginCalls.begin(), s_pluginCalls.end(), [this](const PluginCall& c) {
+                    return c.plugin == plugin && c.thread == std::this_thread::get_id();
+                });
+                s_pluginCalls.erase(it);
+                s_pluginCallDone.notify_all();
+            }
+        } done{ lock, a };
+        f(a);
+    }
+}
+
 MultiSync MultiSync::INSTANCE;
 MultiSync* multiSync = &MultiSync::INSTANCE;
 
@@ -2763,9 +2804,9 @@ void MultiSync::SendSeqOpenPacket(const std::string& filename) {
     }
 
     LogDebug(VB_SYNC, "SendSeqOpenPacket('%s')\n", filename.c_str());
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendSeqOpenPacket(filename);
-    }
+    });
     __atomic_store_n(&m_lastFrame, -1, __ATOMIC_RELAXED);
     __atomic_store_n(&m_lastFrameSent, -1, __ATOMIC_RELAXED);
 
@@ -2804,9 +2845,9 @@ void MultiSync::SendSeqSyncStartPacket(const std::string& filename) {
     }
 
     LogDebug(VB_SYNC, "SendSeqSyncStartPacket('%s')\n", filename.c_str());
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendSeqSyncStartPacket(filename);
-    }
+    });
     __atomic_store_n(&m_lastFrame, -1, __ATOMIC_RELAXED);
     __atomic_store_n(&m_lastFrameSent, -1, __ATOMIC_RELAXED);
 
@@ -2847,9 +2888,9 @@ void MultiSync::SendSeqSyncStopPacket(const std::string& filename) {
     }
     LogDebug(VB_SYNC, "SendSeqSyncStopPacket(%s)\n", filename.c_str());
 
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendSeqSyncStopPacket(filename);
-    }
+    });
 
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
@@ -2889,9 +2930,9 @@ void MultiSync::SendSeqSyncPacket(const std::string& filename, int frames, float
         LogErr(VB_SYNC, "ERROR: Tried to send sync packet but sync socket is not open.\n");
         return;
     }
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendSeqSyncPacket(filename, frames, seconds);
-    }
+    });
     // The output thread sends these while the sequence's open, start and
     // stop -- on the playlist's thread -- reset them, so every access is a
     // relaxed atomic one (the members are plain ints in a plugin-facing
@@ -2949,9 +2990,9 @@ void MultiSync::SendMediaOpenPacket(const std::string& filename) {
     }
     LogDebug(VB_SYNC, "SendMediaOpenPacket('%s')\n", filename.c_str());
 
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendMediaOpenPacket(filename);
-    }
+    });
 
     m_lastMediaHalfSecond = 0;
 
@@ -3010,9 +3051,9 @@ void MultiSync::SendMediaSyncStartPacket(const std::string& filename) {
     }
     LogDebug(VB_SYNC, "SendMediaSyncStartPacket('%s')\n", filename.c_str());
 
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendMediaSyncStartPacket(filename);
-    }
+    });
 
     m_lastMediaHalfSecond = 0;
 
@@ -3053,9 +3094,9 @@ void MultiSync::SendMediaSyncStopPacket(const std::string& filename) {
         return;
     }
     LogDebug(VB_SYNC, "SendMediaSyncStopPacket(%s)\n", filename.c_str());
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendMediaSyncStopPacket(filename);
-    }
+    });
 
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
@@ -3094,9 +3135,9 @@ void MultiSync::SendMediaSyncPacket(const std::string& filename, float seconds) 
         return;
     }
 
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendMediaSyncPacket(filename, seconds);
-    }
+    });
 
     int curTS = (seconds * 2.0f);
     if (m_lastMediaHalfSecond == curTS) {
@@ -3132,9 +3173,9 @@ void MultiSync::SendPluginData(const std::string& name, const uint8_t* data, int
     if (name.empty()) {
         return;
     }
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendPluginData(name, data, len);
-    }
+    });
 
     LogDebug(VB_SYNC, "SendPluginData('%s')\n", name.c_str());
     if (m_controlSock < 0) {
@@ -3174,9 +3215,9 @@ void MultiSync::SendBlankingDataPacket(void) {
         LogErr(VB_SYNC, "ERROR: Tried to send blanking data packet but control socket is not open.\n");
         return;
     }
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendBlankingDataPacket();
-    }
+    });
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
 
@@ -3189,19 +3230,30 @@ void MultiSync::SendBlankingDataPacket(void) {
 
     SendControlPacket(outBuf, sizeof(ControlPkt));
 }
-std::vector<MultiSyncPlugin*> MultiSync::getPluginsCopy() {
-    std::unique_lock<std::mutex> lock(m_pluginsLock);
-    return m_plugins;
-}
 void MultiSync::addMultiSyncPlugin(MultiSyncPlugin* p) {
     std::unique_lock<std::mutex> lock(m_pluginsLock);
     m_plugins.push_back(p);
 }
+// Once this returns, no thread is inside p: a plugin removes its hook in its
+// shutdown() or destructor and is deleted, and its library unmapped, right
+// after, while the output thread may be handing it a frame's sync packet.
 void MultiSync::removeMultiSyncPlugin(MultiSyncPlugin* p) {
     std::unique_lock<std::mutex> lock(m_pluginsLock);
     auto a = std::find(m_plugins.begin(), m_plugins.end(), p);
     if (a != m_plugins.end()) {
         m_plugins.erase(a);
+    }
+    // Not a call of this thread's own: a plugin may remove its hook from inside
+    // a callback, which cannot end before this returns.
+    auto drained = [p]() {
+        return std::none_of(s_pluginCalls.begin(), s_pluginCalls.end(), [p](const PluginCall& c) {
+            return c.plugin == p && c.thread != std::this_thread::get_id();
+        });
+    };
+    // Capped, in case the callback is itself waiting for this thread.
+    if (!s_pluginCallDone.wait_for(lock, std::chrono::seconds(5), drained)) {
+        lock.unlock();
+        LogErr(VB_SYNC, "MultiSync plugin %p still in a callback 5 seconds after it was removed; carrying on, fppd may crash if it is freed now\n", (void*)p);
     }
 }
 
@@ -4246,9 +4298,9 @@ void MultiSync::ProcessControlPacket(bool pingOnly) {
                     break;
                 case CTRL_PKT_BLANK:
                     if (getFPPmode() == REMOTE_MODE) {
-                        for (auto a : getPluginsCopy()) {
+                        ForEachPlugin([&](MultiSyncPlugin* a) {
                             a->ReceivedBlankingDataPacket();
-                        }
+                        });
                         BumpStat(stats->pktBlank);
                         sequence->SendBlankingData();
                     }
@@ -4277,9 +4329,9 @@ void MultiSync::ProcessControlPacket(bool pingOnly) {
 void MultiSync::OpenSyncedSequence(const std::string& filename) {
     LogDebug(VB_SYNC, "OpenSyncedSequence(%s)\n", filename.c_str());
 
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedSeqOpenPacket(filename);
-    }
+    });
     ResetMasterPosition();
     sequence->OpenSequenceFile(filename);
 }
@@ -4288,9 +4340,9 @@ void MultiSync::StartSyncedSequence(const std::string& filename) {
     LogDebug(VB_SYNC, "StartSyncedSequence(%s)\n", filename.c_str());
 
     ResetMasterPosition();
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedSeqSyncStartPacket(filename);
-    }
+    });
     if (!sequence->IsSequenceRunning(filename) && !sequence->IsSequenceRunning("fallback.fseq")) {
         sequence->StartSequence(filename, 0);
     }
@@ -4298,9 +4350,9 @@ void MultiSync::StartSyncedSequence(const std::string& filename) {
 
 void MultiSync::StopSyncedSequence(const std::string& filename) {
     LogDebug(VB_SYNC, "StopSyncedSequence(%s)\n", filename.c_str());
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedSeqSyncStopPacket(filename);
-    }
+    });
     sequence->CloseIfOpen(filename);
 }
 void MultiSync::SyncStopAll() {
@@ -4403,9 +4455,9 @@ void MultiSync::SyncSyncedSequence(const std::string& filename, int frameNumber,
     LogExcess(VB_SYNC, "SyncSyncedSequence('%s', %d, %.2f)\n",
               filename.c_str(), frameNumber, secondsElapsed);
 
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedSeqSyncPacket(filename, frameNumber, secondsElapsed);
-    }
+    });
     if (!sequence->IsSequenceRunning(filename) && !sequence->IsSequenceRunning("fallback.fseq")) {
         sequence->StartSequence(filename, frameNumber);
     }
@@ -4431,9 +4483,9 @@ void MultiSync::OpenSyncedMedia(const std::string& filename) {
 
         CloseMediaOutput();
     }
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedMediaOpenPacket(filename);
-    }
+    });
 
     m_lastSyncedMediaPacketMS = (uint64_t)GetTimeMS();
     OpenMediaOutput(filename);
@@ -4446,9 +4498,9 @@ void MultiSync::PrepareSyncedMedia(const std::string& filename) {
 
 void MultiSync::StartSyncedMedia(const std::string& filename, float secondsElapsed) {
     LogDebug(VB_SYNC, "StartSyncedMedia(%s, %.2f)\n", filename.c_str(), secondsElapsed);
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedMediaSyncStartPacket(filename);
-    }
+    });
     int msTime = (secondsElapsed > 0.0f) ? (int)(secondsElapsed * 1000.0f) : 0;
     m_lastSyncedMediaPacketMS = (uint64_t)GetTimeMS();
     StartMediaOutput(filename, msTime);
@@ -4459,9 +4511,9 @@ void MultiSync::StartSyncedMedia(const std::string& filename, float secondsElaps
  */
 void MultiSync::StopSyncedMedia(const std::string& filename) {
     LogDebug(VB_SYNC, "StopSyncedMedia(%s)\n", filename.c_str());
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedMediaSyncStopPacket(filename);
-    }
+    });
 
     m_lastSyncedMediaPacketMS = 0;
 
@@ -4533,9 +4585,9 @@ void MultiSync::CheckSyncedMediaIdleTimeout() {
 void MultiSync::SyncSyncedMedia(const std::string& filename, int frameNumber, float secondsElapsed) {
     LogExcess(VB_SYNC, "SyncSyncedMedia('%s', %d, %.2f)\n",
               filename.c_str(), frameNumber, secondsElapsed);
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedMediaSyncPacket(filename, secondsElapsed);
-    }
+    });
 
     m_lastSyncedMediaPacketMS = (uint64_t)GetTimeMS();
     UpdateMasterMediaPosition(filename, secondsElapsed);
@@ -4917,9 +4969,9 @@ void MultiSync::ProcessPluginPacket(ControlPkt* pkt, int plen, MultiSyncStats* s
     len -= nlen;
     uint8_t* data = (uint8_t*)&cpkt->command[nlen];
 
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->ReceivedPluginData(pn, data, len);
-    }
+    });
     PluginManager::INSTANCE.multiSyncData(pn, data, len);
 
     BumpStat(stats->pktPlugin);
@@ -5019,9 +5071,9 @@ void MultiSync::ProcessFPPCommandPacket(ControlPkt* pkt, int len, MultiSyncStats
         // CommandManager::run()'s own log line below.)
         LogDebug(VB_COMMAND, "Command \"%s\" received from remote host %s (%s)\n",
                 TruncateForLog(cmd).c_str(), stats->hostname.c_str(), stats->sourceIP.c_str());
-        for (auto a : getPluginsCopy()) {
+        ForEachPlugin([&](MultiSyncPlugin* a) {
             a->ReceivedFPPCommandPacket(cmd, args);
-        }
+        });
         CommandManager::INSTANCE.run(cmd, args);
     }
 }
@@ -5036,9 +5088,9 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
         return;
     }
     LogDebug(VB_SYNC, "SendFPPCommandPacket\n");
-    for (auto a : getPluginsCopy()) {
+    ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendFPPCommandPacket(host, cmd, args);
-    }
+    });
     // The argument count goes out as one byte, so more than 255 would wrap and
     // the remote would read a different command than this host runs.
     if (args.size() > 255) {

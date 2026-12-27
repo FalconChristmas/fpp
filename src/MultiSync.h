@@ -408,6 +408,8 @@ public:
     void SendPluginData(const std::string& name, const uint8_t* data, int len);
 
     void addMultiSyncPlugin(MultiSyncPlugin* p);
+    // Waits (up to 5 s) for a call another thread has running inside p, so don't
+    // call it holding a lock that p's callbacks take.
     void removeMultiSyncPlugin(MultiSyncPlugin* p);
 
     void OpenSyncedSequence(const std::string& filename);
@@ -649,11 +651,13 @@ private:
     // Guards m_plugins against add/removeMultiSyncPlugin() (which can run on any
     // thread that owns a plugin) racing the many Send*/Received*/Process* sites
     // that iterate it, some of which run on the output thread or the main loop.
-    // Iteration sites take a snapshot under this lock via getPluginsCopy() and
-    // iterate the copy so callbacks never run with the lock held.
+    // Iteration sites go through ForEachPlugin(), which calls the plugins without
+    // the lock held; removeMultiSyncPlugin() waits for a call into the plugin it
+    // removes to end.
     std::mutex m_pluginsLock;
     std::vector<MultiSyncPlugin*> m_plugins;
-    std::vector<MultiSyncPlugin*> getPluginsCopy();
+    template<class F>
+    void ForEachPlugin(F&& f);
 
 #define MAX_MS_RCV_MSG 12
 #define MAX_MS_RCV_BUFSIZE 1500
