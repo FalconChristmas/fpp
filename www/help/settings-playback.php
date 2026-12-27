@@ -15,7 +15,7 @@
 <h4>Scheduler</h4>
 <ul>
     <li><b>Disable Scheduler</b> (checkbox, Advanced) — Turns off all scheduled playback without deleting entries. Useful for testing or off-season. <i>Requires restart.</i></li>
-    <li><b>Protect UI-Started Playlists from Schedule Override</b> (checkbox, Advanced) — When enabled, playlists you start by hand from the Status page or UI are not stopped by the next scheduled entry. Playlists started via API/MQTT can set their own protection separately.</li>
+    <li><b>Protect UI-Started Playlists from Schedule Override</b> (checkbox, Advanced) — When enabled, playlists you start by hand from the Status page or UI are not stopped by the next scheduled entry. A playlist that the schedule has at that moment, with the same Repeat, starts as the scheduled one, without this protection. Playlists started via API/MQTT can set their own protection separately.</li>
     <li><b>Scheduler max timeframe to schedule out</b> (dropdown, Advanced) — How far ahead FPP pre-calculates the schedule. Options: 4 Weeks, 8 Weeks, 3 Months, 6 Months, 1 Year. Default 4 Weeks. Longer ranges consider holidays further out but need a restart to recompute. <i>Requires restart.</i></li>
     <li><b>Granular Scheduling</b> (checkbox, Advanced) — Adds seconds to schedule start/end times in the Scheduler UI. When off, entries are on minute boundaries. Turning it on reloads the UI.</li>
 </ul>

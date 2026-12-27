@@ -1485,7 +1485,7 @@
 			"name": "UIStartedPlaylistsProtected",
 			"gatherStats": true,
 			"description": "Protect UI-Started Playlists from Schedule Override",
-			"tip": "When enabled, playlists/sequences/media started from the UI will be protected from being stopped by scheduled playlists. This is useful when manually testing shows. Note: Playlists started via API/MQTT can still specify their own protection level.",
+			"tip": "When enabled, playlists/sequences/media started from the UI will be protected from being stopped by scheduled playlists. This is useful when manually testing shows. A playlist that the schedule has at that moment, with the same Repeat, starts as the scheduled one, without this protection. Note: Playlists started via API/MQTT can still specify their own protection level.",
 			"type": "checkbox",
 			"level": 1,
 			"restart": 0,

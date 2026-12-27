@@ -34,7 +34,7 @@
     <li><b>Playlist selector</b> (<code>#playlistSelect</code>) — Dropdown of all playlists via <code>PopulatePlaylists(true)</code>. Populated on load and drives the details below. <b>Repeat</b> checkbox (<code>#chkRepeat</code>) and badges <b>Randomised: On</b> and <b>Global Pause: Configured</b> (shown when the selected playlist has those features).</li>
     <li><b>Player Controls</b> (<code>#controlsSection</code>, pinned to top via <code>Zebra_Pin</code> when scrolled) — Large buttons:
         <ul>
-            <li><b>Play</b> (green, <code>StartPlaylistNow()</code>) — Starts the selected playlist from the beginning.</li>
+            <li><b>Play</b> (green, <code>StartPlaylistNow()</code>) — Starts the selected playlist at the entry you clicked in its details below, or from the beginning. A playlist that the schedule has at that moment, with the same Repeat, runs as the scheduled one: it stops at the end of its window.</li>
             <li><b>Previous</b> (<code>PreviousPlaylistEntry()</code> via <code>POST api/command</code> “Prev Playlist Item”) — Jumps to previous entry.</li>
             <li><b>Next</b> (<code>NextPlaylistEntry()</code> via <code>Next Playlist Item</code>) — Jumps to next entry.</li>
             <li><b>Stop Gracefully</b> (<code>StopGracefully()</code>) — Lets the current sequence finish, then stops. During the pause between two items it doesn’t play the next one: it goes straight to the Lead Out, or stops if there is none.</li>
