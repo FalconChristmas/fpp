@@ -2914,6 +2914,22 @@ void Playlist::RestartItem(void) {
     m_startPosition = pos;
     Start();
 }
+
+// End the current entry, for Process() to move on from.  In the global pause
+// before it the entry hasn't started, so there is nothing for its own Stop()
+// to stop: it is only marked finished, as an entry that never ran doesn't
+// count as finished and the playlist would wait for it for good.
+static void StopOrSkipEntry(PlaylistEntryBase* entry) {
+    if (!entry) {
+        return;
+    }
+    if (entry->IsPlaying()) {
+        entry->Stop();
+    } else {
+        entry->PlaylistEntryBase::Stop();
+    }
+}
+
 void Playlist::NextItem(void) {
     LogDebug(VB_PLAYLIST, "NextItem called for '%s'\n", GetPlaylistName().c_str());
     PlaylistTransitionGuard guard;
@@ -2948,9 +2964,7 @@ void Playlist::NextItem(void) {
         // Stop Gracefully skips the rest of the lead-in and the main playlist
         // once this entry ends: end it now, and Process() goes on to the
         // lead-out (or idle).
-        PlaylistEntryBase* entry = CurrentEntry();
-        if (entry && entry->IsPlaying())
-            entry->Stop();
+        StopOrSkipEntry(CurrentEntry());
         return;
     }
 
@@ -2993,9 +3007,8 @@ void Playlist::NextItem(void) {
         return;
     }
 
-    PlaylistEntryBase* entry = CurrentEntry();
-    if (entry && entry->IsPlaying())
-        entry->Stop();
+    // With nowhere to go, Process() ends the playlist.
+    StopOrSkipEntry(CurrentEntry());
 
     if (somewhereToGo) {
         pos--;
