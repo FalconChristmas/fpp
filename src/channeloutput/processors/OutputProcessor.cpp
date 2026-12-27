@@ -275,13 +275,27 @@ OutputProcessor::OutputProcessor() :
 OutputProcessor::~OutputProcessor() {
 }
 
+// Submodels, xLights groups and framebuffers have no range of output channels:
+// getStartChannel() is 0 for all of them.
+static bool hasOwnChannels(const PixelOverlayModel& m) {
+    return m.getType() == "Channel";
+}
+
 void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count) {
     if (config.isMember("model")) {
         model = config["model"].asString();
-        if (model != "<Use Start Channel>") {
+        if (!model.empty() && model != "<Use Start Channel>") {
             auto m_model = PixelOverlayManager::INSTANCE.getModelShared(model);
-            if (!m_model) {
-                LogErr(VB_CHANNELOUT, "Invalid Pixel Overlay Model: '%s'\n", model.c_str());
+            if (!m_model || !hasOwnChannels(*m_model)) {
+                // start counts from the model's first channel, so without one
+                // it means nothing: used as a channel of the whole show it put
+                // the processor on some other prop.  A count of 0 is how a
+                // processor has nothing to do.
+                AddProcessorConfigWarning("Output processor " + config["type"].asString() + " is set to model '" + model +
+                                          (m_model ? "', which has no channels of its own" : "', which does not exist") +
+                                          ". Processor disabled.");
+                start = 0;
+                count = 0;
             } else {
                 int m_channel = m_model->getChannelCount();
                 LogDebug(VB_CHANNELOUT, "Before Model applied:   %d-%d => Model: %s (%d channels)\n",
