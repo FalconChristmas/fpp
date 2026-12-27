@@ -676,19 +676,30 @@ void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtensi
     // has passed can have been moved to a time still to come.
     time_t movedStart = startTime;
     time_t movedEnd = endTime;
+    time_t pending = 0;
+    bool reached = false;
     for (const auto& e : extensions) {
-        // Not a start that had already come when the schedule was extended
-        const bool begun = movedStart <= e.madeAt;
-        // What an earlier extension moved is due at its new time.  But the
-        // player adds every extension to the stop time of what it is playing,
-        // whatever the limit: the end of a run that has begun is judged by its
-        // configured time, so that one moved past the limit still follows.
-        const time_t due = begun ? endTime : movedEnd;
-        if (!begun && movedStart < e.until) {
-            movedStart += e.delta;
-        }
-        if (due < e.until && movedEnd >= e.madeAt) {
-            movedEnd += e.delta;
+        // Which entries a limit reaches goes by their configured times, so that
+        // extending twice, or taking an extension back, moves the entries after
+        // the show as often as the show.
+        if (movedStart > e.madeAt) {
+            if (startTime < e.until) {
+                movedStart += e.delta;
+            }
+            if (endTime < e.until) {
+                movedEnd += e.delta;
+            }
+        } else if (movedEnd >= e.madeAt) {
+            // Running, so it keeps its start.  The player adds every extension
+            // to its own stop time.  Once one reaches the end here, all count:
+            // with only some, this is neither the player's stop time nor the one
+            // it started with, and a playlist that ends early is played again.
+            pending += e.delta;
+            reached = reached || (endTime < e.until);
+            if (reached) {
+                movedEnd += pending;
+                pending = 0;
+            }
         }
     }
 
