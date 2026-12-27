@@ -10549,6 +10549,24 @@
             "description": "If \"true\" alongside validateExpression, classify it the way the If"
           },
           {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With conditionExpr, for a Check's Value field: that Check's Source."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With source, that Check's Name field."
+          },
+          {
             "name": "fpp",
             "in": "query",
             "required": false,

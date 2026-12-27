@@ -65,5 +65,10 @@ public:
     enum class ExpressionKind { Variable,
                                  Formula,
                                  Literal };
-    static ExpressionKind ClassifyNameOrExpression(const std::string& text, bool& compileOk);
+    static ExpressionKind ClassifyNameOrExpression(const std::string& text, bool& compileOk, bool asName = false);
+
+    // Is this leaf's source the name of a playlist, sequence or song? Then
+    // its Value is a name too, and the '-' or brackets in it are part of that
+    // name, not math: asName above.
+    static bool SourceIsName(const std::string& source, const std::string& name);
 };

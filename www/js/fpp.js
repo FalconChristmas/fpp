@@ -11810,8 +11810,8 @@ var CONDITION_SOURCE_HELP = {
 	Sun: 'Compares today’s sunrise or sunset time (HH:MM), based on FPP’s configured location - pick Sunrise or Sunset below. Example: Sunset, Is = greater than, Value = "20:30".',
 	'Player Status': 'Compares the player’s current status (as text). Example: Is = equal to, Value = "playing".',
 	'Is Playing': 'Compares whether a playlist is currently playing ("1") or not ("0"). Example: Is = equal to, Value = "1".',
-	'Current Playlist': 'Compares the name of the currently loaded playlist (empty if none). Example: Is = equal to, Value = "Halloween Show".',
-	'Current Song': 'Compares the filename of the currently playing media (empty if none). Example: Is = contains, Value = "Jingle".'
+	'Current Playlist': 'Compares the name of the currently loaded playlist (empty if none). Example: Is = equal to, Value = "Halloween Show". The Value is the name as it is, dashes and brackets included; start it with "=" for a formula.',
+	'Current Song': 'Compares the filename of the currently playing media (empty if none). Example: Is = contains, Value = "Jingle". The Value is the name as it is, dashes and brackets included; start it with "=" for a formula.'
 };
 
 // Suggests real, currently-known names for the Name field via a <datalist>,
@@ -12823,6 +12823,8 @@ function RenderConditionFields ($container, cond, onChange) {
 			.on('input', function () {
 				cond.name = $(this).val();
 				DebounceValidateExpression(this, fieldId + '_kindBadge', true);
+				// Value is read as a name or as a formula by what Name reads.
+				DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true, cond);
 				onChange();
 			});
 		// No trailing valid/invalid icon here anymore - see the matching
@@ -12900,7 +12902,7 @@ function RenderConditionFields ($container, cond, onChange) {
 		.val(cond.value)
 		.on('input', function () {
 			cond.value = $(this).val();
-			DebounceValidateExpression(this, valueFieldId + '_kindBadge', true);
+			DebounceValidateExpression(this, valueFieldId + '_kindBadge', true, cond);
 			onChange();
 		});
 	// No trailing valid/invalid icon here anymore - what kind of thing this
@@ -12911,7 +12913,7 @@ function RenderConditionFields ($container, cond, onChange) {
 	var $valueWrap = $("<div class='d-flex flex-column' style='width:260px'></div>");
 	$valueWrap.append($("<div class='d-flex align-items-center'></div>").append(valInp));
 	if (cond.value) {
-		DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true);
+		DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true, cond);
 	}
 	// Day/Month/Player Status only have a handful of valid answers - a
 	// <datalist> would be the usual way to suggest them (see the Name
@@ -13456,7 +13458,9 @@ var expressionValidateSeq = {};
 // still used by the generic "expression" CommandArg widget (e.g. Set
 // Variable's Expression field), which validates via a bare
 // ExpressionProcessor::compile() call with no such classification.
-function DebounceValidateExpression (inputEl, targetId, conditionExpr) {
+// cond, for a Check's Value field, is that Check: a Value compared with a
+// playlist or song name is a name itself, whatever characters it holds.
+function DebounceValidateExpression (inputEl, targetId, conditionExpr, cond) {
 	var value = inputEl.value;
 	clearTimeout(expressionValidateTimers[targetId]);
 	if (!value) {
@@ -13475,7 +13479,11 @@ function DebounceValidateExpression (inputEl, targetId, conditionExpr) {
 		expressionValidateSeq[targetId] = seq;
 		$.ajax({
 			dataType: 'json',
-			url: 'api/variables?validateExpression=' + encodeURIComponent(value) + (conditionExpr ? '&conditionExpr=true' : ''),
+			url:
+				'api/variables?validateExpression=' +
+				encodeURIComponent(value) +
+				(conditionExpr ? '&conditionExpr=true' : '') +
+				(cond ? '&source=' + encodeURIComponent(cond.source) + '&name=' + encodeURIComponent(cond.name || '') : ''),
 			success: function (data) {
 				if (expressionValidateSeq[targetId] !== seq) {
 					return;
