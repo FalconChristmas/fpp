@@ -109,6 +109,7 @@ int VirtualDisplayOutput::Init(Json::Value config) {
                 val["autoCreated"] = true;
 
                 PixelOverlayManager::INSTANCE.addModel(val);
+                OverlayModelsChanged();
                 modelCreated = true;
             } else {
                 LogErr(VB_CHANNELOUT, "Empty Pixel Overlay Model name\n");

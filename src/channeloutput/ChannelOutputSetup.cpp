@@ -598,6 +598,10 @@ static bool ReloadChannelOutputsForFile(const std::string& cfgFile) {
 
 static void LoadOutputProcessors() {
     std::string opfilename = FPP_DIR_CONFIG("/outputprocessors.json");
+    for (auto& warning : outputLoadWarnings[opfilename]) {
+        WarningHolder::RemoveWarning(26, warning);
+    }
+    outputLoadWarnings.erase(opfilename);
     Json::Value newRoot;
     if (FileExists(opfilename) && !LoadJsonFromFile(opfilename, newRoot, JsonRoot::Object)) {
         // probably caught part way through being written; one retry, as for the
@@ -606,6 +610,12 @@ static void LoadOutputProcessors() {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         if (!LoadJsonFromFile(opfilename, newRoot, JsonRoot::Object)) {
             LogErr(VB_CHANNELOUT, "Could not parse %s, keeping the current output processors\n", opfilename.c_str());
+            std::string warning = "Could not parse " + opfilename + ". Some output processors may not work.";
+            WarningHolder::AddWarning(26, warning);
+            outputLoadWarnings[opfilename].insert(warning);
+            // At startup the outputs left their ranges for here; without them
+            // almost nothing is sent
+            ComputeOutputRanges();
             return;
         }
     }

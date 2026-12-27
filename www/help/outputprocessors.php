@@ -14,7 +14,7 @@
 </ul>
 
 <h4>Processors on a model</h4>
-<p>With a <b>Model</b> selected, the start channel counts from the model's first channel, and the processor stays inside the model: a <b>Channel Count</b> or <b>Nodes</b> that is too large is cut at the model's end. A <b>Reorder Colors</b> node takes 3 channels and a <b>Three to Four</b> node takes 4, so a model needs 4 channels per node for Three to Four. For <b>Channel Remaps</b> this goes for the <b>Source</b> only: the <b>Destination</b> is a channel of the whole show, and <b>Loops</b> repeat from there.</p>
+<p>With a <b>Model</b> selected, the start channel counts from the model's first channel, and the processor stays inside the model: a <b>Channel Count</b> or <b>Nodes</b> that is too large is cut at the model's end. A <b>Reorder Colors</b> node takes 3 channels and a <b>Three to Four</b> node takes 4, so a model needs 4 channels per node for Three to Four. For <b>Channel Remaps</b> this goes for the <b>Source</b> only: the <b>Destination</b> is a channel of the whole show, and <b>Loops</b> repeat from there. To work past the model's end, set <b>Model</b> to <b>&lt;Use Start Channel&gt;</b> and enter the channel of the whole show.</p>
 <p>A sub model, an xLights group or a framebuffer can be picked but has no channels of its own. The processor then does nothing, and a warning says so.</p>
 
 <h4>Processor types</h4>

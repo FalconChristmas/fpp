@@ -485,6 +485,7 @@ void PixelOverlayManager::reloadModels() {
 
     std::vector<std::shared_ptr<PixelOverlayModel>> retired;
     std::vector<Json::Value> toAdd;
+    bool anyChange = false;
     {
         std::unique_lock<std::recursive_mutex> lock(modelsLock);
         std::vector<std::string> changed;
@@ -512,8 +513,8 @@ void PixelOverlayManager::reloadModels() {
             loadSubModelIndex();
         }
 
-        bool anyChange = s_fileDefinitions != newDefinitions ||
-                         (hadIndex && oldSubModels != subModelConfigs);
+        anyChange = s_fileDefinitions != newDefinitions ||
+                    (hadIndex && oldSubModels != subModelConfigs);
         if (anyChange) {
             for (auto& m : models) {
                 if (m.second.model && !m.second.model->isAutoCreated() &&
@@ -552,7 +553,9 @@ void PixelOverlayManager::reloadModels() {
             LogErr(VB_CHANNELOUT, "model-overlays.json: skipping a model: %s\n", e.what());
         }
     }
-    if (!retired.empty() || !toAdd.empty()) {
+    // anyChange: an xLights submodel or group is only built when it is used, so
+    // a new one is in neither list.
+    if (anyChange || !toAdd.empty()) {
         OverlayModelsChanged();
     }
 }
