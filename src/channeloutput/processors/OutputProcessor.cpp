@@ -135,11 +135,14 @@ static bool hasOwnChannels(const PixelOverlayModel& m) {
 }
 
 // The start channel and channel count of each model loadFromJSON() looked up,
-// 0 and 0 for one it could not use.
+// 0 and 0 for one without channels of its own, -1 and -1 for a missing one.
 static std::map<std::string, std::pair<int, int>> modelChannelsUsed;
 
 static std::pair<int, int> modelChannels(const PixelOverlayModel* m) {
-    return m && hasOwnChannels(*m) ? std::pair<int, int>(m->getStartChannel(), m->getChannelCount()) : std::pair<int, int>(0, 0);
+    if (!m) {
+        return { -1, -1 };
+    }
+    return hasOwnChannels(*m) ? std::pair<int, int>(m->getStartChannel(), m->getChannelCount()) : std::pair<int, int>(0, 0);
 }
 
 bool OutputProcessors::modelsChanged() const {
