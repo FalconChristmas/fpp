@@ -170,13 +170,12 @@ public:
     virtual void setData(const uint8_t* data); // full pixel data, width*height*bytesPerPixel
     virtual void setData(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st = PixelOverlayState(PixelOverlayState::Enabled));
 
-    // For a submodel drawing into this, its parent: as setData() for the
-    // region, but a pixel the submodel lets go of (black in a transparent
-    // state) gets back what was under it. under and drawn belong to the
-    // submodel and carry that from one call to the next: what the region held
-    // without the submodel, and with it. Empty before the first call.
-    void setChildData(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st,
-                      std::vector<uint8_t>& under, std::vector<uint8_t>& drawn);
+    // Draws submodel child, whose top left corner is at (xOffset, yOffset),
+    // into this, its parent. The rectangle, which has to lie inside this model,
+    // is rebuilt from this model's own picture and all active submodels there,
+    // so a pixel that a transparent one lets go of shows what is under it.
+    // The one drawn last is on top.
+    void drawSubmodel(const PixelOverlayModel* child, int xOffset, int yOffset, const PixelOverlayState& st);
 
     // Blit externally supplied pixel data onto the model. src is srcW*srcH
     // pixels of srcBpp bytes each (1 = greyscale, 3 = RGB, 4 = RGBW); it is
@@ -259,6 +258,12 @@ protected:
     void markInvalid(const std::string& why);
 
     void setValue(uint8_t v, int startChannel = -1, int endChannel = -1);
+
+    // For drawSubmodel(): this model is about to draw every pixel of its own
+    // picture.  Without the call only the pixels that change are noticed.
+    void ownPictureRedrawn();
+    // For drawSubmodel(): this model is no longer a submodel of any other.
+    void leaveLayers();
     bool flushChildren(uint8_t* dst);
 
     // The 0-based ABSOLUTE output channel a channelData offset ends up on, or

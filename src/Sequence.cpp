@@ -1031,10 +1031,8 @@ void Sequence::ProcessSequenceData(int ms) {
         if (m_lastFrameData) {
             m_lastFrameData->readFrame((uint8_t*)m_seqData, FPPD_MAX_CHANNELS);
         } else {
-            // No frame of a sequence is up, so a pristine copy is dark.  With
-            // nothing playing ReadSequenceData() has already blanked the data;
-            // during a playlist entry without a sequence it doesn't, and what
-            // an overlay drew last stayed lit after it was turned off.
+            // No frame is up, as in a playlist's pause: start from dark, or
+            // what an overlay turned off drew last stays lit.
             auto ranges = GetOutputRangesSnapshot();
             for (auto& a : *ranges) {
                 memset(&m_seqData[a.first], 0, a.second);
