@@ -759,11 +759,20 @@ const ScheduleEntry::YearDates& ScheduleEntry::DatesForYear(int year) {
         // Those are a month and day only.  Add the offset here again, to the
         // holiday's own day, to know the year too.
         auto dayOf = [this, year](const std::string& date, int offsetDays, int resolved) {
-            int md = (offsetDays != 0) ? DateStrToInt(CheckHoliday(date, year).c_str()) : resolved;
+            int md = (offsetDays != 0) ? DateStrToInt(CheckHoliday(date, year).c_str()) : 0;
+            if (md == 0) {
+                // No offset, or the holiday has just been deleted
+                md = resolved;
+                offsetDays = 0;
+            }
             return DaysFromCivil(year, md / 100 % 100, md % 100) + offsetDays;
         };
         dates.startDay = dayOf(startDateStr, HolidayOffset(startDateStr, startDateOffset), dates.sDate);
         dates.endDay = dayOf(endDateStr, HolidayOffset(endDateStr, endDateOffset), dates.eDate);
+        if ((HolidayOffset(endDateStr, endDateOffset) == 0) && (dates.eDate % 10000 == 229)) {
+            // February 29 as the last date is the end of February in any year
+            dates.endDay = DaysFromCivil(year, 3, 1) - 1;
+        }
     }
     return dates;
 }
@@ -793,15 +802,35 @@ bool ScheduleEntry::DateRangeIncludes(time_t when) {
         return DateInRange(when, dates.sDate, dates.eDate);
     }
 
-    // The last time up to 'day' that the start or end date came round
+    // The last time up to 'day', and the first time from it on, that the start
+    // or end date comes round
     auto lastUpTo = [this](long day, int offsetDays, long YearDates::*which) {
         int y, m, d;
         CivilFromDays(day - offsetDays, y, m, d);
         long found = DatesForYear(y).*which;
         return (found <= day) ? found : DatesForYear(y - 1).*which;
     };
+    auto firstFrom = [this](long day, int offsetDays, long YearDates::*which) {
+        int y, m, d;
+        CivilFromDays(day - offsetDays, y, m, d);
+        long found = DatesForYear(y).*which;
+        return (found >= day) ? found : DatesForYear(y + 1).*which;
+    };
     const long today = DaysFromCivil(year, local.tm_mon + 1, local.tm_mday);
-    return lastUpTo(today, startOffset, &YearDates::startDay) > lastUpTo(today - 1, endOffset, &YearDates::endDay);
+    const long started = lastUpTo(today, startOffset, &YearDates::startDay);
+    const long ended = lastUpTo(today - 1, endOffset, &YearDates::endDay);
+    const bool running = started > ended;
+
+    // The Islamic year is 11 days shorter, so now and then Ramadan or Eid al-Fitr
+    // comes twice in a year and the table has only the first.  With one missing
+    // the range would go on, or stay away, for more than a year: go by this
+    // year's month and day then.  (Two Easters can be 385 days apart.)
+    const long gap = running ? firstFrom(today, endOffset, &YearDates::endDay) - started
+                             : firstFrom(today + 1, startOffset, &YearDates::startDay) - ended;
+    if (gap > (running ? 366 : 385)) {
+        return DateInRange(when, dates.sDate, dates.eDate);
+    }
+    return running;
 }
 
 int ScheduleEntry::DayIndexToMask(int dayIndex) {
