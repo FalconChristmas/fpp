@@ -239,7 +239,8 @@ char* ProcessCommand(char* command, char* response) {
             // would otherwise never call SetSetting() at all. saveptr points
             // at the start of the value here, and the value is all the rest:
             // it can hold commas itself (MultiSyncRemotes is a list), so only
-            // the one comma the web API ends the command with comes off.
+            // the one comma the web API ends the command with comes off. (The
+            // PipeWire pages leave it out; none of their values ends in one.)
             // With no comma after the name ("SetSetting,foo") glibc leaves
             // saveptr at the terminating NUL but BSD/macOS strtok_r sets it to
             // NULL, so treat a NULL saveptr as an empty value.
