@@ -11796,7 +11796,7 @@ var CONDITION_SOURCE_HELP = {
 		'<li>Plain lookup: Name = "myCounter", Is = equal to, Value = "5"</li>' +
 		'<li>Formula: Name = "myCounter * 2", Is = greater than, Value = "10"</li>' +
 		'<li>MQTT variable: Name = "mqtt-homeassistant/sensor/outside_temperature/state", Is = equal to, Value = "20"</li>' +
-		'<li>Playlist, sequence or song name: Name = "fpp_current_song", Is = equal to, Value = "Artist - Title.mp3". The Value is the name as it is; start it with "=" for a formula.</li>' +
+		'<li>Playlist, sequence or song name: Name = "fpp_current_song", Is = equal to, Value = "Artist - Title.mp3". The Value is the name as it is, dashes and brackets included. To compare with a variable, use its exact name alone, or %%name%% within text.</li>' +
 		'</ul>' +
 		'Tip: every dedicated Source below (Time, Day, Player Status, etc.) is really just a shortcut for one of the read-only fpp_ variables on the Variables page - anything not listed as its own Source (fpp_volume, fpp_warning_count, and more) is still reachable this way, by name.',
 	Time: 'Compares the current wall-clock time (HH:MM, 24 hour). Example: Is = greater than, Value = "18:00" (after 6pm). Is = between, Value = "22:00,02:00" runs past midnight.',
@@ -11811,8 +11811,8 @@ var CONDITION_SOURCE_HELP = {
 	Sun: 'Compares today’s sunrise or sunset time (HH:MM), based on FPP’s configured location - pick Sunrise or Sunset below. Example: Sunset, Is = greater than, Value = "20:30".',
 	'Player Status': 'Compares the player’s current status (as text). Example: Is = equal to, Value = "playing".',
 	'Is Playing': 'Compares whether a playlist is currently playing ("1") or not ("0"). Example: Is = equal to, Value = "1".',
-	'Current Playlist': 'Compares the name of the currently loaded playlist (empty if none). Example: Is = equal to, Value = "Halloween Show". The Value is the name as it is, dashes and brackets included; start it with "=" for a formula.',
-	'Current Song': 'Compares the filename of the currently playing media (empty if none). Example: Is = contains, Value = "Jingle". The Value is the name as it is, dashes and brackets included; start it with "=" for a formula.'
+	'Current Playlist': 'Compares the name of the currently loaded playlist (empty if none). Example: Is = equal to, Value = "Halloween Show". The Value is the name as it is, dashes and brackets included. To compare with a variable, use its exact name alone, or %%name%% within text.',
+	'Current Song': 'Compares the filename of the currently playing media (empty if none). Example: Is = contains, Value = "Jingle". The Value is the name as it is, dashes and brackets included. To compare with a variable, use its exact name alone, or %%name%% within text.'
 };
 
 // Suggests real, currently-known names for the Name field via a <datalist>,
@@ -11823,6 +11823,7 @@ var CONDITION_SOURCE_HELP = {
 // row render, and RenderConditionFields() re-renders on every source-dropdown
 // change.
 var CONDITION_NAME_OPTIONS_CACHE = {};
+var conditionVariableNamesRequest = null; // while one is under way, for all who ask meanwhile
 function FetchConditionNameOptions (source, callback) {
 	if (CONDITION_NAME_OPTIONS_CACHE[source]) {
 		callback(CONDITION_NAME_OPTIONS_CACHE[source]);
@@ -11852,21 +11853,26 @@ function FetchConditionNameOptions (source, callback) {
 		// alphabetically. Browsers show <datalist> suggestions in source
 		// order when filtering by what's typed so far (verified in Chrome/
 		// Firefox), so this grouping survives into what the user sees.
-		$.when(
-			$.ajax({ url: 'api/variables', dataType: 'json' }),
-			$.ajax({ url: 'api/variables?fpp=true', dataType: 'json' }),
-			$.ajax({ url: 'api/variables?mqtt=true', dataType: 'json' })
-		)
-			.done(function (r1, r2, r3) {
-				var names = Object.keys(r1[0] || {}).sort()
-					.concat(Object.keys(r2[0] || {}).sort())
-					.concat(Object.keys(r3[0] || {}).sort());
-				CONDITION_NAME_OPTIONS_CACHE[source] = names;
-				callback(names);
-			})
-			.fail(function () {
-				done([]);
-			});
+		if (!conditionVariableNamesRequest) {
+			conditionVariableNamesRequest = $.when(
+				$.ajax({ url: 'api/variables', dataType: 'json' }),
+				$.ajax({ url: 'api/variables?fpp=true', dataType: 'json' }),
+				$.ajax({ url: 'api/variables?mqtt=true', dataType: 'json' })
+			)
+				.then(function (r1, r2, r3) {
+					var names = Object.keys(r1[0] || {}).sort()
+						.concat(Object.keys(r2[0] || {}).sort())
+						.concat(Object.keys(r3[0] || {}).sort());
+					CONDITION_NAME_OPTIONS_CACHE[source] = names;
+					return names;
+				})
+				.always(function () {
+					conditionVariableNamesRequest = null;
+				});
+		}
+		conditionVariableNamesRequest.done(callback).fail(function () {
+			callback([]); // not kept: fppd may only be restarting
+		});
 		return;
 	}
 	if (source === 'GPIO Pin') {
@@ -12738,10 +12744,6 @@ function RenderConditionFields ($container, cond, onChange) {
 		if (text.indexOf('=') === 0 || text.indexOf('%%') !== -1 || text.indexOf('==') !== -1) {
 			return null; // already using explicit syntax
 		}
-		// Mirrors Condition.cpp's LooksLikeFormula(): strip every known
-		// variable name out as a substring (longest-first), then check
-		// what's left for a math/comparison operator character.
-		var remaining = text;
 		var sortedNames = knownNames.slice().sort(function (a, b) {
 			return b.length - a.length;
 		});
@@ -12752,7 +12754,9 @@ function RenderConditionFields ($container, cond, onChange) {
 						return false;
 					}
 					for (var at = text.indexOf(n); at !== -1; at = text.indexOf(n, at + 1)) {
-						if (!/\w/.test(text.charAt(at - 1) + text.charAt(at + n.length))) {
+						var next = text.charAt(at + n.length);
+						// "mqtt-house/door" is another topic than "mqtt-house".
+						if (!/\w/.test(text.charAt(at - 1) + next) && !(next === '/' && n.indexOf('mqtt-') === 0)) {
 							return true;
 						}
 					}
@@ -12760,6 +12764,10 @@ function RenderConditionFields ($container, cond, onChange) {
 				}) || null
 			);
 		}
+		// Mirrors Condition.cpp's LooksLikeFormula(): strip every known
+		// variable name out as a substring (longest-first), then check
+		// what's left for a math/comparison operator character.
+		var remaining = text;
 		for (var i = 0; i < sortedNames.length; i++) {
 			var n = sortedNames[i];
 			if (!n) {
@@ -12802,17 +12810,14 @@ function RenderConditionFields ($container, cond, onChange) {
 			)
 			.show();
 	}
-	RefreshConditionWarning();
+	// The hint goes by the names there are: at once, or when they have come in.
+	FetchConditionNameOptions('Variable', RefreshConditionWarning);
 	$container.append($warning);
-	if (!CONDITION_NAME_OPTIONS_CACHE['Variable']) {
-		// The hint goes by the names there are, which come in later.
-		FetchConditionNameOptions('Variable', RefreshConditionWarning);
-	}
 
 	var innerOnChange = onChange;
 	onChange = function () {
 		RefreshConditionPreview();
-		RefreshConditionWarning();
+		FetchConditionNameOptions('Variable', RefreshConditionWarning);
 		innerOnChange();
 	};
 
@@ -13182,6 +13187,9 @@ function RenderSharedExpressionValueHelper ($container, nameInp, valInp, nameFie
 			$.each(names, function (i, n) {
 				$datalist.append("<option value='" + EscapeHtml(n) + "'>");
 			});
+			if (!names.length) {
+				$datalist.remove(); // the next field tries again
+			}
 		});
 	}
 
@@ -13624,6 +13632,9 @@ function PopulateExpressionVarHelpers () {
 			$.each(names, function (i, n) {
 				$datalist.append("<option value='" + EscapeHtml(n) + "'>");
 			});
+			if (!names.length) {
+				$datalist.remove(); // the next field tries again
+			}
 		});
 	}
 	$helpers.each(function () {
