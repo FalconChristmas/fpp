@@ -489,6 +489,7 @@ int Playlist::Load(Json::Value& config) {
     std::vector<int> leadInRows;
     std::vector<int> mainRows;
     std::vector<int> leadOutRows;
+    bool randomSingle = false;
 
     try {
         if (config.isMember("name"))
@@ -520,7 +521,7 @@ int Playlist::Load(Json::Value& config) {
         // the pick: the lead-in used to load first and take the single slot, so
         // a playlist with a lead-in always "randomly" played its first lead-in
         // item.
-        bool randomSingle = (m_loadStartPos == -2) && (m_loadEndPos == 0);
+        randomSingle = (m_loadStartPos == -2) && (m_loadEndPos == 0);
 
         if (!randomSingle && config.isMember("leadIn") && config["leadIn"].size()) {
             LogDebug(VB_PLAYLIST, "Loading LeadIn:\n");
@@ -634,6 +635,11 @@ int Playlist::Load(Json::Value& config) {
         a->SetPositionInPlaylist(curPos);
         ++curPos;
     }
+
+    // Given an end item, only the items up to it were loaded: stop at the last
+    // entry.  Not at the item's own number, as a sub-playlist is one item but
+    // several entries.  One random item is one entry, also of a sub-playlist.
+    m_stopAtPos = (m_loadEndPos < 0) ? -1 : (randomSingle ? 0 : curPos - 1);
 
     m_sectionPosition = 0;
     m_currentSection = nullptr;
@@ -2613,10 +2619,7 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
     Load(filename);
 
     if (tmpStartPos >= 0) {
-        // Load() would have trimmed our internal copy of the playlist, so adjust our values
-        if (tmpEndPos >= 0)
-            tmpEndPos -= tmpStartPos;
-
+        // Load() would have trimmed our internal copy of the playlist, so adjust our value
         tmpStartPos = 0;
     }
 
@@ -2648,8 +2651,6 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
 
     if (repeat >= 0)
         SetRepeat(repeat);
-
-    m_stopAtPos = tmpEndPos;
 
     // Deliberately not setting m_status here. Start() tells a fresh start from
     // a restart by reading m_status before it flips to PLAYING, and it sets
