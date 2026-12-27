@@ -1878,13 +1878,30 @@ public:
         uint32_t frameInBlock = frame - blockStart;
         if (frameInBlock >= m_curFrameInBlock) {
             m_outBuffer.size = frameEnd;
-            size_t zr = ZSTD_decompressStream(m_dctx, &m_outBuffer, &m_inBuffer);
-            if (ZSTD_isError(zr)) {
+            size_t zr = 0;
+            // One call stops at the end of a zstd frame, and a block can hold
+            // several, so go on until this frame is out or the input runs out.
+            while (m_outBuffer.pos < frameEnd) {
+                size_t outPos = m_outBuffer.pos;
+                size_t inPos = m_inBuffer.pos;
+                zr = ZSTD_decompressStream(m_dctx, &m_outBuffer, &m_inBuffer);
+                if (ZSTD_isError(zr) || (m_outBuffer.pos == outPos && m_inBuffer.pos == inPos)) {
+                    break;
+                }
+            }
+            if (ZSTD_isError(zr) || m_outBuffer.pos < frameEnd) {
                 // The stream is unusable after an error (zstd.h), so don't feed
                 // it again: blank the rest of the block and treat every frame
                 // in it as decoded.  The next block re-initializes the stream.
-                LogErr(VB_SEQUENCE, "Corrupt compressed data in sequence block %d at frame %d: %s\n",
-                       (int)m_curBlock, (int)frame, ZSTD_getErrorName(zr));
+                // The same goes for a block whose data runs out early (a cut
+                // file): the buffer still holds the block before.
+                if (ZSTD_isError(zr)) {
+                    LogErr(VB_SEQUENCE, "Corrupt compressed data in sequence block %d at frame %d: %s\n",
+                           (int)m_curBlock, (int)frame, ZSTD_getErrorName(zr));
+                } else {
+                    LogErr(VB_SEQUENCE, "The compressed data of sequence block %d ends early, at frame %d\n",
+                           (int)m_curBlock, (int)frame);
+                }
                 uint64_t blockBytes = (uint64_t)m_framesPerBlock * m_file->getChannelCount();
                 if (m_outBuffer.pos < blockBytes) {
                     memset((uint8_t*)m_outBuffer.dst + m_outBuffer.pos, 0, blockBytes - m_outBuffer.pos);
@@ -2123,7 +2140,21 @@ public:
             m_stream->avail_out = m_outBufferSize;
 
             if (m_outBuffer != nullptr) {
-                inflate(m_stream, Z_SYNC_FLUSH);
+                int zr = inflate(m_stream, Z_SYNC_FLUSH);
+                uint64_t got = m_stream->next_out - m_outBuffer;
+                if (got < m_outBufferSize) {
+                    // Corrupt or cut short: what wasn't decoded is dark, not
+                    // whatever malloc returned.
+                    int badFrame = blockStart + got / m_file->getChannelCount();
+                    if (zr == Z_OK || zr == Z_BUF_ERROR || zr == Z_STREAM_END) {
+                        LogErr(VB_SEQUENCE, "The compressed data of sequence block %d ends early, at frame %d\n",
+                               (int)m_curBlock, badFrame);
+                    } else {
+                        LogErr(VB_SEQUENCE, "Corrupt compressed data in sequence block %d at frame %d: %s\n",
+                               (int)m_curBlock, badFrame, m_stream->msg ? m_stream->msg : zError(zr));
+                    }
+                    memset(m_outBuffer + got, 0, m_outBufferSize - got);
+                }
             }
             inflateEnd(m_stream);
             free(m_stream);
