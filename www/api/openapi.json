@@ -10549,6 +10549,15 @@
             "description": "If \"true\" alongside validateExpression, classify it the way the If"
           },
           {
+            "name": "comparator",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With conditionExpr, for a Check's Value field: that Check's comparator. The two limits of a \"between\" are checked one by one."
+          },
+          {
             "name": "fpp",
             "in": "query",
             "required": false,
