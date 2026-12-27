@@ -5792,7 +5792,7 @@ function GenerateBackupViaAPI($backup_comment = "Created via API", $trigger_sour
     $data = $backup_comment;
 
     if (!is_null($trigger_source)) {
-        $data = json_encode(array('backup_comment' => $backup_comment, 'trigger_source' => $trigger_source));
+        $data = json_encode(array('backup_comment' => $backup_comment, 'trigger_source' => $trigger_source), JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     //https://stackoverflow.com/questions/5647461/how-do-i-send-a-post-request-with-php
