@@ -772,6 +772,9 @@ bool PlaylistEntryMedia::IsPaused() {
     return m_pausedTime >= 0;
 }
 void PlaylistEntryMedia::Resume() {
+    Resume(m_pausedTime > 0);
+}
+void PlaylistEntryMedia::Resume(bool pastOffset) {
     if (m_pausedTime >= 0) {
         // Captured before the block below clears m_pausedTime, and used to put
         // the companions back at the same offset as this entry's own media.
@@ -804,11 +807,23 @@ void PlaylistEntryMedia::Resume() {
             return;
         }
 
-        if (multiSync->isMultiSyncEnabled())
+        // A positive media offset is taken off the position the media reports
+        // (MediaOutputBase::setMediaElapsed()), and so off m_pausedTime: the
+        // media itself was that much further.  Paused before the offset had
+        // passed, it starts over, and Process() waits for the offset again.
+        int offsetMS = m_mediaOutput->getMediaOffsetMS();
+        bool startOver = offsetMS > 0 && !pastOffset;
+        if (offsetMS > 0) {
+            resumeMS = startOver ? 0 : resumeMS + offsetMS;
+        }
+        if (multiSync->isMultiSyncEnabled() && !startOver)
             multiSync->SendMediaSyncStartPacket(m_mediaFilename);
-        m_syncStartSent = true; // sent just above, offset or not
+        m_syncStartSent = !startOver; // else sent by Process()
+        if (startOver) {
+            m_startTime = GetMonotonicTimeMS();
+        }
 
-        if (!m_mediaOutput->Start(m_pausedTime)) {
+        if (!m_mediaOutput->Start(resumeMS)) {
             LogErr(VB_MEDIAOUT, "Could not start media %s\n", m_mediaOutput->m_mediaFilename.c_str());
             WarningHolder::AddWarningTimeout(60, 30, "Could not start media " + m_mediaOutput->m_mediaFilename);
             failed = m_mediaOutput;

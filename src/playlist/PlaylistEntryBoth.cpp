@@ -365,7 +365,14 @@ bool PlaylistEntryBoth::IsPaused() {
 }
 void PlaylistEntryBoth::Resume() {
     std::unique_lock<std::recursive_mutex> seqLock(m_mutex);
+    // Paused before the sequence had started, held for the media offset or
+    // until the media is audible: Process() starts it, as it would have.
+    bool started = m_sequenceEntry->IsStarted();
     if (m_mediaEntry)
-        m_mediaEntry->Resume();
-    m_sequenceEntry->Resume();
+        m_mediaEntry->Resume(started);
+    if (started) {
+        m_sequenceEntry->Resume();
+    } else {
+        m_holdStartMS = GetMonotonicTimeMS();
+    }
 }
