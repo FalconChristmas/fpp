@@ -5098,70 +5098,111 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
                TruncateForLog(cmd).c_str(), (int)args.size());
         return;
     }
+    // Who gets it: the host the packet names ("" for every one), and where it
+    // is sent ("" for the usual sync destinations).
+    std::vector<std::pair<std::string, std::string>> targets;
+    bool runHere = false;
+    if (host == "") {
+        targets.emplace_back("", "");
+        // Run it here directly: multicast and unicast don't loop back, and the
+        // broadcast copies that do are dropped as our own (IsOwnEcho).
+        runHere = true;
+    } else {
+        // Each named host gets a packet of its own, sent straight to it: the
+        // usual destinations need not include it (a player, or one added by
+        // hand).  It names that host alone, so nothing else runs it, and a
+        // system named twice, by name and by address, is sent it once.
+        std::set<std::string> addresses;
+        for (auto& name : split(host, ',')) {
+            TrimWhiteSpace(name);
+            if (name.empty()) {
+                continue;
+            }
+            std::map<std::string, std::string> known; // by system
+            {
+                // This can run on API/command threads, so neither list of
+                // systems may be read without m_systemsLock.
+                std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
+                if (MyHostMatches(name, m_hostname, m_localSystems)) {
+                    runHere = true;
+                    continue;
+                }
+                for (auto& sys : m_remoteSystems) {
+                    if (sys.hostname == name && sys.address.find(':') == std::string::npos) {
+                        std::string& address = known[sys.uuid.empty() ? sys.address : sys.uuid];
+                        if (address.empty() || IsIPv4LinkLocal(address)) {
+                            address = sys.address;
+                        }
+                    }
+                }
+            }
+            if (known.empty()) {
+                std::string address = name;
+                if (GetIPForHost(address)) {
+                    known[name] = address;
+                } else {
+                    // Broadcast or multicast may still reach it.
+                    LogWarn(VB_SYNC, "Could not look up the address of %s to send it a command\n", name.c_str());
+                    targets.emplace_back(name, "");
+                }
+            }
+            for (auto& k : known) {
+                if (addresses.insert(k.second).second) {
+                    targets.emplace_back(name, k.second);
+                }
+            }
+        }
+    }
+
     // Payload: arg count, then host, cmd and each arg NUL-terminated.  Sized
     // up front so a command too large for one packet is refused as a whole
     // rather than sent truncated (or dropped by every receiver) while this
     // host runs it in full.
-    size_t payloadLen = 1 + host.length() + 1 + cmd.length() + 1;
+    size_t longestName = 0;
+    for (auto& t : targets) {
+        longestName = std::max(longestName, t.first.length());
+    }
+    size_t payloadLen = 1 + longestName + 1 + cmd.length() + 1;
     for (auto& a : args) {
         payloadLen += a.length() + 1;
     }
-    const bool fits = payloadLen <= MAX_MS_PAYLOAD;
+    if (!targets.empty() && payloadLen > MAX_MS_PAYLOAD) {
+        LogErr(VB_SYNC, "ERROR: FPP Command \"%s\" (%d bytes) is too large for a MultiSync packet, not sent%s\n",
+               TruncateForLog(cmd).c_str(), (int)payloadLen, runHere ? " or run" : "");
+        return;
+    }
 
-    char outBuf[2048];
-    static_assert(sizeof(ControlPkt) + MAX_MS_PAYLOAD <= sizeof(outBuf), "outBuf must hold the largest packet");
-    bzero(outBuf, sizeof(outBuf));
+    for (auto& t : targets) {
+        char outBuf[2048];
+        static_assert(sizeof(ControlPkt) + MAX_MS_PAYLOAD <= sizeof(outBuf), "outBuf must hold the largest packet");
+        bzero(outBuf, sizeof(outBuf));
 
-    ControlPkt* cpkt = (ControlPkt*)outBuf;
-    InitControlPacket(cpkt);
-    cpkt->pktType = CTRL_PKT_FPPCOMMAND;
+        ControlPkt* cpkt = (ControlPkt*)outBuf;
+        InitControlPacket(cpkt);
+        cpkt->pktType = CTRL_PKT_FPPCOMMAND;
 
-    int pos = sizeof(ControlPkt);
-    if (fits) {
+        int pos = sizeof(ControlPkt);
         auto appendField = [&](const std::string& v) {
             memcpy(&outBuf[pos], v.c_str(), v.length() + 1);
             pos += v.length() + 1;
         };
         outBuf[pos++] = (unsigned char)args.size();
-        appendField(host);
+        appendField(t.first);
         appendField(cmd);
         for (auto& a : args) {
             appendField(a);
         }
-    }
-    cpkt->extraDataLen = pos - sizeof(ControlPkt);
+        cpkt->extraDataLen = pos - sizeof(ControlPkt);
 
-    // SendFPPCommandPacket can run on API/command threads, so m_localSystems
-    // must not be read without m_systemsLock; take a snapshot for both
-    // MyHostMatches() calls below rather than locking per-call.
-    std::vector<MultiSyncSystem> localSystems;
-    {
-        std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
-        localSystems = m_localSystems;
-    }
-
-    if (host != "" && host.find(",") == std::string::npos) {
-        if (MyHostMatches(host, m_hostname, localSystems)) {
-            // only targetting myself, just run and don't send the packet
-            LogDebug(VB_COMMAND, "Command \"%s\" self-targeted, running locally without sending\n", cmd.c_str());
-            CommandManager::INSTANCE.run(cmd, args);
-        } else if (!fits) {
-            LogErr(VB_SYNC, "ERROR: FPP Command \"%s\" (%d bytes) is too large for a MultiSync packet, not sent\n",
-                   TruncateForLog(cmd).c_str(), (int)payloadLen);
+        if (t.second.empty()) {
+            SendControlPacket(outBuf, pos);
         } else {
-            SendUnicastPacket(host, outBuf, pos);
+            SendUnicastPacket(t.second, outBuf, pos);
         }
-    } else if (!fits) {
-        LogErr(VB_SYNC, "ERROR: FPP Command \"%s\" (%d bytes) is too large for a MultiSync packet, not sent or run\n",
-               TruncateForLog(cmd).c_str(), (int)payloadLen);
-    } else {
-        SendControlPacket(outBuf, pos);
-        // Run it here directly: multicast and unicast don't loop back, and the
-        // broadcast copies that do are dropped as our own (IsOwnEcho).
-        if (host == "" || MyHostMatches(host, m_hostname, localSystems)) {
-            LogDebug(VB_COMMAND, "Command \"%s\" broadcast includes this host, running locally too\n", cmd.c_str());
-            CommandManager::INSTANCE.run(cmd, args);
-        }
+    }
+    if (runHere) {
+        LogDebug(VB_COMMAND, "Command \"%s\" is for this host too, running locally\n", cmd.c_str());
+        CommandManager::INSTANCE.run(cmd, args);
     }
 }
 
