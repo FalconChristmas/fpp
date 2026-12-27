@@ -4283,7 +4283,8 @@ function pw_store_routing_preset($configFile, $preset)
 // Changes that require a PipeWire restart (topology changes):
 //   - Adding / removing output group targets
 //   - Enabling / disabling EQ
-//   - Changing number of EQ bands
+//   - Changing number of EQ bands, or a band's type
+//   - Unmuting a path that was muted at the last apply: it has no stream
 //
 // Body: { "name": "Christmas Show" }
 function LiveApplyRoutingPreset()
@@ -4332,10 +4333,12 @@ function LiveApplyRoutingPreset()
 
     // Build output group lookup: id → node name
     $ogNodeNames = array();
+    $ogEnabled = array();
     foreach ($outputGroups as $og) {
         $ogId = intval($og['id']);
         $ogName = isset($og['name']) ? $og['name'] : 'Group';
         $ogNodeNames[$ogId] = "fpp_group_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($ogName));
+        $ogEnabled[$ogId] = !empty($og['enabled']);
     }
 
     // Get PipeWire dump once for all lookups
@@ -4344,6 +4347,11 @@ function LiveApplyRoutingPreset()
     $pwObjects = !empty($raw) ? json_decode($raw, true) : null;
     if (!is_array($pwObjects)) {
         $pwObjects = array();
+    }
+    $runningNodes = array();
+    foreach ($pwObjects as $obj) {
+        if (isset($obj['info']['props']['node.name']))
+            $runningNodes[$obj['info']['props']['node.name']] = true;
     }
 
     $topologyChanged = false;
@@ -4390,8 +4398,32 @@ function LiveApplyRoutingPreset()
         if ($curEqOn !== $preEqOn) {
             $topologyChanged = true;
         } elseif ($curEqOn && $preEqOn) {
-            if (count($currentEq['bands']) !== count($presetEq['bands'])) {
+            // The generator's names for the types: anything it doesn't know is peaking
+            $types = function ($eq) {
+                return array_map(function ($band) {
+                    $type = isset($band['type']) ? $band['type'] : '';
+                    return in_array($type, PW_EQ_BAND_TYPES, true) ? $type : 'bq_peaking';
+                }, array_values($eq['bands']));
+            };
+            if ($types($currentEq) !== $types($presetEq)) {
                 $topologyChanged = true;
+            }
+        }
+
+        // ── Check: a path the preset turns on that has no stream? ──
+        // One that was muted at the last apply was left out of the graph.  Only
+        // where an apply makes one, or each preset would restart PipeWire.
+        if (!empty($currentIg['enabled']) && !empty($currentIg['members'])) {
+            foreach ($presetOutputs as $ogId) {
+                $ogId = intval($ogId);
+                if (
+                    !empty($presetIg['routing'][strval($ogId)]['mute']) || empty($ogEnabled[$ogId])
+                    || !isset($runningNodes[$ogNodeNames[$ogId]])
+                )
+                    continue;
+                if (!pw_find_combine_streams($pwObjects, InputGroupRoutingNodeName($currentIg), $ogNodeNames[$ogId])) {
+                    $topologyChanged = true;
+                }
             }
         }
 
