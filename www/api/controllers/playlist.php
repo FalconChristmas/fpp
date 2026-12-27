@@ -574,6 +574,37 @@ function cleanMedialNamesInPlaylist(&$playlistObj, $section)
 }
 
 /**
+ * Lock a playlist file for a change to it: taken before reading what is there
+ * and held until the new version is written, so that no other request writes
+ * in between and has its change overwritten.  Waits for the lock.
+ *
+ * @param string $filename Path of the playlist file.
+ * @return resource|false Open file holding the lock, released by fclose();
+ *                        false if there is no such file yet.
+ */
+function LockPlaylistFile($filename)
+{
+    $lock = @fopen($filename, 'r');
+    if ($lock !== false) {
+        flock($lock, LOCK_EX);
+    }
+    return $lock;
+}
+
+/**
+ * Release a lock from LockPlaylistFile().
+ *
+ * @param resource|false $lock What LockPlaylistFile() returned.
+ * @return void
+ */
+function UnlockPlaylistFile($lock)
+{
+    if ($lock !== false) {
+        fclose($lock);
+    }
+}
+
+/**
  * Create playlist
  *
  * Insert a new playlist.
@@ -618,7 +649,9 @@ function playlist_insert()
 
     $json = json_encode($playlist/*, JSON_PRETTY_PRINT*/);
 
-    $f = file_put_contents($filename, $json, LOCK_EX);
+    $lock = LockPlaylistFile($filename);
+    $f = file_put_contents($filename, $json);
+    UnlockPlaylistFile($lock);
     if ($f != false) {
 
         //Trigger a JSON Configuration Backup
@@ -860,9 +893,11 @@ function playlist_update()
     cleanMedialNamesInPlaylist($playlist, "mainPlaylist");
     cleanMedialNamesInPlaylist($playlist, "leadOut");
 
+    $lock = LockPlaylistFile($filename);
+
     // Preserve duration values from existing playlist file ONLY if not provided by frontend
     if (file_exists($filename)) {
-        $existingJson = file_get_contents($filename, LOCK_SH);
+        $existingJson = file_get_contents($filename);
         $existingPlaylist = json_decode($existingJson, true);
         if (isset($existingPlaylist['playlistInfo'])) {
             if (!isset($playlist['playlistInfo'])) {
@@ -894,7 +929,8 @@ function playlist_update()
     updatePlaylistInfo($playlist);
 
     $json = json_encode($playlist, JSON_PRETTY_PRINT);
-    $f = file_put_contents($filename, $json, LOCK_EX);
+    $f = file_put_contents($filename, $json);
+    UnlockPlaylistFile($lock);
     if ($f != false) {
         //Trigger a JSON Configuration Backup
         GenerateBackupViaAPI('Playlist ' . $playlistName . ' was updated.');
@@ -982,7 +1018,8 @@ function PlaylistSectionInsertItem()
         return json(array('Status' => 'Error', 'Message' => 'Invalid playlist name.'));
     }
     if (file_exists($filename)) {
-        $json = file_get_contents($filename, LOCK_SH);
+        $lock = LockPlaylistFile($filename);
+        $json = file_get_contents($filename);
         $playlist = json_decode($json, true);
         if (!is_array($playlist)) {
             // a file cut short: leave what is there rather than replace it with this one item
@@ -1002,7 +1039,8 @@ function PlaylistSectionInsertItem()
 
         $json = json_encode($playlist, JSON_PRETTY_PRINT);
 
-        $f = file_put_contents($filename, $json, LOCK_EX);
+        $f = file_put_contents($filename, $json);
+        UnlockPlaylistFile($lock);
         if ($f != false) {
             $resp['Status'] = 'OK';
             $resp['Message'] = '';
