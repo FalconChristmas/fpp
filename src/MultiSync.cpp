@@ -3523,11 +3523,10 @@ void MultiSync::RetryUnresolvedRemotes() {
     }
 
     std::map<std::string, uint32_t> found;
+    bool running;
     {
         std::lock_guard<std::mutex> l(s_remoteLookups->lock);
-        if (s_remoteLookups->running) {
-            return;
-        }
+        running = s_remoteLookups->running;
         found.swap(s_remoteLookups->found);
     }
     if (s_unresolvedRemotes.empty()) {
@@ -3560,6 +3559,9 @@ void MultiSync::RetryUnresolvedRemotes() {
         }
         return;
     }
+    if (running) {
+        return;
+    }
 
     // Often, as a failed lookup is cached for 30 s and a new network address
     // empties that cache; in between this asks no name server.
@@ -3577,15 +3579,15 @@ void MultiSync::RetryUnresolvedRemotes() {
         // stalled when fppd stops must not hold it up.
         std::thread([state = s_remoteLookups, names = s_unresolvedRemotes]() {
             SetThreadName("FPP-SyncLookup");
-            std::map<std::string, uint32_t> found;
             for (auto& name : names) {
                 uint32_t address = 0;
                 if (ResolveHostToIPv4(name, address)) {
-                    found[name] = address;
+                    // Each at once: the next name may stall for seconds
+                    std::lock_guard<std::mutex> l(state->lock);
+                    state->found[name] = address;
                 }
             }
             std::lock_guard<std::mutex> l(state->lock);
-            state->found = std::move(found);
             state->running = false;
         }).detach();
     } catch (const std::system_error&) {
