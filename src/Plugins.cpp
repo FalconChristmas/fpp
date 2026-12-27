@@ -460,6 +460,29 @@ static void LoadPluginCommands(const std::string& dir) {
     }
 }
 
+// The "Could not load plugin" warnings that are up, by plugin directory. They
+// have no timeout, so this is how they come down: when the plugin loads, before
+// a new attempt (which raises its own if it fails too), and when the plugin is
+// unloaded for an uninstall. Stored as they were raised, since RemoveWarning()
+// matches on the text. Touched only where plugins are loaded and unloaded.
+static constexpr int PLUGIN_LOAD_WARNING_ID = 5;
+static std::map<std::string, std::set<std::string>> loadWarnings;
+
+static void addLoadWarning(const std::string& dirName, const std::string& warning) {
+    loadWarnings[dirName].insert(warning);
+    WarningHolder::AddWarning(PLUGIN_LOAD_WARNING_ID, warning);
+}
+static void clearLoadWarnings(const std::string& dirName) {
+    auto it = loadWarnings.find(dirName);
+    if (it == loadWarnings.end()) {
+        return;
+    }
+    for (const auto& w : it->second) {
+        WarningHolder::RemoveWarning(PLUGIN_LOAD_WARNING_ID, w);
+    }
+    loadWarnings.erase(it);
+}
+
 void PluginManager::init() {
 }
 void PluginManager::loadUserPlugins() {
@@ -658,6 +681,7 @@ FPPPlugins::Plugin* PluginManager::loadUserPlugin(const std::string& name, bool 
     // A plugin that has only commands, or whose last load failed after they were
     // registered, still has them listed: they are read afresh below.
     withdrawCommands(name);
+    clearLoadWarnings(name);
     // Covers the whole load, so it catches both the commands FPP registers from
     // the plugin's descriptions.json below and the ones a C++ plugin registers
     // from its own constructor, which runs inside loadSHLIBPlugin().
@@ -758,7 +782,7 @@ FPPPlugins::Plugin* PluginManager::loadUserPlugin(const std::string& name, bool 
             waitpid(pid, NULL, 0);
             LogErr(VB_PLUGIN, "Plugin %s: %s --list did not answer within %d seconds; not loading it\n",
                    name.c_str(), filename.c_str(), LIST_TIMEOUT_MS / 1000);
-            WarningHolder::AddWarning(5, "Could not load plugin " + name);
+            addLoadWarning(name, "Could not load plugin " + name);
             return nullptr;
         }
 
@@ -801,7 +825,7 @@ FPPPlugins::Plugin* PluginManager::loadUserPlugin(const std::string& name, bool 
                 }
                 auto* p = loadSHLIBPlugin(shlibName, name);
                 if (p == nullptr) {
-                    WarningHolder::AddWarning(5, "Could not load plugin " + name);
+                    addLoadWarning(name, "Could not load plugin " + name);
                 }
                 return p;
             }
@@ -865,7 +889,7 @@ FPPPlugins::Plugin* PluginManager::loadSHLIBPlugin(const std::string& shlibName,
     *(void**)(&fptr) = dlsym(handle, "createPlugin");
     if (fptr == nullptr) {
         LogErr(VB_PLUGIN, "Failed to find  createPlugin() function in shlib %s\n", shlibName.c_str());
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (missing createPlugin entry point)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (missing createPlugin entry point)");
         dlclose(handle);
         return nullptr;
     }
@@ -891,14 +915,14 @@ FPPPlugins::Plugin* PluginManager::loadSHLIBPlugin(const std::string& shlibName,
                             versionInfo.dli_fbase == pluginInfo.dli_fbase;
     if (!ownVersionSymbol) {
         LogErr(VB_PLUGIN, "Plugin %s was compiled against an older FPP API and is not compatible. Please update and rebuild the plugin.\n", shlibName.c_str());
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (built against an older FPP API - rebuild required)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (built against an older FPP API - rebuild required)");
         dlclose(handle);
         return nullptr;
     }
     int pluginVersion = vfptr();
     if (pluginVersion != FPP_PLUGIN_API_VERSION) {
         LogErr(VB_PLUGIN, "Plugin %s API version %d does not match FPP API version %d. Please update and rebuild the plugin.\n", shlibName.c_str(), pluginVersion, FPP_PLUGIN_API_VERSION);
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (API version mismatch - rebuild required)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (API version mismatch - rebuild required)");
         dlclose(handle);
         return nullptr;
     }
@@ -931,7 +955,7 @@ FPPPlugins::Plugin* PluginManager::loadSHLIBPlugin(const std::string& shlibName,
         }
         LogErr(VB_PLUGIN, "Plugin %s was built with a %u byte %s but FPP uses %u bytes. Please update and rebuild the plugin.\n",
                shlibName.c_str(), pluginSize, what, coreSize);
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (" + what + " ABI mismatch - rebuild required)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (" + what + " ABI mismatch - rebuild required)");
         return false;
     };
     if (!abiSizeMatches("fpp_command_arg_abi_size", (unsigned int)sizeof(Command::CommandArg), "Command::CommandArg") ||
@@ -948,11 +972,12 @@ FPPPlugins::Plugin* PluginManager::loadSHLIBPlugin(const std::string& shlibName,
     FPPPlugins::Plugin* p = fptr();
     if (p == nullptr) {
         LogErr(VB_PLUGIN, "Failed to create plugin from shlib %s\n", shlibName.c_str());
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (createPlugin returned no plugin)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (createPlugin returned no plugin)");
         dlclose(handle);
         return nullptr;
     }
     mShlibHandles.push_back(handle);
+    clearLoadWarnings(dirName); // from an earlier attempt: findPlugin() comes straight here
     addPlugin(p);
 
     // Opt-in: only a plugin that declares itself safe gets dlclose()d on unload.
@@ -1255,6 +1280,7 @@ bool PluginManager::unloadPlugin(const std::string& name, std::string& error) {
         // Nothing of it is running, but FPP registers the commands in a
         // plugin's descriptions.json whether or not it has more to load.
         withdrawCommands(name);
+        clearLoadWarnings(name);
         return true;
     }
     // A channel output the plugin created is owned by the output system, not by
