@@ -1118,6 +1118,7 @@ void Scheduler::SchedulePrint(void) {
     int i = 0;
     char stopTypes[4] = "GHL";
     std::string dayStr;
+    time_t now = time(nullptr);
 
     if (m_schedulerDisabled)
         LogInfo(VB_SCHEDULE, "WARNING: Scheduler is currently disabled\n");
@@ -1129,7 +1130,7 @@ void Scheduler::SchedulePrint(void) {
         dayStr = GetDayTextFromDayIndex(m_Schedule[i].dayIndex);
         LogInfo(VB_SCHEDULE, "%c%c%c%c %04d-%02d-%02d - %04d-%02d-%02d %-13.13s %-8.8s %c %-8.8s %s\n",
                 m_Schedule[i].enabled ? '+' : '-',
-                CurrentDateInRange(m_Schedule[i].startDate, m_Schedule[i].endDate) ? ' ' : '!',
+                m_Schedule[i].DateRangeIncludes(now) ? ' ' : '!',
                 m_Schedule[i].repeat ? '*' : ' ',
                 stopTypes[m_Schedule[i].stopType],
                 (int)(m_Schedule[i].startDate / 10000),
@@ -1549,6 +1550,10 @@ Json::Value Scheduler::GetScheduleRange(time_t rangeStart, time_t rangeEnd,
 
         result["enabled"] = m_schedulerDisabled ? 0 : 1;
         schedule = m_Schedule;
+    }
+    // The warnings about them belong in this response too (see below).
+    for (auto& entry : schedule) {
+        entry.ForgetYearDates();
     }
 
     for (int i = 0; i < schedule.size(); i++) {

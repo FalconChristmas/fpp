@@ -11,6 +11,7 @@
  * included LICENSE.LGPL file.
  */
 
+#include <map>
 #include <string>
 #include "fpp-json.h"
 #include <time.h>
@@ -137,6 +138,12 @@ public:
     // rolling window fppd actually schedules out; these let the schedule be
     // expanded over an arbitrary range for the calendar preview.
     void GetDateRangeForYear(int year, int& sDate, int& eDate);
+    // Whether the entry's date range includes the day 'when' falls on.  Both
+    // the live schedule and the calendar ask this, so that they agree.
+    bool DateRangeIncludes(time_t when);
+    // Look the dates up again when next asked, and warn again about a year
+    // that has none.
+    void ForgetYearDates() { m_yearDates.clear(); }
     bool OccursOnDate(int year, int month, int mday);
     void GetOccurrencesOnDate(int year, int month, int mday,
                               std::vector<std::pair<time_t, time_t>>& occurrences);
@@ -169,11 +176,6 @@ public:
 
     int startDate; // YYYYMMDD format as an integer
     int endDate;   // YYYYMMDD format as an integer
-    // startDate and endDate as they fall in rangeYear, the year of the
-    // occurrence pushStartEndTimes() last looked at.
-    int rangeYear;
-    int rangeStart;
-    int rangeEnd;
     int stopType;
 
     int startTimeOffset;
@@ -184,4 +186,17 @@ public:
     std::string endTimeStr;
     std::string startDateStr;
     std::string endDateStr;
+
+private:
+    // The start and end date looked up for a year, for DateRangeIncludes().
+    // Kept because it asks for every day; never saved or reported.
+    struct YearDates {
+        int sDate; // as GetDateRangeForYear() has them
+        int eDate;
+        long startDay; // days since 1970-01-01, with the date offset added: can
+        long endDay;   // be in the year before or after
+    };
+    const YearDates& DatesForYear(int year);
+
+    std::map<int, YearDates> m_yearDates;
 };
