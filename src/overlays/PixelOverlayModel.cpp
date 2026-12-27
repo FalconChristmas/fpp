@@ -1676,10 +1676,9 @@ void PixelOverlayModel::setRunningEffect(RunningEffect* ef, int32_t firstUpdateM
     if (runningEffect && runningEffect != ef) {
         delete runningEffect;
     }
-    // Also with no effect running: one ended with setRunningEffect(nullptr, ..)
-    // leaves the model scheduled for a last update that does nothing.  An
-    // effect set before that came was then in the schedule twice: it got its
-    // first update too early and, if it repeats, ran at double speed.
+    // Also with no effect running: setRunningEffect(nullptr, ..) leaves the
+    // model scheduled, and an effect set on a model that is in the schedule
+    // twice runs early and too fast.
     PixelOverlayManager::INSTANCE.removePeriodicUpdate(this);
     runningEffect = ef;
     PixelOverlayManager::INSTANCE.addPeriodicUpdate(firstUpdateMS, this);
