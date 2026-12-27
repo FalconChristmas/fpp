@@ -171,6 +171,8 @@ private:
     // commands.  Playlists need no such window - they already tolerate a late
     // start by checking their own end time.
     time_t m_lastCommandCheckTime;
+    // The last second the countdown presets were run for, under m_scheduleLock.
+    time_t m_lastCountdownTime = 0;
 
     // Lock ordering: m_scheduleLock may be taken while holding no other lock,
     // or from inside Playlist's m_playlistMutex (a playlist entry can run an

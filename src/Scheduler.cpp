@@ -949,6 +949,17 @@ void Scheduler::CheckScheduledItems(bool restarted) {
                     break;
             }
 
+            // Once for each second: a playlist that stops brings a second look
+            // within it.  A clock set back a little gives its seconds twice
+            // too; after a bigger step (see ScheduleProc) they count again.
+            if (!presets.empty()) {
+                if ((now <= m_lastCountdownTime) && (m_lastCountdownTime - now <= 5)) {
+                    presets.clear();
+                } else {
+                    m_lastCountdownTime = now;
+                }
+            }
+
             // A switch that began after the checks above read the player
             // idle: a start now would replace the playlist being switched to.
             // Drop this pass's actions, and leave its start to a later one.
