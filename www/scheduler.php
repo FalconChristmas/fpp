@@ -460,7 +460,7 @@ error_reporting(E_ALL);
 
             // Remove previous warnings
             var hadWarning = $(row).find('.schPlaylistWarning, .schDateTimeWarning').remove().length > 0;
-            $(row).find('.schPlaylist, .schSequence, .cmdTmplCommand, .schEndDate, .schEndTime').removeClass('inputWarning');
+            $(row).find('.schPlaylist, .schSequence, .cmdTmplCommand, .schEndDate, .schEndTime, .holidays').removeClass('inputWarning');
 
             if (schType == 'playlist') {
                 var playlistVal = $(row).find('.schPlaylist').val();
@@ -535,6 +535,11 @@ error_reporting(E_ALL);
                 // A disabled expired row is usually last season's, kept on purpose.
                 problems.push({ field: '.schEndDate', text: 'End Date has passed, so this will not run again.' });
             }
+
+            ['.holStartDate', '.holEndDate'].forEach(function (field) {
+                if ($(row).find(field + ' option:selected').attr('data-missing'))
+                    problems.push({ field: field, text: 'This holiday is not in the list any more, so this does not run. Choose another date, or add the holiday again.' });
+            });
 
             // Equal Start/End Time = zero-length window, never plays
             // (Scheduler.cpp endTime <= now).  Both fields share one format,
@@ -727,15 +732,24 @@ error_reporting(E_ALL);
             result += "<option value='SpecifyDate'>Specify Date</option>";
 
             var allHolidays = GetAllHolidays();
+            var found = false;
             for (var i = 0; i < allHolidays.length; i++) {
                 var holiday = allHolidays[i];
 
                 result += "<option value='" + EscapeHtmlAttr(holiday['shortName']) + "'";
 
-                if (holiday['shortName'] == userKey)
+                if (holiday['shortName'] == userKey) {
                     result += " selected";
+                    found = true;
+                }
 
                 result += ">" + EscapeHtml(holiday['name']) + "</option>";
+            }
+
+            // Like a missing playlist: kept as a choice, for ValidateScheduleRow to flag.
+            if (!found && /^\D/.test(userKey || '')) {
+                result += "<option value='" + EscapeHtmlAttr(userKey) + "' data-missing='1' selected>" +
+                    EscapeHtml(userKey) + " (missing)</option>";
             }
 
             result += "</select>";
