@@ -210,6 +210,8 @@ private:
     // handler cuts it off at the tee (CutFailedBranch, on the failing sink's
     // streaming thread) and Process() takes it out of the pipeline
     // (RemoveFailedBranches, op lock held).  Holds a ref on every object.
+    // A sink that fails to start at all is taken out by CutFailedBranch() itself,
+    // on the thread starting the pipeline.
     struct FailedBranch {
         GstElement* tee = nullptr;
         GstPad* teePad = nullptr;
