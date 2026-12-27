@@ -636,7 +636,7 @@ static void mapTimeString(const std::string& tm, int& h, int& m, int& s) {
     }
 }
 
-void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold, time_t now) {
+void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtension>& extensions, time_t now) {
     // Local copies, as in GetOccurrencesOnDate(): GetTimeFromSun() writes the
     // day's resolved time into them, and writing it into the entry's own
     // fields made each day start from the previous day's sun time.
@@ -672,6 +672,20 @@ void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold
         endTime = startTime;
     }
 
+    // Worked out before the check for what is over: an occurrence whose own time
+    // has passed can have been moved to a time still to come.
+    time_t movedStart = startTime;
+    time_t movedEnd = endTime;
+    for (const auto& e : extensions) {
+        // Not a start that had already come when the schedule was extended
+        if (startTime < e.until && movedStart > e.madeAt) {
+            movedStart += e.delta;
+        }
+        if (endTime < e.until && movedEnd >= e.madeAt) {
+            movedEnd += e.delta;
+        }
+    }
+
     // A command occurrence has no duration (the UI saves endTime = startTime),
     // so once its second passed it used to be dropped here -- by any reload in
     // the same second or a few seconds later, which is exactly the stall or
@@ -679,28 +693,15 @@ void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold
     // through the catch-up window; the scheduler's check window stops them
     // firing twice.
     time_t cutoff = playlist.empty() ? now - SCHEDULE_COMMAND_CATCHUP_S : now;
-    if (endTime < cutoff)
+    if (movedEnd < cutoff)
         return;
 
     if (!DateInRange(startTime, startDate, endDate)) {
         return;
     }
 
-    if (delta != 0) {
-        // Only adjust if the threshold and start times are in the future
-        if (deltaThreshold > now) {
-            if (deltaThreshold > startTime && startTime > now) {
-                startTime += delta;
-            }
-
-            if (deltaThreshold > endTime) {
-                endTime += delta;
-            }
-        } else {
-            // if threshold time has passed, set delta back to 0
-            delta = 0;
-        }
-    }
+    startTime = movedStart;
+    endTime = movedEnd;
 
     // Occurrences end where the next one starts, half-open like every endTime
     // check.  Ending a second early let a lower entry start in the gap (#3141).

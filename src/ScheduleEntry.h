@@ -97,6 +97,14 @@ private:
     SchedulePreviewScope* m_prev;
 };
 
+// One Extend Schedule with a Limit: what starts or ends before 'until' and was
+// still to come at 'madeAt' is 'delta' seconds later (or earlier).
+struct ScheduleExtension {
+    time_t madeAt;
+    time_t until;
+    int delta;
+};
+
 class ScheduleEntry {
 public:
     ScheduleEntry();
@@ -130,7 +138,7 @@ public:
 
     // 'now' is taken once per schedule load and passed to every call, so
     // that every occurrence of the load is anchored to the same week.
-    void pushStartEndTimes(int day, int &delta, time_t deltaThreshold, time_t now);
+    void pushStartEndTimes(int day, const std::vector<ScheduleExtension>& extensions, time_t now);
 
     // Occurrence expansion anchored to an absolute calendar date rather than to
     // an offset from today.  pushStartEndTimes() can only ever describe the

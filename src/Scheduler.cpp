@@ -100,8 +100,6 @@ Scheduler::Scheduler() :
     m_lastLoadDate(0),
     m_lastProcTime(0),
     m_lastCommandCheckTime(0),
-    m_timeDelta(0),
-    m_timeDeltaThreshold(0),
     m_forcedNextPlaylist(SCHEDULE_INDEX_INVALID),
     m_lastBlockedTime(0),
     m_schedulesExtendBeyondDistance(false) {
@@ -373,10 +371,10 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
 
         // Schedule yesterday if needed to handle midnight crossovers
         if (dayOffset)
-            entry->pushStartEndTimes(now.tm_wday - 1, m_timeDelta, m_timeDeltaThreshold, currTime);
+            entry->pushStartEndTimes(now.tm_wday - 1, m_extensions, currTime);
 
         for (int i = now.tm_wday + dayOffset; i <= scheduleDistance; i += 2) {
-            entry->pushStartEndTimes(i, m_timeDelta, m_timeDeltaThreshold, currTime);
+            entry->pushStartEndTimes(i, m_extensions, currTime);
         }
     } else {
         dayIndex = ScheduleEntry::DayIndexToMask(dayIndex);
@@ -392,30 +390,30 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
     if ((now.tm_wday == 0) &&
         (entry->dayIndex != INX_ODD_DAY) && (entry->dayIndex != INX_EVEN_DAY) &&
         (dayIndex & INX_DAY_MASK_SATURDAY))
-        entry->pushStartEndTimes(-1, m_timeDelta, m_timeDeltaThreshold, currTime);
+        entry->pushStartEndTimes(-1, m_extensions, currTime);
 
     if ((entry->dayIndex != INX_ODD_DAY) && (entry->dayIndex != INX_EVEN_DAY)) {
         for (int weekOffset = 0; weekOffset <= scheduleDistance; weekOffset += 7) {
             if (dayIndex & INX_DAY_MASK_SUNDAY)
-                entry->pushStartEndTimes(INX_SUN + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_SUN + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_MONDAY)
-                entry->pushStartEndTimes(INX_MON + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_MON + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_TUESDAY)
-                entry->pushStartEndTimes(INX_TUE + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_TUE + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_WEDNESDAY)
-                entry->pushStartEndTimes(INX_WED + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_WED + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_THURSDAY)
-                entry->pushStartEndTimes(INX_THU + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_THU + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_FRIDAY)
-                entry->pushStartEndTimes(INX_FRI + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_FRI + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_SATURDAY)
-                entry->pushStartEndTimes(INX_SAT + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_SAT + weekOffset, m_extensions, currTime);
         }
     }
 
@@ -1047,6 +1045,11 @@ void Scheduler::LoadScheduleFromFile(void) {
     m_schedulesExtendBeyondDistance = false;
     m_Schedule.clear();
     ClearScheduledItems();
+    // A window that started just before the limit can go on for a day and the
+    // extension itself (12 hours at most).
+    std::erase_if(m_extensions, [loadTime](const ScheduleExtension& e) {
+        return e.until < loadTime - (2 * SECONDS_PER_DAY);
+    });
 
     std::string playlistFile;
 
@@ -1724,11 +1727,11 @@ Json::Value Scheduler::GetScheduleRange(time_t rangeStart, time_t rangeEnd,
 }
 
 void Scheduler::SetTimeDelta(int delta, int timeLimit) {
-    // Under the schedule lock: the load path reads and resets m_timeDelta
+    // Under the schedule lock: the load path reads and prunes m_extensions
     // there, and this runs on the command's thread.
     std::unique_lock<std::recursive_mutex> lock(m_scheduleLock);
-    m_timeDelta = m_timeDelta + delta;
-    m_timeDeltaThreshold = time(NULL) + timeLimit;
+    time_t now = time(NULL);
+    m_extensions.push_back({ .madeAt = now, .until = now + timeLimit, .delta = delta });
     // Trigger a reload the next time Scheduler::ScheduleProc() is called
     m_loadSchedule = true;
 }

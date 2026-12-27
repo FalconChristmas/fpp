@@ -157,8 +157,10 @@ private:
     std::atomic<bool> m_loadSchedule;
     std::atomic<bool> m_hasEnabledEntries; // read lock-free by fppd's main loop
     int m_lastLoadDate;
-    int m_timeDelta;
-    time_t m_timeDeltaThreshold;
+    // Oldest first, guarded by m_scheduleLock.  Every load works out the
+    // occurrences' times afresh, so these are kept for as long as something
+    // they moved can still be waiting or running (see LoadScheduleFromFile).
+    std::vector<ScheduleExtension> m_extensions;
 
     time_t m_lastProcTime;
 
