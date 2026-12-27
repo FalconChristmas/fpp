@@ -1070,6 +1070,21 @@ void ScheduleEntry::GetTimeFromSun(time_t& when, const std::string info,
               local.tm_mon + 1, local.tm_mday, local.tm_year + 1900, h, m, s);
 }
 
+// Whether the start or end date 'name' is a holiday that has no date here: one
+// the user deleted, or one this Locale doesn't have.  The entry can't run on
+// the days it was meant for, so it is left out and, if enabled, warned about.
+static bool IsUnknownHoliday(const ScheduleEntry& entry, const std::string& name, const std::string& resolved) {
+    if (isdigit((unsigned char)name[0]) || (DateStrToInt(resolved.c_str()) != 0))
+        return false;
+
+    if (entry.enabled) {
+        const std::string& what = entry.playlist.empty() ? entry.command : entry.playlist;
+        LogErr(VB_SCHEDULE, "Unknown holiday '%s' for '%s', skipping the entry\n", name.c_str(), what.c_str());
+        ScheduleLoadWarning(47, "Schedule: unknown holiday '" + name + "', so '" + what + "' is not scheduled");
+    }
+    return true;
+}
+
 int ScheduleEntry::LoadFromJson(Json::Value& entry) {
     enabled = entry["enabled"].asInt();
     playlist = entry["playlist"].asString();
@@ -1174,6 +1189,8 @@ int ScheduleEntry::LoadFromJson(Json::Value& entry) {
     }
     startDateStr = entry["startDate"].asString();
     std::string tempStr = ResolveDate(startDateStr, startDateOffset);
+    if (IsUnknownHoliday(*this, startDateStr, tempStr))
+        return 0;
 
     if (tempStr.length() == 10) {
         startDate = DateStrToInt(tempStr.c_str());
@@ -1187,6 +1204,8 @@ int ScheduleEntry::LoadFromJson(Json::Value& entry) {
     }
     endDateStr = entry["endDate"].asString();
     tempStr = ResolveDate(endDateStr, endDateOffset);
+    if (IsUnknownHoliday(*this, endDateStr, tempStr))
+        return 0;
 
     if (tempStr.length() == 10) {
         endDate = DateStrToInt(tempStr.c_str());
