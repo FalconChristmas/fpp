@@ -315,17 +315,21 @@ error_reporting(E_ALL);
                 $(item).parent().parent().find('.dayMask').hide();
         }
 
+        // A date has only digits, '-' and '/' in it, else it is a holiday's short
+        // name, which can start with a digit: 4thofJuly.  As fppd reads it.
+        function IsHolidayName(date) {
+            return /[^-\/0-9]/.test(date || '');
+        }
+
         function SetRowDateTimeFieldVisibility(row) {
-            var startDate = row.find('.schStartDate').val().replace(/[-0-9]/g, '');
-            if (startDate != '') {
+            if (IsHolidayName(row.find('.schStartDate').val())) {
                 row.find('.schStartDate').hide();
                 row.find('.holStartDate').show();
                 row.find('.startDateOffset').show();
             } else {
                 row.find('.startDateOffset').hide();
             }
-            var endDate = row.find('.schEndDate').val().replace(/[-0-9]/g, '');
-            if (endDate != '') {
+            if (IsHolidayName(row.find('.schEndDate').val())) {
                 row.find('.schEndDate').hide();
                 row.find('.holEndDate').show();
                 row.find('.endDateOffset').show();
@@ -747,7 +751,7 @@ error_reporting(E_ALL);
             }
 
             // Like a missing playlist: kept as a choice, for ValidateScheduleRow to flag.
-            if (!found && /^\D/.test(userKey || '')) {
+            if (!found && IsHolidayName(userKey)) {
                 result += "<option value='" + EscapeHtmlAttr(userKey) + "' data-missing='1' selected>" +
                     EscapeHtml(userKey) + " (missing)</option>";
             }

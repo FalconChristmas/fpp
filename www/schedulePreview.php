@@ -76,6 +76,13 @@ function sp_h($v)
     return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 }
 
+// A date has only digits, '-' and '/' in it, else it is a holiday's short
+// name, which can start with a digit: 4thofJuly.  As fppd reads it.
+function isHolidayName($date)
+{
+    return preg_match('/[^-\/0-9]/', (string) $date) === 1;
+}
+
 function checkIfHoliday($item, $wrap = false, $field = '')
 {
     global $data;
@@ -88,7 +95,7 @@ function checkIfHoliday($item, $wrap = false, $field = '')
         ($field != 'endDate') &&
         (($schEntry['startDateInt'] < 10000 && $schEntry['startDateInt'] == ($item['startDateInt'] % 10000)) ||
             ($schEntry['startDateInt'] == $item['startDateInt'])) &&
-        (!preg_match('/^[0-9]/', $schEntry['startDate']))
+        isHolidayName($schEntry['startDate'])
     ) {
         $holiday = $schEntry['startDate'];
         $matched = 'startDate';
@@ -98,7 +105,7 @@ function checkIfHoliday($item, $wrap = false, $field = '')
         ($field != 'startDate') &&
         (($schEntry['endDateInt'] < 10000 && $schEntry['endDateInt'] == ($item['endDateInt'] % 10000)) ||
             ($schEntry['endDateInt'] == $item['endDateInt'])) &&
-        (!preg_match('/^[0-9]/', $schEntry['endDate']))
+        isHolidayName($schEntry['endDate'])
     ) {
         $holiday = $schEntry['endDate'];
         $matched = 'endDate';
@@ -139,7 +146,7 @@ function getItemInfo($item)
     $info = "";
 
     $info .= '<b>Start Date:</b> ';
-    if (preg_match('/^[0-9]/', $sch['startDate'])) {
+    if (!isHolidayName($sch['startDate'])) {
         $info .= sp_h($sch['startDate']);
     } else {
         $info .= checkIfHoliday($item, false, 'startDate');
@@ -147,7 +154,7 @@ function getItemInfo($item)
     $info .= '<br>';
 
     $info .= '<b>End Date:</b> ';
-    if (preg_match('/^[0-9]/', $sch['endDate'])) {
+    if (!isHolidayName($sch['endDate'])) {
         $info .= sp_h($sch['endDate']);
     } else {
         $info .= checkIfHoliday($item, false, 'endDate');

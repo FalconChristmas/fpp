@@ -529,6 +529,12 @@ std::string ScheduleEntry::DateFromLocaleHoliday(Json::Value& holiday, int refYe
     return result;
 }
 
+// A start or end date is a date, or the short name of a holiday.  A name can
+// start with a digit too: "4th of July" is 4thofJuly.
+static bool IsHolidayName(const std::string& date) {
+    return date.find_first_not_of("0123456789-/") != std::string::npos;
+}
+
 std::string ScheduleEntry::CheckHoliday(std::string date, int refYear) {
     Json::Value locale = LocaleHolder::GetLocale();
     std::string result;
@@ -536,7 +542,7 @@ std::string ScheduleEntry::CheckHoliday(std::string date, int refYear) {
     if (!locale.isMember("holidays"))
         return date;
 
-    if (isdigit(date.c_str()[0]))
+    if (!IsHolidayName(date))
         return date;
 
     for (int i = 0; i < locale["holidays"].size(); i++) {
@@ -600,7 +606,7 @@ static std::string ApplyDateOffset(const std::string& date, int offsetDays, int 
  * apply the offset, and only roll to next year if the *offset* date has passed.
  */
 std::string ScheduleEntry::ResolveDate(const std::string& date, int offsetDays, int refYear) {
-    if (date.empty() || isdigit((unsigned char)date[0]))
+    if (!IsHolidayName(date))
         return date;
 
     if ((refYear != 0) || (offsetDays == 0))
@@ -1075,7 +1081,7 @@ void ScheduleEntry::GetTimeFromSun(time_t& when, const std::string info,
 // worked out.  The entry can't run on the days it was meant for, so it is left
 // out and, if enabled, warned about.
 static bool IsUndatedHoliday(const ScheduleEntry& entry, const std::string& name, const std::string& resolved) {
-    if (isdigit((unsigned char)name[0]) || (DateStrToInt(resolved.c_str()) != 0))
+    if (!IsHolidayName(name) || (DateStrToInt(resolved.c_str()) != 0))
         return false;
 
     if (entry.enabled) {
