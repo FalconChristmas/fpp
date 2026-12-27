@@ -214,11 +214,10 @@ int PlaylistEntryDynamic::Stop(void) {
     LogDebug(VB_PLAYLIST, "PlaylistEntryDynamic::Stop()\n");
     m_loading = false;
 
-    if ((m_currentEntry >= 0) && (m_playlistEntries[m_currentEntry])) {
+    if ((m_currentEntry >= 0) && (m_playlistEntries[m_currentEntry]))
         m_playlistEntries[m_currentEntry]->Stop();
-        return 1;
-    }
 
+    // This entry is finished too, or Process() goes on to the next one inside it.
     return PlaylistEntryBase::Stop();
 }
 
