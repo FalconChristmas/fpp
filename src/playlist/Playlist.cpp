@@ -2629,21 +2629,23 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
         p = FileRowToPosition(startRow);
     }
 
-    if ((tmpStartPos == 0 || tmpStartPos == -1) && (m_random > 0)) {
-        int mainPos = p - (int)m_leadIn.size();
-        if ((startRow > 0) && (mainPos >= 0) && (mainPos < (int)m_mainPlaylist.size())) {
-            p = ShuffleMainPlaylistFrom(p);
-        } else {
-            RandomizeMainPlaylist();
-        }
-    }
-
     if (p == -2) {
         // random
         int l = m_mainPlaylist.size();
         if (l > 1) {
             p = FPPrand() % l;
             p = p + m_leadIn.size();
+        }
+    }
+
+    if (m_random > 0) {
+        // Starting at an item, chosen or random: that one first, then the rest.
+        bool atItem = (startRow > 0) || (tmpStartPos == -2);
+        int mainPos = p - (int)m_leadIn.size();
+        if (atItem && (mainPos >= 0) && (mainPos < (int)m_mainPlaylist.size())) {
+            p = ShuffleMainPlaylistFrom(p);
+        } else {
+            RandomizeMainPlaylist();
         }
     }
     if (p >= 0)
