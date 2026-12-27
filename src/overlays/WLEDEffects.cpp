@@ -121,8 +121,8 @@ public:
         BlinkEffectInternal(PixelOverlayModel* m, const std::string& n, const std::string& ad, const std::vector<std::string>& args) :
             WLEDRunningEffect(m, n, ad) {
             brightness = parseInt(args[0]);
-            speed = parseInt(args[1]);
-            intensity = parseInt(args[2]);
+            speed = std::max(1, parseInt(args[1]));
+            intensity = std::clamp(parseInt(args[2]), 0, 100);
             color1 = adjustColor(parseColor(args[3]), brightness);
             color2 = adjustColor(parseColor(args[4]), brightness);
         }
@@ -136,16 +136,17 @@ public:
             v["color2"] = color2;
         }
         virtual int32_t doIteration() override {
-            if (isColor2) {
-                fill(color1);
-                isColor2 = false;
-                flush();
-                return speed * intensity / 100;
-            }
-            fill(color2);
+            // The next color, or at an end of the Intensity slider the only
+            // one: the other's share of the time is 0 there, and returning 0
+            // ends the effect.  1 for a share that rounds down to 0.
+            isColor2 = intensity == 0 || (intensity < 100 && !isColor2);
+            fill(isColor2 ? color2 : color1);
             flush();
-            isColor2 = true;
-            return speed - (speed * intensity / 100);
+            if (intensity == 0 || intensity == 100) {
+                return std::max(speed, 25);
+            }
+            const int time1 = (int64_t)speed * intensity / 100;
+            return std::max(1, isColor2 ? speed - time1 : time1);
         }
 
         int brightness;
