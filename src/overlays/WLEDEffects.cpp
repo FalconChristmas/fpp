@@ -140,8 +140,8 @@ public:
             isColor2 = intensity == 0 || (intensity < 100 && !isColor2);
             fill(isColor2 ? color2 : color1);
             flush();
-            // At least a frame: 0 would end the effect, and a few ms keep the
-            // effect thread from the other effects.
+            // At least 25 ms, as most effects: 0 would end the effect, and a few
+            // ms keep the effect thread from the other effects.
             const int time1 = (int64_t)speed * intensity / 100;
             return std::max(25, isColor2 ? speed - time1 : time1);
         }

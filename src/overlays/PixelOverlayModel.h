@@ -260,8 +260,11 @@ protected:
     void setValue(uint8_t v, int startChannel = -1, int endChannel = -1);
 
     // For drawSubmodel(): this model is about to draw every pixel of its own
-    // picture.  Without the call only the pixels that change are noticed.
-    void ownPictureRedrawn();
+    // picture, while it holds the lock returned.  Without the call only the
+    // pixels that change are noticed.
+    [[nodiscard]] std::unique_lock<std::mutex> ownPictureRedrawn();
+    template <int bpp>
+    void drawSubmodelPixels(const PixelOverlayModel* child, int xOffset, int yOffset, const PixelOverlayState& st);
     // For drawSubmodel(): this model is no longer a submodel of any other.
     void leaveLayers();
     bool flushChildren(uint8_t* dst);

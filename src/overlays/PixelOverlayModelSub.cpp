@@ -258,6 +258,11 @@ void PixelOverlayModelSub::setState(const PixelOverlayState& st) {
         p = parentRef.lock();
     }
 
+    if (st.getState() && !getState().getState()) {
+        // What it still holds is drawn again: other submodels may have been
+        // drawn on its pixels while it was off.
+        dirtyBuffer = true;
+    }
     PixelOverlayModel::setState(st);
 
     if (p) {

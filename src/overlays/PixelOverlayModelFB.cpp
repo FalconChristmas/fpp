@@ -58,7 +58,7 @@ void PixelOverlayModelFB::doOverlay(uint8_t* channels) {
 }
 
 void PixelOverlayModelFB::setData(const uint8_t* data) {
-    ownPictureRedrawn();
+    auto redrawn = ownPictureRedrawn();
     memcpy(channelData, data, width * height * bytesPerPixel);
     dirtyBuffer = true;
 }
