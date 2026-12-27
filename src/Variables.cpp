@@ -30,16 +30,21 @@
 #include "mediaoutput/mediaoutput.h"
 #include "util/ExpressionProcessor.h"
 
+#include <cmath>
 #include <condition_variable>
 #include <ctime>
 #include <map>
 #include <utility>
 
-// std::to_string(double) always pads to 6 decimals ("45.000000"); use a
-// format that drops trailing zeros so integer-valued results stay readable.
-static std::string DoubleToCleanString(double v) {
+// std::to_string(double) always pads to 6 decimals ("45.000000"), and a bare
+// "%g" keeps six digits only: 999999 + 1 became "1e+06" and never moved again.
+std::string Variables::NumberToString(double v) {
     char buf[64];
-    snprintf(buf, sizeof(buf), "%g", v);
+    if ((v == std::trunc(v)) && (std::fabs(v) < 9007199254740992.0)) { // 2^53
+        snprintf(buf, sizeof(buf), "%.0f", v);
+    } else {
+        snprintf(buf, sizeof(buf), "%.15g", v);
+    }
     return std::string(buf);
 }
 
@@ -88,7 +93,7 @@ static std::string JsonToStr(const Json::Value& v) {
         return std::to_string(v.asInt64());
     }
     if (v.isDouble()) {
-        return DoubleToCleanString(v.asDouble());
+        return Variables::NumberToString(v.asDouble());
     }
     return "";
 }
@@ -386,11 +391,11 @@ double Variables::incrementVariable(const std::string& name, double delta, bool 
             cur = 0.0;
         }
         newValue = cur + delta;
-        e.value = DoubleToCleanString(newValue);
+        e.value = NumberToString(newValue);
         e.persist = persist;
         e.lastUpdated = time(nullptr);
     }
-    fireListeners(name, DoubleToCleanString(newValue));
+    fireListeners(name, NumberToString(newValue));
     if (persist || wasPersisted) {
         save();
     }
