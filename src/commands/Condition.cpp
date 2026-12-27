@@ -147,7 +147,10 @@ static bool IsDateAt(const std::string& text, size_t pos) {
             return false;
         }
     }
-    return true;
+    // 3600-60-10 is math.
+    int month = atoi(text.substr(pos + 5, 2).c_str());
+    int day = atoi(text.substr(pos + 8, 2).c_str());
+    return month >= 1 && month <= 12 && day >= 1 && day <= 31;
 }
 
 static bool LooksLikeFormula(const std::string& text) {
