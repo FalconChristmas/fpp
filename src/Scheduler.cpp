@@ -169,7 +169,7 @@ void Scheduler::ScheduleProc(void) {
         }
 
         if (timeDelta < -5) {
-            // After a step back this big, the countdown presets that ran at
+            // After a step back of about this size or more, the countdown presets that ran at
             // the wrong time run again at the right one.
             m_lastCountdownTime = 0;
         }
@@ -963,7 +963,13 @@ void Scheduler::CheckScheduledItems(bool restarted) {
 
             // Once for each second: a playlist that stops brings a second look
             // within it.  A clock set back a little gives its seconds twice
-            // too; for a bigger step ScheduleProc() resets the time.
+            // too; for a bigger step ScheduleProc() resets the time.  A pass that
+            // read its 'now' before that step can store the old time after the
+            // reset, which would drop every preset until the clock is there
+            // again: a time this far ahead doesn't count.
+            if (m_lastCountdownTime - now > 5) {
+                m_lastCountdownTime = 0;
+            }
             if (!presets.empty()) {
                 if (now <= m_lastCountdownTime) {
                     presets.clear();
