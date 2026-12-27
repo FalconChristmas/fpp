@@ -1359,6 +1359,16 @@ static bool looksLikeEncodedImage(std::string_view b) {
             memcmp(b.data() + 8, "WEBP", 4) == 0);
 }
 
+// Is this body the JSON form? Asked only of one that is also exactly as long as
+// the raw pixels would be. Not LoadJsonFromString(): pixels that aren't JSON
+// are no error, and would be logged as one at the frame rate.
+static bool isJsonPixelBody(std::string_view b) {
+    Json::CharReaderBuilder builder;
+    std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+    Json::Value root;
+    return reader->parse(b.data(), b.data() + b.size(), &root, nullptr) && root.isObject() && root.isMember("Data");
+}
+
 // `lock` is render_PUT()'s hold on modelsLock. It is released before the
 // expensive part of the request (image decode, the blit itself) for two
 // reasons, and the caller must not use it afterwards:
@@ -1449,7 +1459,14 @@ static HttpResponsePtr bulkPixelDataPut(const HttpRequestPtr& req, PixelOverlayM
             i++;
         }
         if (i < body.size() && body[i] == '{') {
-            kind = BodyKind::Json;
+            // '{' is also a pixel value (123), so length first here too.
+            uint64_t rawLen = (uint64_t)std::max(0, wExplicit ? w : modelW - std::max(0, x)) *
+                              (uint64_t)std::max(0, hExplicit ? h : modelH - std::max(0, y)) *
+                              (uint64_t)bytesForPixelFormat(fmtArg);
+            if (rawLen != body.size() ||
+                (!startsWith(ctype, "application/octet-stream") && isJsonPixelBody(body))) {
+                kind = BodyKind::Json;
+            }
         }
     }
 
