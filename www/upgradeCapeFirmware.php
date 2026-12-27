@@ -233,6 +233,12 @@ if (isset($_FILES['firmware']) && isset($_FILES['firmware']['tmp_name'])) {
             }
         }
 
+        // Before the string configs go: with no image nothing gets flashed
+        if ($file !== '' && !is_file($file)) {
+            echo "Cape file not found: " . htmlspecialchars($file) . "\n";
+            $file = '';
+        }
+
         if ($file !== '' && file_exists('/home/fpp/media/config/cape-eeprom.bin')) {
             unlink('/home/fpp/media/config/co-bbbStrings.json');
             unlink('/home/fpp/media/config/co-pixelStrings.json');
