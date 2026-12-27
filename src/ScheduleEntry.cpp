@@ -678,10 +678,16 @@ void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtensi
     time_t movedEnd = endTime;
     for (const auto& e : extensions) {
         // Not a start that had already come when the schedule was extended
-        if (startTime < e.until && movedStart > e.madeAt) {
+        const bool begun = movedStart <= e.madeAt;
+        // What an earlier extension moved is due at its new time.  But the
+        // player adds every extension to the stop time of what it is playing,
+        // whatever the limit: the end of a run that has begun is judged by its
+        // configured time, so that one moved past the limit still follows.
+        const time_t due = begun ? endTime : movedEnd;
+        if (!begun && movedStart < e.until) {
             movedStart += e.delta;
         }
-        if (endTime < e.until && movedEnd >= e.madeAt) {
+        if (due < e.until && movedEnd >= e.madeAt) {
             movedEnd += e.delta;
         }
     }

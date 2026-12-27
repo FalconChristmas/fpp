@@ -1046,7 +1046,8 @@ void Scheduler::LoadScheduleFromFile(void) {
     m_Schedule.clear();
     ClearScheduledItems();
     // A window that started just before the limit can go on for a day and the
-    // extension itself (12 hours at most).
+    // extension itself (12 hours at most; several added up would have to pass
+    // 24 hours to outlast this).
     std::erase_if(m_extensions, [loadTime](const ScheduleExtension& e) {
         return e.until < loadTime - (2 * SECONDS_PER_DAY);
     });
