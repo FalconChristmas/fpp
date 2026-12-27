@@ -1236,13 +1236,11 @@ bool Bridge_StoreArtNetData(uint8_t* bridgeBuffer, long long packetTime) {
                 }
             }
 
-            if (!sourceJustSwitched && StatLoad(InputUniverses[universeIndex].packetsReceived) != 0) {
-                if (StatLoad(InputUniverses[universeIndex].lastSequenceNumber) == 255) {
-                    // some wrap from 255 -> 1 and some from 255 -> 0
-                    if (sn != 0 && sn != 1) {
-                        StatAdd(InputUniverses[universeIndex].errorPackets, 1);
-                    }
-                } else if ((StatLoad(InputUniverses[universeIndex].lastSequenceNumber) + 1) != sn) {
+            // 0 is a sender that doesn't number its packets: nothing to compare.
+            // (Some also wrap from 255 to 0, and then go on with 1.)
+            if (!sourceJustSwitched && sn != 0 && StatLoad(InputUniverses[universeIndex].packetsReceived) != 0) {
+                int last = StatLoad(InputUniverses[universeIndex].lastSequenceNumber);
+                if (last != 0 && sn != (last == 255 ? 1 : last + 1)) {
                     StatAdd(InputUniverses[universeIndex].errorPackets, 1);
                 }
             }
