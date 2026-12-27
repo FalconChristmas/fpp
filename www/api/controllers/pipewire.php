@@ -227,6 +227,29 @@ function pw_set_node_volume_linear($nodeId, $linear, $channels = 2)
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Helper: set controls of a running filter-chain, control name => value, on
+// all of them at once.  They go in the Props' "params" list: PipeWire ignores
+// a control given as a key of its own, without an error.
+function pw_set_filter_controls($nodeId, $controls)
+{
+    global $SUDO;
+
+    if (empty($controls))
+        return true;
+    $params = '';
+    foreach ($controls as $name => $value) {
+        $params .= " \"$name\" " . floatval($value);
+    }
+    $env = "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp";
+    $output = array();
+    $ret = 0;
+    exec($SUDO . " " . $env . " timeout 5 pw-cli set-param " . intval($nodeId)
+        . " Props " . escapeshellarg("{ params = [$params ] }") . " 2>&1", $output, $ret);
+
+    return $ret === 0 && strpos(implode("\n", $output), 'Error') === false;
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // Helper: Stop fppd playback with a timeout to prevent deadlocks.
 // Returns array('wasPlaying' => bool, 'playlist' => string, 'repeat' => bool,
 // 'scheduledUntil' => time, 0 if not scheduled), for ResumeFppdPlayback().
@@ -4461,25 +4484,17 @@ function LiveApplyRoutingPreset()
                         ? intval($currentIg['channels']) : 2;
                     $numCh = min($igChannels, count($channelLabels));
 
+                    $controls = array();
                     foreach ($presetEq['bands'] as $bi => $band) {
-                        $freq = floatval(isset($band['freq']) ? $band['freq'] : 1000);
-                        $gain = floatval(isset($band['gain']) ? $band['gain'] : 0);
-                        $q = floatval(isset($band['q']) ? $band['q'] : 1.0);
-
                         for ($ch = 0; $ch < $numCh; $ch++) {
-                            $chLabel = $channelLabels[$ch];
-                            $p = "eq_{$chLabel}_{$bi}";
-                            shell_exec($SUDO . " " . $env
-                                . " pw-cli set-param $fxNodeId Props"
-                                . " '{ \"$p:Freq\": $freq }' 2>&1");
-                            shell_exec($SUDO . " " . $env
-                                . " pw-cli set-param $fxNodeId Props"
-                                . " '{ \"$p:Gain\": $gain }' 2>&1");
-                            shell_exec($SUDO . " " . $env
-                                . " pw-cli set-param $fxNodeId Props"
-                                . " '{ \"$p:Q\": $q }' 2>&1");
+                            $p = "eq_{$channelLabels[$ch]}_{$bi}";
+                            $controls["$p:Freq"] = isset($band['freq']) ? $band['freq'] : 1000;
+                            $controls["$p:Gain"] = isset($band['gain']) ? $band['gain'] : 0;
+                            $controls["$p:Q"] = isset($band['q']) ? $band['q'] : 1.0;
                         }
-                        $eqChanges++;
+                    }
+                    if (pw_set_filter_controls($fxNodeId, $controls)) {
+                        $eqChanges += count($presetEq['bands']);
                     }
                 }
             }
@@ -4651,31 +4666,15 @@ function UpdateInputGroupEQRealtime()
     // Set EQ params on all channels for this band
     $channelLabels = array("l", "r", "c", "lfe", "rl", "rr", "sl", "sr");
     $numCh = min($igChannels, count($channelLabels));
-    $success = true;
-
+    $controls = array();
     for ($ch = 0; $ch < $numCh; $ch++) {
-        $chLabel = $channelLabels[$ch];
-        $paramName = "eq_{$chLabel}_{$bandIdx}";
-
-        if (isset($body['freq'])) {
-            $cmd = $SUDO . " " . $env . " pw-cli set-param $nodeId Props '{ \"$paramName:Freq\": " . floatval($body['freq']) . " }' 2>&1";
-            $output = shell_exec($cmd);
-            if (strpos($output, 'Error') !== false)
-                $success = false;
-        }
-        if (isset($body['gain'])) {
-            $cmd = $SUDO . " " . $env . " pw-cli set-param $nodeId Props '{ \"$paramName:Gain\": " . floatval($body['gain']) . " }' 2>&1";
-            $output = shell_exec($cmd);
-            if (strpos($output, 'Error') !== false)
-                $success = false;
-        }
-        if (isset($body['q'])) {
-            $cmd = $SUDO . " " . $env . " pw-cli set-param $nodeId Props '{ \"$paramName:Q\": " . floatval($body['q']) . " }' 2>&1";
-            $output = shell_exec($cmd);
-            if (strpos($output, 'Error') !== false)
-                $success = false;
+        $p = "eq_{$channelLabels[$ch]}_{$bandIdx}";
+        foreach (array('freq' => 'Freq', 'gain' => 'Gain', 'q' => 'Q') as $key => $control) {
+            if (isset($body[$key]))
+                $controls["$p:$control"] = $body[$key];
         }
     }
+    $success = pw_set_filter_controls($nodeId, $controls);
 
     // Also save to config for persistence
     if (file_exists($configFile)) {
