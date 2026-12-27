@@ -3569,9 +3569,13 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
             // whole length to go; the global sequence fields below belong to
             // whatever plays next.  Report it at its end instead.
             const bool finished = ple->IsFinished();
-            int msecs = finished ? ple->GetLengthInMS() : ple->GetElapsedMS();
+            const uint64_t length = ple->GetLengthInMS();
+            const uint64_t elapsed = finished ? length : ple->GetElapsedMS();
+            int msecs = elapsed;
             int secsElapsed = (int)(msecs / 1000);
-            int secsRemaining = finished ? 0 : (int)((ple->GetLengthInMS() - ple->GetElapsedMS()) / 1000);
+            // Elapsed can be past the length: a script has none (0), as it
+            // isn't known.  Unsigned, the difference was thousands of days.
+            int secsRemaining = (length > elapsed) ? (int)((length - elapsed) / 1000) : 0;
             
             std::string currentSeq;
             std::string currentSong;
