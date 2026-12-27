@@ -483,6 +483,10 @@ private:
     // editing the remote list on the MultiSync page takes effect immediately
     // instead of requiring an fppd restart.
     void ReloadSyncDestinations();
+    void SetSyncDestinations(std::vector<struct sockaddr_in>&& addrs);
+    // Adds the configured remotes whose name couldn't be looked up then, once
+    // it can be.
+    void RetryUnresolvedRemotes();
     bool FillInInterfaces();
     bool RemoveInterface(const std::string& interface);
 

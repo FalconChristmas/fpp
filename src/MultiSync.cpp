@@ -86,6 +86,20 @@ static std::condition_variable s_listenerQuiesceCV;
 static int s_listenersInFlight = 0;
 static bool s_listenersShutdown = false;
 
+// The configured remotes whose name could not be looked up when the
+// destinations were last loaded: they were left out, and
+// RetryUnresolvedRemotes() tries them again.  Guarded by m_unicastUpdateLock.
+static std::set<std::string> s_unresolvedRemotes;
+
+// Those lookups, which block for seconds, run on a thread of their own.
+struct RemoteLookups {
+    std::mutex lock;
+    bool running = false;
+    std::map<std::string, uint32_t> found; // name -> address
+};
+static std::shared_ptr<RemoteLookups> s_remoteLookups = std::make_shared<RemoteLookups>();
+static constexpr long long REMOTE_LOOKUP_INTERVAL_MS = 10000;
+
 // Serializes OpenControlSockets(): it is reached lazily from several threads
 // (the main loop, command and API threads), which could each see no socket
 // and open one, leaking all but the last.
@@ -2192,6 +2206,7 @@ void MultiSync::PeriodicPing() {
     }
 
     CheckSystemInfoRefreshes();
+    RetryUnresolvedRemotes();
 }
 
 // How often a remote's HTTP-fetched detail is refreshed, how soon a failed
@@ -3393,6 +3408,111 @@ int MultiSync::OpenControlSockets() {
     return 1;
 }
 
+// Hands m_destAddr's new contents to the send path.  The caller holds
+// m_socketLock: each mmsghdr points at its own element of m_destAddr, so the
+// two vectors must be rebuilt together and never observed half-updated by
+// SendControlPacketViaMsgs().
+void MultiSync::SetSyncDestinations(std::vector<struct sockaddr_in>&& addrs) {
+    m_destAddr = std::move(addrs);
+    m_destMsgs.clear();
+    m_destMsgs.reserve(m_destAddr.size());
+    for (size_t x = 0; x < m_destAddr.size(); x++) {
+        struct mmsghdr msg;
+        memset(&msg, 0, sizeof(msg));
+
+        msg.msg_hdr.msg_name = &m_destAddr[x];
+        msg.msg_hdr.msg_namelen = sizeof(sockaddr_in);
+        msg.msg_hdr.msg_iov = &m_destIovec;
+        msg.msg_hdr.msg_iovlen = 1;
+        msg.msg_len = 0;
+        m_destMsgs.push_back(msg);
+    }
+    LogDebug(VB_SYNC, "%d Remote Sync systems configured\n",
+             (int)m_destAddr.size());
+}
+
+// A remote entered by name that was still booting, or a network that wasn't
+// up, when fppd started: look its name up again until it can be, and add it.
+// Called on the main loop, about once a second.
+void MultiSync::RetryUnresolvedRemotes() {
+    // A reload on another thread holds this while it looks names up.  Don't
+    // wait for it here, on the thread that reads the sync packets.
+    std::unique_lock<std::mutex> updateLock(m_unicastUpdateLock, std::try_to_lock);
+    if (!updateLock) {
+        return;
+    }
+
+    std::map<std::string, uint32_t> found;
+    {
+        std::lock_guard<std::mutex> l(s_remoteLookups->lock);
+        if (s_remoteLookups->running) {
+            return;
+        }
+        found.swap(s_remoteLookups->found);
+    }
+    if (s_unresolvedRemotes.empty()) {
+        return;
+    }
+
+    std::vector<struct sockaddr_in> addrs;
+    for (auto& f : found) {
+        // Not one that was taken off the list, or loaded, in the meantime
+        if (s_unresolvedRemotes.erase(f.first)) {
+            LogInfo(VB_SYNC, "Remote hostname %s can be looked up now, syncing it\n", f.first.c_str());
+            struct sockaddr_in newRemote;
+            memset(&newRemote, 0, sizeof(newRemote));
+            newRemote.sin_family = AF_INET;
+            newRemote.sin_port = htons(FPP_CTRL_PORT);
+            newRemote.sin_addr.s_addr = f.second;
+            addrs.push_back(newRemote);
+        }
+    }
+    if (!addrs.empty()) {
+        {
+            std::unique_lock<std::mutex> lock(m_socketLock);
+            addrs.insert(addrs.begin(), m_destAddr.begin(), m_destAddr.end());
+            SetSyncDestinations(std::move(addrs));
+        }
+        updateLock.unlock();
+        // It dedupes itself against m_destAddr; see ReloadSyncDestinations().
+        if (m_sendUnicast) {
+            UpdateUnicastDestinations();
+        }
+        return;
+    }
+
+    // Often, as a failed lookup is cached for 30 s and a new network address
+    // empties that cache; in between this asks no name server.
+    static long long lastLookup = 0;
+    long long now = GetMonotonicTimeMS();
+    if (now - lastLookup < REMOTE_LOOKUP_INTERVAL_MS) {
+        return;
+    }
+    lastLookup = now;
+
+    std::lock_guard<std::mutex> l(s_remoteLookups->lock);
+    s_remoteLookups->running = true;
+    try {
+        // Detached, and holding only the shared results: a lookup still
+        // stalled when fppd stops must not hold it up.
+        std::thread([state = s_remoteLookups, names = s_unresolvedRemotes]() {
+            SetThreadName("FPP-SyncLookup");
+            std::map<std::string, uint32_t> found;
+            for (auto& name : names) {
+                uint32_t address = 0;
+                if (ResolveHostToIPv4(name, address)) {
+                    found[name] = address;
+                }
+            }
+            std::lock_guard<std::mutex> l(state->lock);
+            state->found = std::move(found);
+            state->running = false;
+        }).detach();
+    } catch (const std::system_error&) {
+        s_remoteLookups->running = false; // tried again at the next interval
+    }
+}
+
 void MultiSync::ReloadSyncDestinations() {
     // Same lock UpdateUnicastDestinations() uses, for the same reason: the
     // resolve step below is slow and runs without m_socketLock, so two
@@ -3424,6 +3544,7 @@ void MultiSync::ReloadSyncDestinations() {
     // network lookup and must not run while m_socketLock is held, since that
     // lock is taken by the send path on the output thread every frame.
     std::vector<struct sockaddr_in> newAddrs;
+    s_unresolvedRemotes.clear();
     for (auto& s : remotes) {
         LogDebug(VB_SYNC, "Setting up Remote Sync for %s\n", s.c_str());
         struct sockaddr_in newRemote;
@@ -3449,6 +3570,7 @@ void MultiSync::ReloadSyncDestinations() {
                        "Error looking up Remote hostname: %s\n",
                        s.c_str());
                 valid = false;
+                s_unresolvedRemotes.insert(s);
             } else {
                 newRemote.sin_addr.s_addr = resolved;
             }
@@ -3469,26 +3591,8 @@ void MultiSync::ReloadSyncDestinations() {
     m_sendUnicast = sendUnicast;
 
     {
-        // Swap the whole list in at once.  Each mmsghdr points at its own
-        // element of m_destAddr, so the two vectors must be rebuilt together
-        // and never observed half-updated by SendControlPacketViaMsgs().
         std::unique_lock<std::mutex> lock(m_socketLock);
-        m_destAddr = std::move(newAddrs);
-        m_destMsgs.clear();
-        m_destMsgs.reserve(m_destAddr.size());
-        for (size_t x = 0; x < m_destAddr.size(); x++) {
-            struct mmsghdr msg;
-            memset(&msg, 0, sizeof(msg));
-
-            msg.msg_hdr.msg_name = &m_destAddr[x];
-            msg.msg_hdr.msg_namelen = sizeof(sockaddr_in);
-            msg.msg_hdr.msg_iov = &m_destIovec;
-            msg.msg_hdr.msg_iovlen = 1;
-            msg.msg_len = 0;
-            m_destMsgs.push_back(msg);
-        }
-        LogDebug(VB_SYNC, "%d Remote Sync systems configured\n",
-                 (int)m_destAddr.size());
+        SetSyncDestinations(std::move(newAddrs));
 
         if (!sendUnicast) {
             // "Send to ALL KNOWN remotes" is off, so drop that list rather than
