@@ -1540,6 +1540,8 @@ void Playlist::ReleaseRetired(void) {
     }
 }
 
+static void StopOrSkipEntry(PlaylistEntryBase* entry); // with NextItem() below
+
 /*
  *
  */
@@ -1584,6 +1586,17 @@ int Playlist::Process(void) {
                m_sectionPosition, m_currentSectionStr.c_str());
         StopNowImpl();
         return 0;
+    }
+
+    // Stop Gracefully lets the item that is playing finish.  In the global pause,
+    // and while an instant-only playlist holds its next pass, none is: the current
+    // one hasn't started, so skip it, and the graceful stop below ends the playlist.
+    if ((m_isInGlobalPause || m_loopHoldUntilMS) && (m_status == FPP_STATUS_STOPPING_GRACEFULLY) &&
+        (m_currentSectionStr != "LeadOut")) {
+        m_shouldStartGlobalPause = false;
+        m_isInGlobalPause = false;
+        m_loopHoldUntilMS = 0;
+        StopOrSkipEntry(m_currentSection->at(m_sectionPosition));
     }
 
     // Holding off the next pass of an instant-only repeating playlist.
