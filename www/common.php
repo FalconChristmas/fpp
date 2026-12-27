@@ -5474,16 +5474,16 @@ function InlineBackupBlobs($json, $blob_dir, &$error = '')
 /**
  * Deletes blobs that no backup refers to any more.
  *
- * $referenced has to be the complete set for the directory, so this is only
- * safe to call from somewhere that has just listed every backup in it - see
- * pruneOrRemoveAgedBackupFiles().  Given an incomplete set it would delete data
- * that is still in use, so it declines to do anything when handed nothing.
+ * $referenced has to be the complete set for the directory: given an incomplete
+ * one it would delete data that is still in use.  Left out, it is read from the
+ * backups in the directory, and nothing is removed if any of them can't be read
+ * or is still being written.
  *
  * @param string $backup_dir
- * @param array $referenced Hashes still in use, as keys.
+ * @param array|null $referenced Hashes still in use, as keys.
  * @return int Number of blobs removed.
  */
-function CollectUnreferencedBackupBlobs($backup_dir, $referenced)
+function CollectUnreferencedBackupBlobs($backup_dir, $referenced = null)
 {
     $blob_dir = GetBackupBlobDir($backup_dir);
     if (!is_dir($blob_dir)) {
@@ -5493,6 +5493,17 @@ function CollectUnreferencedBackupBlobs($backup_dir, $referenced)
     $blobs = @scandir($blob_dir);
     if ($blobs === false) {
         return 0;
+    }
+
+    //Only now, with the blobs listed: a backup being made has its file there
+    //before its blobs, so any blob in the list has its backup seen here.
+    if ($referenced === null) {
+        $complete = true;
+        $referenced = GetBackupBlobReferenceMap($backup_dir, $complete);
+        if (!$complete) {
+            error_log("SETTINGS BACKUP: NOT removing unused config blobs, not every backup in $backup_dir could be read");
+            return 0;
+        }
     }
 
     $removed = 0;
@@ -5523,15 +5534,18 @@ function CollectUnreferencedBackupBlobs($backup_dir, $referenced)
  * re-read.
  *
  * @param string $backup_dir Directory holding the backup files.
+ * @param bool $complete Set to false if a backup couldn't be read, or is still
+ *                       being written, so that references may be missing.
  * @return array Blob hash => array of backup filenames that reference it.
  */
-function GetBackupBlobReferenceMap($backup_dir)
+function GetBackupBlobReferenceMap($backup_dir, &$complete = true)
 {
     $map = array();
     $cache = LoadBackupMetadataCache();
     $names = @scandir($backup_dir);
 
     if ($names === false) {
+        $complete = false;
         return $map;
     }
 
@@ -5554,7 +5568,12 @@ function GetBackupBlobReferenceMap($backup_dir)
             isset($cache[$path]['mtime']) && $cache[$path]['mtime'] === $mtime) {
             $refs = $cache[$path]['blob_refs'];
         } else {
-            $refs = array_values(BackupBlobRefsInJson(@file_get_contents($path)));
+            $json = @file_get_contents($path);
+            //Empty or cut short: being written, unless it has been so for a while
+            if ($json === false || (!str_ends_with(rtrim($json), '}') && $mtime > time() - 600)) {
+                $complete = false;
+            }
+            $refs = array_values(BackupBlobRefsInJson($json));
         }
 
         foreach ($refs as $hash) {

@@ -2493,6 +2493,11 @@ function pruneOrRemoveAgedBackupFiles()
     //gets all the files in the configs/backup directory via the API now since it will look in multiple areas
     $config_dir_files = file_get_contents(LocalWebURL('/api/backups/configuration/list'));
     $config_dir_files = json_decode($config_dir_files, true);
+    if (!is_array($config_dir_files)) {
+        //Without the list there is no telling what is old, or which blobs are still in use
+        error_log('SETTINGS BACKUP: NOT removing old JSON Settings backup files, the list of backups could not be read');
+        return;
+    }
     $config_dir_files_tmp = $config_dir_files;
     $backups_to_delete = array();
     $num_backups_deleted = 0;
@@ -2600,31 +2605,10 @@ function pruneOrRemoveAgedBackupFiles()
 
     //Now the old backups are gone, drop any blob they were the last user of.
     //
-    //$config_dir_files is the complete listing this function fetched above, so
-    //subtracting the ones just deleted leaves the full set of backups that
-    //remain - and every hash any of them still needs.  Working from anything
-    //less than a complete set would delete data that is still referenced, which
-    //is why this is done here and not from somewhere with a partial view.
-    $deleted_backups = array();
-    foreach ($backups_to_delete as $deleted_backup) {
-        $deleted_backups[$deleted_backup['backup_filename']] = true;
-    }
-
-    $referenced_blobs = array();
-    foreach ($config_dir_files as $remaining_backup) {
-        if (isset($deleted_backups[$remaining_backup['backup_filename']])) {
-            continue;
-        }
-        if (!empty($remaining_backup['backup_alternative_location'])) {
-            //Lives on the removable device, along with its own copy of the blobs
-            continue;
-        }
-        foreach (isset($remaining_backup['backup_blob_refs']) ? $remaining_backup['backup_blob_refs'] : array() as $hash) {
-            $referenced_blobs[$hash] = $hash;
-        }
-    }
-
-    $blobs_removed = CollectUnreferencedBackupBlobs(GetDirSetting('JsonBackups'), $referenced_blobs);
+    //The references come from the backups still in the player's own directory, not
+    //from the listing above: there, a backup that is on the drive too is only
+    //listed as the drive's, though the copy here needs its blobs as well.
+    $blobs_removed = CollectUnreferencedBackupBlobs(GetDirSetting('JsonBackups'));
     if ($blobs_removed > 0) {
         error_log("SETTINGS BACKUP: Removed ($blobs_removed) stored config blobs that no remaining backup referenced" . PHP_EOL);
     }

@@ -574,9 +574,17 @@ function GetAvailableJSONBackups(){
 		$dir_jsonbackupsalternate = GetDirSetting('JsonBackupsAlternate');
 
 		//$settings['jsonConfigBackupUSBLocation'] is the selected alternative drive to stop backups to
-		$json_config_backup_filenames_on_alternative = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'read_directory_files', array($dir_jsonbackupsalternate, false, true, 'asc'));
-		//Process the backup files to extra some info about them
-		$json_config_backup_filenames_on_alternative =  DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'process_jsonbackup_file_data_helper', array($json_config_backup_filenames_on_alternative, $dir_jsonbackupsalternate));
+		$alternative_result = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'read_directory_files', array($dir_jsonbackupsalternate, false, true, 'asc'), '/mnt/tmp', true, false, true);
+		if (!isset($alternative_result['error'])) {
+			//Process the backup files to extra some info about them
+			$alternative_result = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'process_jsonbackup_file_data_helper', array($alternative_result['dirs'], $dir_jsonbackupsalternate), '/mnt/tmp', true, false, true);
+		}
+		if (isset($alternative_result['error'])) {
+			//The drive can't be used right now (mounted elsewhere, busy): still list the backups on this player
+			error_log('GetAvailableJSONBackups: backups on ' . $settings['jsonConfigBackupUSBLocation'] . ' not listed - ' . $alternative_result['error']);
+		} else {
+			$json_config_backup_filenames_on_alternative = $alternative_result['dirs'];
+		}
 	}
 	//Merge the results together, if the same backup name exists in the alternative backup location it will overwrite the record from the local cnfig directory
 	$json_config_backup_filenames_clean = array_merge($json_config_backup_filenames, $json_config_backup_filenames_on_alternative);
@@ -874,7 +882,12 @@ function GetAvailableJSONBackupsOnDevice(){
 	//Get the full directory path for the type of directory type we're processing
 	$dir_jsonbackupsalternate = GetDirSetting('JsonBackupsAlternate');
 
-	$json_config_backup_filenames = DriveMountHelper($deviceName, 'read_directory_files', array($dir_jsonbackupsalternate, false, true));
+	$result = DriveMountHelper($deviceName, 'read_directory_files', array($dir_jsonbackupsalternate, false, true), '/mnt/tmp', true, false, true);
+	if (isset($result['error'])) {
+		//The reason in place of the names, as GetAvailableBackupsOnDevice() does
+		return json(array($result['error']));
+	}
+	$json_config_backup_filenames = $result['dirs'];
 
 	//do some additional massaging of the data
 	//Backup files only - the directory also holds the blob store subdirectory,
@@ -887,6 +900,30 @@ function GetAvailableJSONBackupsOnDevice(){
 	));
 
 	return json($json_config_backup_filenames);
+}
+
+/**
+ * Reads a backup and puts back what is stored out of line, see InlineBackupBlobs().
+ *
+ * A DriveMountHelper() callback: the blobs of a backup on a drive are on the drive
+ * too, so they have to be read while it is mounted.
+ *
+ * @param string $fullPath Backup file.
+ * @param string $blobDir  Where that backup's blobs live.
+ * @return array 'exists', 'contents' (false if it can't be read or made whole) and 'error' (why not).
+ */
+function ReadWholeJsonBackup($fullPath, $blobDir)
+{
+	if (!file_exists($fullPath)) {
+		return array('exists' => false, 'contents' => false, 'error' => 'File Not Found');
+	}
+	$raw = file_get_contents($fullPath);
+	if ($raw === false) {
+		return array('exists' => true, 'contents' => false, 'error' => 'the file could not be read from the device');
+	}
+	$error = '';
+	$contents = InlineBackupBlobs($raw, $blobDir, $error);
+	return array('exists' => true, 'contents' => $contents, 'error' => $error);
 }
 
 /**
@@ -979,13 +1016,10 @@ function RestoreJsonBackup(){
 		} else if ((strtolower($restore_from_directory) === 'jsonbackupsalternate')) {
 			if (isset($settings['jsonConfigBackupUSBLocation']) && !empty($settings['jsonConfigBackupUSBLocation']) && strtolower($settings['jsonConfigBackupUSBLocation']) !== 'none') {
 				//Mount and read the json backup from the jsonConfigBackupUSBLocation location
-				$file_contents = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'file_get_contents', array($fullPath));
-
 				//As above, rebuild the backup before decoding it
-				$blob_error = '';
-				if ($file_contents !== FALSE) {
-					$file_contents = InlineBackupBlobs($file_contents, GetBackupBlobDir($dir), $blob_error);
-				}
+				$result = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'ReadWholeJsonBackup', array($fullPath, GetBackupBlobDir($dir)), '/mnt/tmp', true, false, true);
+				$file_contents = isset($result['error']) ? false : $result['dirs']['contents'];
+				$blob_error = isset($result['error']) ? $result['error'] : $result['dirs']['error'];
 
 				//If the file was read ok, $file_contents will be false if there was issue reading the file
 				if ($file_contents !== FALSE) {
@@ -998,6 +1032,12 @@ function RestoreJsonBackup(){
 						(!empty($blob_error) ? ' ' . $blob_error : '');
 				}
 			}
+		}
+
+		//The backup is there but can't be had whole: say why, doRestore() would call it invalid
+		if (!empty($blob_error)) {
+			$restore_status['Success'] = false;
+			return json($restore_status);
 		}
 
 		//Perform the restore
@@ -1083,19 +1123,18 @@ function DownloadJsonBackup(){
 		//Use our DriveMountHelper to mount the specified USB drive and check if the file exists
 		$fileExists = false;
 		if (isset($settings['jsonConfigBackupUSBLocation']) && !empty($settings['jsonConfigBackupUSBLocation']) && strtolower($settings['jsonConfigBackupUSBLocation']) !== 'none') {
-			$fileExists = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'file_exists', array($fullPath));
+			//As above - the copy on the device carries its own blobs alongside it,
+			//because copying backups there is an rsync of the whole directory.
+			$result = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'ReadWholeJsonBackup', array($fullPath, GetBackupBlobDir($dir)), '/mnt/tmp', true, false, true);
+			if (isset($result['error'])) {
+				return json(array("Status" => $result['error'], "file" => $fileName, "dir" => $dirName));
+			}
+			$fileExists = $result['dirs']['exists'];
+			$outgoing = $result['dirs']['contents'];
+			$blob_error = $result['dirs']['error'];
 		}
 
 		if ($fileExists) {
-			//As above - the copy on the device carries its own blobs alongside it,
-			//because copying backups there is an rsync of the whole directory.
-			$blob_error = '';
-			$raw = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'file_get_contents', array($fullPath));
-			$outgoing = ($raw === false) ? false : InlineBackupBlobs($raw, GetBackupBlobDir($dir), $blob_error);
-			if ($raw === false) {
-				$blob_error = 'the file could not be read from the device';
-			}
-
 			if ($outgoing === false) {
 				error_log("DownloadJsonBackup: cannot rebuild '$fullPath' - $blob_error");
 				return json(array("Status" => "Unable to rebuild backup: " . $blob_error, "file" => $fileName, "dir" => $dirName));
@@ -1160,7 +1199,12 @@ function DeleteJsonBackup(){
 
 		//Mount the drive and see if the file exists
 		if (isset($settings['jsonConfigBackupUSBLocation']) && !empty($settings['jsonConfigBackupUSBLocation']) && strtolower($settings['jsonConfigBackupUSBLocation']) !== 'none') {
-			$fileExists = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'file_exists', array($fullPath));
+			$result = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'file_exists', array($fullPath), '/mnt/tmp', true, false, true);
+			if (isset($result['error'])) {
+				//Leave the player's own copy too, or the backup would still be on the drive
+				return json(array("Status" => $result['error'], "file" => $fileName, "dir" => $dirName));
+			}
+			$fileExists = $result['dirs'];
 		}
 	}
 
@@ -1177,7 +1221,11 @@ function DeleteJsonBackup(){
 			//Use our DriveMountHelper to mount the specified USB drive and check if the file exists
 			// Mount the drive and delete the file
 			if (isset($settings['jsonConfigBackupUSBLocation']) && !empty($settings['jsonConfigBackupUSBLocation']) && strtolower($settings['jsonConfigBackupUSBLocation']) !== 'none') {
-				$fileDeleted = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'unlink', array($fullPath));
+				$result = DriveMountHelper($settings['jsonConfigBackupUSBLocation'], 'unlink', array($fullPath), '/mnt/tmp', true, false, true);
+				if (isset($result['error'])) {
+					return json(array("Status" => $result['error'], "file" => $fileName, "dir" => $dirName));
+				}
+				$fileDeleted = $result['dirs'];
 			}
 
 			//ALSO check if the file exists in the /home/fpp/media location, because the backup we're deleting could have been copied to USB from location
@@ -1187,7 +1235,8 @@ function DeleteJsonBackup(){
 			$fileExists_alt = file_exists($fullPath_alt);
 			//If the file exists in /home/media then delete it also as we want to delete copies of the file in both locations
 			//it will exist in both locations if a USB device is selected to copy backups to
-			if($fileExists_alt == true){
+			//Not if the drive's copy is still there, or can't be reached: this may be the last good one
+			if($fileExists_alt == true && $fileDeleted){
 				//delete it
 				unlink($fullPath_alt);
 			}
