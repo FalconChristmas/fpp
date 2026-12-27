@@ -547,9 +547,9 @@ void UDPOutputData::SaveFrame(unsigned char* channelData, int len) {
 }
 
 bool UDPOutputData::NeedToOutputFrame(unsigned char* channelData, int startChannel, int savedIdx, int count) {
-    // A frame prepared but not sent (the data changed first, as a stop's
-    // blanking does) is saved all the same.  A new one matching it was taken
-    // for unchanged and left out, and the controller stayed lit.
+    // A frame can be prepared, and saved, without being sent: the data changed
+    // first, as a stop's blanking does.  The controller doesn't show that one,
+    // so nothing may be left out for matching it.
     if (deDuplicate && savedFrameSent && skippedFrames < 10) {
         // Not saved yet, or (defensively) the caller wants a range the saved
         // frame does not cover.  Report it as changed so it is sent and
