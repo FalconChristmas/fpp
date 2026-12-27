@@ -314,9 +314,16 @@ int Player::StartScheduledPlaylist(const std::string& name, const int position,
 }
 
 int Player::AdjustPlaylistStopTime(const int seconds) {
-    if ((GetStatus() != FPP_STATUS_PLAYLIST_PLAYING) &&
-        (GetStatus() != FPP_STATUS_STOPPING_GRACEFULLY) &&
-        (GetStatus() != FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP)) {
+    PlaylistStatus status = GetStatus();
+    if ((status == FPP_STATUS_STOPPING_GRACEFULLY) ||
+        (status == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP)) {
+        // Moving the stop time doesn't take back a stop that is under way.
+        // The Status page hides its Extend buttons then.
+        LogInfo(VB_SCHEDULE, "Tried to extend a running playlist, but it is already stopping.\n");
+        return 0;
+    }
+
+    if (status != FPP_STATUS_PLAYLIST_PLAYING) {
         LogInfo(VB_SCHEDULE, "Tried to extend a running playlist, but there is no playlist running.\n");
         return 0;
     }
