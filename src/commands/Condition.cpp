@@ -218,6 +218,33 @@ static std::string EvaluateNameOrExpression(const std::string& text, bool& compi
     return EvaluateConditionExpression(text);
 }
 
+// A Check's Value. The two limits of a "between" are evaluated one by one: as
+// one text, "-10,5" is a formula, and the calculator only gives its last number,
+// 5. A single variable that holds both limits is still looked up as a whole.
+static std::string EvaluateValue(const std::string& comparatorStr, const std::string& text, bool& compiled) {
+    size_t comma = std::string::npos;
+    if (comparatorStr == "between") {
+        int depth = 0; // the comma in "min(2,3),5" that is not in brackets
+        for (size_t i = 0; i < text.size() && comma == std::string::npos; i++) {
+            if (text[i] == '(') {
+                depth++;
+            } else if (text[i] == ')') {
+                depth--;
+            } else if (text[i] == ',' && depth <= 0) {
+                comma = i;
+            }
+        }
+    }
+    if (comma == std::string::npos || WithoutVariableNames(text).find(',') == std::string::npos) {
+        return EvaluateNameOrExpression(text, compiled);
+    }
+    std::string low = EvaluateNameOrExpression(text.substr(0, comma), compiled);
+    if (!compiled) {
+        return "";
+    }
+    return low + "," + EvaluateNameOrExpression(text.substr(comma + 1), compiled);
+}
+
 // Same branch order as EvaluateNameOrExpression() above (kept as a separate
 // function rather than refactored into one, so a classify-only caller like
 // GET /api/variables?validateExpression doesn't need a live Variables value
@@ -583,7 +610,7 @@ public:
         // comparing one computed value against another) without needing any
         // manual "=" or "%%...%%" syntax.
         bool rhsCompiled;
-        std::string rhs = EvaluateNameOrExpression(value, rhsCompiled);
+        std::string rhs = EvaluateValue(comparatorStr, value, rhsCompiled);
         if (!rhsCompiled) {
             WarnFormulaOnce(value);
             bool result = negate; // not found, as above
@@ -615,7 +642,7 @@ void ConditionNode::PreviewLeafResult(const std::string& source, const std::stri
     lhsFound = true;
     lhsValue = ReadConditionSourceValue(source, name, lhsFound);
     bool rhsCompiled;
-    rhsValue = EvaluateNameOrExpression(value, rhsCompiled);
+    rhsValue = EvaluateValue(comparatorStr, value, rhsCompiled);
     if (!lhsFound || !rhsCompiled) {
         result = negate;
         return;
