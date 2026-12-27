@@ -1373,7 +1373,7 @@ bool Sequence::WriteBridgeData(uint8_t* data, int startChannel, int len) {
 }
 
 bool Sequence::WriteBridgeData(uint8_t* data, int startChannel, int len, bool& warnDue) {
-    if (this->IsSequenceRunning() && m_prioritize_sequence_over_bridge) {
+    if (IsIgnoringBridgeData()) {
         // "Warn If Sequence Running" sets both flags.
         if (m_warn_if_bridging) {
             warnDue = true;
@@ -1433,4 +1433,8 @@ void Sequence::SetBridgeData(uint8_t* data, int startChannel, int len, uint64_t 
 
 bool Sequence::hasBridgeData() {
     return m_hasBridgeRanges.load(std::memory_order_relaxed);
+}
+
+bool Sequence::IsIgnoringBridgeData() {
+    return IsSequenceRunning() && m_prioritize_sequence_over_bridge;
 }

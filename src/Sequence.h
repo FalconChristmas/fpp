@@ -91,6 +91,9 @@ public:
     int SequenceIsPaused(void);
 
     bool hasBridgeData();
+    // A sequence is running and Bridge Data Priority puts it first: bridge
+    // data that comes in now is dropped.
+    bool IsIgnoringBridgeData();
     bool isDataProcessed() const { return m_dataProcessed.load(std::memory_order_acquire); }
     void setDataNotProcessed() { m_dataProcessed = false; }
 
