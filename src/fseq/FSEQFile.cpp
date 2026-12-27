@@ -1331,7 +1331,10 @@ public:
             m_blocksToRead.push_back(block + 1);
             m_blocksToRead.push_back(block + 2);
             m_blocksToRead.push_back(block + 3);
-            m_firstBlock = block;
+            if (!m_haveReadThread) {
+                // where reading started, which getBlock() tells slow storage by
+                m_firstBlock = block;
+            }
         }
         if (m_haveReadThread) {
             // Already reading ahead for this file.  Starting another here
