@@ -724,11 +724,28 @@ void PixelOverlayManager::doOverlays(uint8_t* channels) {
             m->flushOverlayBuffer();
         }
     }
-    // Second, do any sub-models
+    // Second, do any sub-models.  Those with something new come last, in the
+    // order they were enabled; the others, drawn only if their parent changed,
+    // before them in the order they were last drawn.  So where they overlap,
+    // what was drawn last stays on top.
+    static std::vector<std::pair<uint64_t, PixelOverlayModelSub*>> subs; // under activeModelsLock
+    subs.clear();
     for (auto m : activeModels) {
         if (m->getType() == "Sub") {
-            m->doOverlay(channels);
+            PixelOverlayModelSub* sub = static_cast<PixelOverlayModelSub*>(m);
+            subs.emplace_back(sub->drawOrder(), sub);
         }
+    }
+    std::stable_sort(subs.begin(), subs.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& s : subs) {
+        // Drawing one marks the parent as clean, so every submodel of a parent
+        // that changed has to be told before that.
+        if (PixelOverlayModel* parent = s.second->changedParent()) {
+            for (auto& o : subs) {
+                o.second->parentChanged(parent);
+            }
+        }
+        s.second->doOverlay(channels);
     }
     // Then do any non-subs
     for (auto m : activeModels) {

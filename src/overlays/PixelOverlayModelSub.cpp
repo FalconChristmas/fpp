@@ -335,6 +335,20 @@ uint32_t PixelOverlayModelSub::outputChannelForData(uint32_t dataOffset) const {
     return outputMap[slot];
 }
 
+uint64_t PixelOverlayModelSub::drawOrder() {
+    return gridMode || needRefresh() ? UINT64_MAX : lastDrawn;
+}
+PixelOverlayModel* PixelOverlayModelSub::changedParent() {
+    std::lock_guard<std::mutex> l(parentLock);
+    return parent && parent->needRefresh() ? parent : nullptr;
+}
+void PixelOverlayModelSub::parentChanged(const PixelOverlayModel* p) {
+    std::lock_guard<std::mutex> l(parentLock);
+    if (parent == p) {
+        drawAgain = true;
+    }
+}
+
 void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
     if (PixelOverlayModel::overlayBufferIsDirty())
         flushOverlayBuffer();
@@ -367,9 +381,12 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
         return;
     }
 
-    dirtyBuffer = dirtyBuffer | p->needRefresh();
+    dirtyBuffer = dirtyBuffer | drawAgain | p->needRefresh();
     if (!dirtyBuffer)
         return;
+    drawAgain = false;
+    static uint64_t draws = 0;
+    lastDrawn = ++draws;
 
     // channelData is packed at this model's node width, but the parent reads
     // the region at its own bytes per pixel. A UI-made submodel is 3 channels
@@ -389,7 +406,13 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
         data = repacked.data();
     }
     p->setData(data, xOffset, yOffset, width, height, state);
-    p->doOverlay(channels);
+    if (getState().getState() == PixelOverlayState::PixelState::Disabled || p->getType() == "Sub") {
+        p->doOverlay(channels);
+    } else {
+        // doOverlays() draws the parent once, after all of its submodels.  For
+        // a framebuffer each time is a copy of the whole screen.
+        p->setBufferIsDirty(false);
+    }
     dirtyBuffer = false;
 }
 
