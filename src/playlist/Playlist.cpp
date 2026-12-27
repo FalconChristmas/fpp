@@ -2955,6 +2955,9 @@ void Playlist::NextItem(void) {
         return;
     }
     
+    // The current entry hasn't started yet
+    const bool waiting = m_isInGlobalPause || m_loopHoldUntilMS;
+
     // Clear global pause state when manually navigating
     m_shouldStartGlobalPause = false;
     m_isInGlobalPause = false;
@@ -3008,7 +3011,7 @@ void Playlist::NextItem(void) {
     }
 
     PlaylistEntryBase* entry = CurrentEntry();
-    if (!somewhereToGo && entry && !entry->IsPlaying() && dynamic_cast<PlaylistEntryBranch*>(entry)) {
+    if (!somewhereToGo && waiting && dynamic_cast<PlaylistEntryBranch*>(entry)) {
         // Only its test tells whether a waiting Branch has somewhere to go, so
         // run it (pos is still its own), as Next during the item before it
         // does.  Skipped, it would send Process() where it went the last time.
