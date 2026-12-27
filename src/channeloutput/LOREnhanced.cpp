@@ -114,6 +114,7 @@ LOREnhancedOutput::LOREnhancedOutput(unsigned int startChannel, unsigned int cha
     data(nullptr) {}
 LOREnhancedOutput::~LOREnhancedOutput() {
     if (data) {
+        data->StopHeartbeat();
         delete data;
     }
 }
@@ -196,7 +197,7 @@ int LOREnhancedOutput::Init(Json::Value config) {
     if (!data->setupSerialPort(config, data->speed, "8N1")) {
         return 0;
     }
-    data->StartHeartbeat();
+    data->StartHeartbeat([this](const unsigned char* channelData) { return SendChanges(channelData); });
 
     return ChannelOutput::Init(config);
 }
@@ -345,10 +346,14 @@ int LOREnhancedOutput::EncodeUnit(int unitIdx, const unsigned char* cur, unsigne
 int LOREnhancedOutput::SendData(unsigned char* channelData) {
     LogDebug(VB_CHANNELDATA, "LOREnhancedOutput::SendData()\n");
 
-    const int count = data->units.size();
-    if (!count) {
-        return m_channelCount;
+    if (!data->units.empty()) {
+        data->SendFrame(channelData, m_channelCount);
     }
+    return m_channelCount;
+}
+
+bool LOREnhancedOutput::SendChanges(const unsigned char* channelData) {
+    const int count = data->units.size();
 
     // Changes that do not fit the frame's budget stay unsent and go out on
     // a later frame; a unit can be brought up to date over several frames
@@ -416,5 +421,5 @@ int LOREnhancedOutput::SendData(unsigned char* channelData) {
             checked = 0;
         }
     }
-    return m_channelCount;
+    return allSent;
 }

@@ -87,6 +87,7 @@ LOROutput::LOROutput(unsigned int startChannel, unsigned int channelCount) :
     data(nullptr) {}
 LOROutput::~LOROutput() {
     if (data) {
+        data->StopHeartbeat();
         delete data;
     }
 }
@@ -159,7 +160,7 @@ int LOROutput::Init(Json::Value config) {
     }
 
     LOR_SetupIntensityMap(data);
-    data->StartHeartbeat();
+    data->StartHeartbeat([this](const unsigned char* channelData) { return SendChanges(channelData); });
 
     return ChannelOutput::Init(config);
 }
@@ -187,11 +188,16 @@ int LOROutput::SendData(unsigned char* channelData) {
         return 0;
     }
 
+    data->SendFrame(channelData, m_channelCount);
+    return m_channelCount;
+}
+
+bool LOROutput::SendChanges(const unsigned char* channelData) {
     // Channels past unit 0xF0 cannot be addressed (higher IDs are reserved,
     // 0xFF is broadcast), so they are left out rather than wrapped.
     int count = std::min((int)m_channelCount, (LOR_MAX_UNIT_ID - data->controllerOffset) * 16);
     if (count <= 0) {
-        return m_channelCount;
+        return true;
     }
 
     // Changes that do not fit the frame's budget stay pending (lastValue is
@@ -202,7 +208,8 @@ int LOROutput::SendData(unsigned char* channelData) {
     data->batchCount = 0;
 
     int i = data->scanStart;
-    for (int checked = 0; checked < count && data->batchCount < maxCmds; checked++) {
+    int checked = 0;
+    for (; checked < count && data->batchCount < maxCmds; checked++) {
         if (data->lastValue[i] != channelData[i]) {
             LOR_QueueChannel(data, i, channelData[i]);
         }
@@ -211,6 +218,7 @@ int LOROutput::SendData(unsigned char* channelData) {
         }
     }
     data->scanStart = i;
+    bool allSent = checked == count;
 
     // With room left over, resend a few channels that have not changed.  A
     // unit that missed a command (line noise, waking up, power cycled) would
@@ -242,7 +250,8 @@ int LOROutput::SendData(unsigned char* channelData) {
             for (int c = written / LOR_INTENSITY_SIZE; c < data->batchCount; c++) {
                 data->lastValue[data->batchChannel[c]] = LOR_UNKNOWN;
             }
+            allSent = false;
         }
     }
-    return m_channelCount;
+    return allSent;
 }
