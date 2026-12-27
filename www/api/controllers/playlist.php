@@ -584,9 +584,18 @@ function cleanMedialNamesInPlaylist(&$playlistObj, $section)
  */
 function LockPlaylistFile($filename)
 {
-    $lock = @fopen($filename, 'r');
-    if ($lock !== false) {
-        flock($lock, LOCK_EX);
+    // Each save puts a new file in place of the old one, so a request that waited
+    // can hold the lock of a file that is no longer there: lock the new one.
+    // Not endlessly, where a file system gives no lasting inode numbers.
+    for ($try = 0; $try < 100; $try++) {
+        $lock = @fopen($filename, 'r');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            break;
+        }
+        clearstatcache(true, $filename);
+        if (@fileinode($filename) === fstat($lock)['ino']) {
+            break;
+        }
     }
     return $lock;
 }
@@ -602,6 +611,19 @@ function UnlockPlaylistFile($lock)
     if ($lock !== false) {
         fclose($lock);
     }
+}
+
+/**
+ * Write a playlist file: all of the new version, or nothing and the old one
+ * stays as it was.
+ *
+ * @param string $filename Path of the playlist file.
+ * @param string|false $json New contents, as json_encode() returned them.
+ * @return bool Whether it was written.
+ */
+function WritePlaylistFile($filename, $json)
+{
+    return $json !== false && WriteFileAtomic($filename, $json);
 }
 
 /**
@@ -626,6 +648,7 @@ function UnlockPlaylistFile($lock)
  * }
  * ```
  * @response 400 The request did not contain a playlist, or a section is not a list
+ * @response 500 The playlist could not be written; an existing one is left as it is
  */
 function playlist_insert()
 {
@@ -650,9 +673,9 @@ function playlist_insert()
     $json = json_encode($playlist/*, JSON_PRETTY_PRINT*/);
 
     $lock = LockPlaylistFile($filename);
-    $f = file_put_contents($filename, $json);
+    $written = WritePlaylistFile($filename, $json);
     UnlockPlaylistFile($lock);
-    if ($f != false) {
+    if ($written) {
 
         //Trigger a JSON Configuration Backup
         GenerateBackupViaAPI('Playlist ' . $playlistName . ' was created.');
@@ -790,7 +813,7 @@ function GetPlaylist($playlistName)
     if ($path === false) {
         return null;
     }
-    $jsonStr = file_get_contents($path, LOCK_SH);
+    $jsonStr = file_get_contents($path);
 
     return json_decode($jsonStr);
 }
@@ -872,6 +895,7 @@ function playlist_get()
  * }
  * ```
  * @response 400 The request did not contain a playlist, or a section is not a list
+ * @response 500 The playlist could not be written; an existing one is left as it is
  */
 function playlist_update()
 {
@@ -929,9 +953,9 @@ function playlist_update()
     updatePlaylistInfo($playlist);
 
     $json = json_encode($playlist, JSON_PRETTY_PRINT);
-    $f = file_put_contents($filename, $json);
+    $written = WritePlaylistFile($filename, $json);
     UnlockPlaylistFile($lock);
-    if ($f != false) {
+    if ($written) {
         //Trigger a JSON Configuration Backup
         GenerateBackupViaAPI('Playlist ' . $playlistName . ' was updated.');
     } else {
@@ -1001,7 +1025,7 @@ function playlist_delete()
  * ```json
  * {"Status": "OK", "Message": ""}
  * ```
- * @response 500 The playlist file is not valid JSON; it is left as it is
+ * @response 500 The playlist file is not valid JSON, or could not be written; it is left as it is
  */
 function PlaylistSectionInsertItem()
 {
@@ -1039,9 +1063,9 @@ function PlaylistSectionInsertItem()
 
         $json = json_encode($playlist, JSON_PRETTY_PRINT);
 
-        $f = file_put_contents($filename, $json);
+        $written = WritePlaylistFile($filename, $json);
         UnlockPlaylistFile($lock);
-        if ($f != false) {
+        if ($written) {
             $resp['Status'] = 'OK';
             $resp['Message'] = '';
             $resp['playlistName'] = $playlistName;
@@ -1050,8 +1074,9 @@ function PlaylistSectionInsertItem()
             //Trigger a JSON Configuration Backup
             GenerateBackupViaAPI('Playlist ' . $playlistName . ' content was modified.');
         } else {
-            $playlist['Status'] = 'Error';
-            $playlist['Message'] = 'Unable to open file for writing';
+            http_response_code(500);
+            $resp['Status'] = 'Error';
+            $resp['Message'] = 'Unable to open file for writing';
         }
     } else {
         $resp['Status'] = 'Error';
