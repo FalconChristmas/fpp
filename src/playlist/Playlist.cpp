@@ -2915,10 +2915,10 @@ void Playlist::RestartItem(void) {
     Start();
 }
 
-// End the current entry, for Process() to move on from.  In the global pause
-// before it the entry hasn't started, so there is nothing for its own Stop()
-// to stop: it is only marked finished, as an entry that never ran doesn't
-// count as finished and the playlist would wait for it for good.
+// End the current entry, for Process() to move on from.  It may not have
+// started yet: during the global pause, and while a playlist of instant items
+// holds its next pass, the current entry is the one still waiting.  That one has
+// nothing to stop and is only marked finished, or Process() would wait for it.
 static void StopOrSkipEntry(PlaylistEntryBase* entry) {
     if (!entry) {
         return;
@@ -3007,8 +3007,16 @@ void Playlist::NextItem(void) {
         return;
     }
 
+    PlaylistEntryBase* entry = CurrentEntry();
+    if (!somewhereToGo && entry && !entry->IsPlaying() && dynamic_cast<PlaylistEntryBranch*>(entry)) {
+        // Only its test tells whether a waiting Branch has somewhere to go, so
+        // run it (pos is still its own), as Next during the item before it
+        // does.  Skipped, it would send Process() where it went the last time.
+        somewhereToGo = true;
+    }
+
     // With nowhere to go, Process() ends the playlist.
-    StopOrSkipEntry(CurrentEntry());
+    StopOrSkipEntry(entry);
 
     if (somewhereToGo) {
         pos--;
