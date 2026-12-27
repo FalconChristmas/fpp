@@ -249,6 +249,8 @@ private:
     // The value m_volume is to be at.  Shared with the start thread, which
     // fades up to it and may outlive this object.
     const std::shared_ptr<std::atomic<double>> m_level = std::make_shared<std::atomic<double>>(1.0);
+    std::atomic<int> m_slotVolume{100}; // SetVolume()'s
+    double UpdateLevel();
     std::atomic<bool> m_playing{false};     // written from GStreamer thread (BusSyncHandler), read from main loop
     std::atomic<bool> m_shutdownFlag{false};  // guards callbacks during teardown
     bool m_teardownComplete = false;        // makes Stop() idempotent — the expensive pipeline teardown (silence flush + DRM release sleeps) must run only once even when Stop() is called both directly and via Close()/dtor

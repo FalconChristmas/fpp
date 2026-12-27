@@ -3732,15 +3732,8 @@ int GStreamerOutput::Start(int msTime) {
         m_videoAppsinkSignalId = 0;
     }
 
-    // Compute the target volume (1.0 unless dB adjustment is set)
-    double targetVolume = m_fileGain;
-    if (m_volumeAdjust != 0) {
-        targetVolume *= pow(10.0, m_volumeAdjust / 2000.0); // volAdj is in 0.01dB units
-    }
-    // The volume element rejects anything over 10.0 (+20 dB) and keeps the
-    // old value -- mid-ramp that would leave the song stuck at a fraction.
-    targetVolume = std::min(targetVolume, 10.0);
-    m_level->store(targetVolume);
+    m_slotVolume = 100; // SetActiveOutput() sets the slot's
+    double targetVolume = UpdateLevel();
 
     // Start muted — the background thread will ramp up to m_level
     // after the pipeline reaches PLAYING.  This eliminates audible clicks
@@ -6886,12 +6879,26 @@ void GStreamerOutput::SetVolume(int volume) {
     TrySetVolume(volume);
 }
 
+// Works out what the volume element is to be at: the slot's volume, the file's
+// own gain and Play Media's adjustment.
+double GStreamerOutput::UpdateLevel() {
+    double level = m_slotVolume / 100.0 * m_fileGain;
+    if (m_volumeAdjust != 0) {
+        level *= pow(10.0, m_volumeAdjust / 2000.0); // volAdj is in 0.01dB units
+    }
+    // The volume element rejects anything over 10.0 (+20 dB) and keeps the
+    // old value -- mid-ramp that would leave the song stuck at a fraction.
+    level = std::min(level, 10.0);
+    m_level->store(level);
+    return level;
+}
+
 bool GStreamerOutput::TrySetVolume(int volume) {
     GstElement* vol = RefVolumeElement();
     if (vol) {
         // volume parameter is 0-100 percentage
-        double linearVol = std::min(volume / 100.0 * m_fileGain, 10.0);
-        m_level->store(linearVol);
+        m_slotVolume = volume;
+        double linearVol = UpdateLevel();
         g_object_set(vol, "volume", linearVol, NULL);
         gst_object_unref(vol);
         LogDebug(VB_MEDIAOUT, "GStreamer volume set to %d%% (%.2f)\n", volume, linearVol);
@@ -7065,9 +7072,7 @@ void GStreamerOutput::SetVolumeAdjustment(int volAdj) {
         return;
     }
     if (GstElement* vol = RefVolumeElement()) {
-        double linearVol = std::min(m_fileGain * pow(10.0, volAdj / 2000.0), 10.0);
-        m_level->store(linearVol);
-        g_object_set(vol, "volume", linearVol, NULL);
+        g_object_set(vol, "volume", UpdateLevel(), NULL);
         gst_object_unref(vol);
     }
 }
