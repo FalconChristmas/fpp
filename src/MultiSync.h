@@ -458,6 +458,14 @@ private:
     int OpenBroadcastSocket(void);
     void SendBroadcastPacket(void* outBuf, int len);
     void SendControlPacket(void* outBuf, int len);
+    // An open or start, and a stop, which is repeated for a few seconds (see
+    // STOP_REPEAT_MS).
+    void SendPlayPacket(int fileType, void* outBuf, int len);
+    void SendStopPacket(int fileType, void* outBuf, int len);
+    void ScheduleStopRepeat();
+    void RepeatStops();
+    // Takes m_systemsLock.
+    bool HaveXScheduleRemote();
     void SendControlPacketViaMsgs(std::vector<struct mmsghdr>& msgs, struct iovec& iovec, void* outBuf, int len);
     void SendMulticastPacket(void* outBuf, int len);
     void SendUnicastPacket(const std::string& address, void* outBuf, int len);

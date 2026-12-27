@@ -58,6 +58,12 @@ using namespace std::literals::chrono_literals;
 
 #define SEQUENCE_CACHE_FRAMECOUNT 40
 
+// How long after the master's stop a sync packet for the sequence is taken for
+// one that was still in flight.  Copies over a slower path come within a second;
+// the rest is for a main loop held up by closing the media.  (Media has a window
+// of its own, shorter, in mediaoutput.cpp.)
+static constexpr long long STALE_SYNC_WINDOW_MS = 3000;
+
 Sequence* sequence = NULL;
 // The pause and single-step flags are set by commands on the main loop and
 // read by the output thread.  atomic_ref rather than atomic members: this
@@ -732,7 +738,8 @@ void Sequence::StartSequence() {
 
 void Sequence::StartSequence(const std::string& filename, int frameNumber) {
     std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
-    if ((frameNumber > 0) && (filename == m_endedSeqFilename) && (frameNumber >= m_endedSeqIgnoreFrom)) {
+    if ((frameNumber > 0) && (filename == m_endedSeqFilename) && (frameNumber >= m_endedSeqIgnoreFrom) &&
+        (m_endedSeqIgnoreUntil == 0 || GetMonotonicTimeMS() < m_endedSeqIgnoreUntil)) {
         // A sync packet for a sequence that already played to its end here
         // (see m_endedSeqFilename).  A start (frame 0) or an open replays it,
         // and so does a sync packet for a frame before the last two seconds
@@ -988,6 +995,7 @@ void Sequence::ReadSequenceData(bool forceFirstFrame) {
             std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
             m_endedSeqFilename = ended;
             m_endedSeqIgnoreFrom = ignoreFrom;
+            m_endedSeqIgnoreUntil = 0;
         } else {
             if (m_lastFrameRead > 0) {
                 // we'll have the read thread discard the frame
@@ -1270,6 +1278,7 @@ void Sequence::CloseIfOpen(const std::string& filename) {
         if (ignoreFrom > 0) {
             m_endedSeqFilename = stopped;
             m_endedSeqIgnoreFrom = ignoreFrom;
+            m_endedSeqIgnoreUntil = GetMonotonicTimeMS() + STALE_SYNC_WINDOW_MS;
         }
     }
 }

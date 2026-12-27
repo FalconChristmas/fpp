@@ -207,6 +207,11 @@ private:
     // previous play-through of the same file jumped us to the end), and it
     // reopens the file there, as remotes did before m_endedSeqFilename.
     int m_endedSeqIgnoreFrom = 0;
+    // Until when, by GetMonotonicTimeMS(), or 0 for until the next open.  A
+    // time only for a sequence the master stopped: when a late copy of that
+    // stop ends the next play of the same file, the master's sync packets have
+    // to bring it back.
+    long long m_endedSeqIgnoreUntil = 0;
 
     // The name the sequence was opened as -- the master's name for it -- even
     // when a remote is playing fallback.fseq in its place.  m_seqFilename names

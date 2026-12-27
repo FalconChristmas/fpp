@@ -46,6 +46,9 @@ buf[5-6]   = 10 + filename length + 1 (for null)
 buf[7]     = Sync Action:
    - 0x00  Start
    - 0x01  Stop
+           A master may send the same stop again for a few seconds, until
+           its next Open or Start, in case the first was lost.  A remote must
+           ignore a stop for a file it does not have open.
    - 0x02  Sync
    - 0x03  Open
    - 0x04  Prepare (Media only): the master expects to play this file
