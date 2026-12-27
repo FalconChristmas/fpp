@@ -647,7 +647,9 @@ static bool IsWordChar(char c) {
 
 // A delimiter between quotes doesn't split.  A quote opens only where no word
 // runs into it, and needs one of its kind to close it with no word right after;
-// any other quote is an ordinary character.
+// any other quote is an ordinary character.  So a name that starts with an
+// apostrophe still hides a delimiter if a later word ends in one
+// ("'Twas Night/Kids'").
 std::vector<std::string> splitWithQuotes(const std::string& s, char delim) {
     std::vector<std::string> ret;
     const char* mystart = s.c_str();
