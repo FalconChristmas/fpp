@@ -334,19 +334,27 @@ static void prepareRead(FSEQFile* seqFile, int startFrame) {
 }
 
 void Sequence::OutputRangesChanged() {
-    std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+    std::shared_ptr<FSEQFile> file;
+    {
+        // Waits for an open under way to set its file; a later one takes the
+        // new ranges itself.  Not held for the read below, which can take a
+        // while: the output thread needs this lock for every frame.
+        std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+        file = m_seqFile.load();
+    }
+    if (!file || file->getNumFrames() == 0) {
+        return;
+    }
+    // An open or a close drops the file under this lock.
     std::unique_lock<std::mutex> readLock(readFileLock);
-    std::shared_ptr<FSEQFile> file = m_seqFile.load();
-    if (!file || m_doneRead) {
+    if (m_seqFile.load() != file || m_doneRead) {
         return;
     }
     // The frames already read ahead, about 2 seconds of them, still go out
-    // without the new channels.  Reading them again would hold up the lights
-    // that are on.
-    int frame = m_lastFrameRead + 1;
-    if (frame < (int)file->getNumFrames()) {
-        prepareRead(file.get(), frame);
-    }
+    // without the new channels, and while paused the current one stays up
+    // without them.  Reading them again would hold up the lights that are on.
+    // With the last frame read this is for a jump back.
+    prepareRead(file.get(), std::min<int>(m_lastFrameRead + 1, file->getNumFrames() - 1));
 }
 
 int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int startSecond) {
