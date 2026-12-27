@@ -7544,6 +7544,11 @@ function parseStatus (jsonStatus) {
 				gblCurrentPlaylistEntrySeq = jsonStatus.current_sequence;
 				gblCurrentPlaylistEntrySong = jsonStatus.current_song;
 			}
+			// Nothing is selected when the list of playlists came in after the
+			// rows, and Play then had nothing to start.
+			if (!$('#playlistSelect').val()) {
+				$('#playlistSelect').val(currentPlaylist.playlist);
+			}
 
 			SetButtonState('#btnPlay', 'enable');
 			SetButtonState('#btnStopNow', 'enable');
