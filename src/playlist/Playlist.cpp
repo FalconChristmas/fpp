@@ -2566,6 +2566,9 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
                 entry->Stop();
             }
 
+            // The position asked for is one of the file as it is now.
+            ReloadIfNeeded();
+
             m_sectionPosition = 0;
             // position is a row of the playlist file; the loaded copy counts
             // a sub-playlist row's entries separately.
