@@ -1743,12 +1743,12 @@ function BackupConfigFolderConfigs($configDir = null)
             //Read in the config file
             $file_data = file_get_contents($configDir . '/' . $filename);
             //Attempt json_decode on the string, if there is a error then can the data and the filename (json file should have json data)
-            $json_result = json_decode($file_data);
+            $json_result = json_decode($file_data, false, 512, JSON_INVALID_UTF8_SUBSTITUTE);
             //
             if (json_last_error() === JSON_ERROR_NONE) {
                 // JSON is valid
                 // Keep the data - decode it so it's kept as an array for encoding
-                $json_config_files[$filename] = json_decode($file_data, true);
+                $json_config_files[$filename] = json_decode($file_data, true, 512, JSON_INVALID_UTF8_SUBSTITUTE);
             } else {
                 //Invalid data, don't keep it and remove the filename from the backup
                 unset($json_config_files[$filename]);
@@ -1873,7 +1873,8 @@ function ReadBackupFile($key, $path, $binary)
         return ParseIniConfigForBackup($path);
     } else if (in_array($key, $known_json_config_files)) {
         //channelOutputsJSON is a formatted (prettyPrint) JSON file, decode it into an assoc. array
-        return json_decode(@file_get_contents($path), true);
+        //fppd takes a file with a letter that is not UTF-8, so the backup does too
+        return json_decode(@file_get_contents($path), true, 512, JSON_INVALID_UTF8_SUBSTITUTE);
     } else if ($binary) {
         return base64_encode(@file_get_contents($path));
     }
@@ -2219,10 +2220,13 @@ function doBackupDownload($settings_data, $area)
             );
         }
 
-        $json = json_encode($settings_data);
+        //A letter that is not UTF-8 (a script saved in an old Windows encoding, say)
+        //is stored as U+FFFD: JSON can't hold it, and without the flag that one
+        //letter makes json_encode() return false for the whole backup.
+        $json = json_encode($settings_data, JSON_INVALID_UTF8_SUBSTITUTE);
 
         //Write data into backup file
-        if (file_put_contents($backup_local_fpath, $json) !== false) {
+        if ($json !== false && file_put_contents($backup_local_fpath, $json) !== false) {
             //Record what we just wrote in the metadata cache so that listing the
             //backups - which pruneOrRemoveAgedBackupFiles() is about to do - does
             //not have to read this whole file back to recover its fields.
@@ -2256,7 +2260,15 @@ function doBackupDownload($settings_data, $area)
 
             return array('success' => true, 'backup_file_path' => $backup_local_fpath);
         } else {
-            $backup_error_string = "SETTINGS BACKUP: Something went wrong while writing the backup file to '" . $backup_local_fpath . "', JSON backup file unable to be downloaded.";
+            //Don't leave the empty or cut short file to be listed as a backup
+            if ($reserved !== false) {
+                @unlink($backup_local_fpath);
+            }
+            if ($json === false) {
+                $backup_error_string = "SETTINGS BACKUP: The settings could not be encoded (" . json_last_error_msg() . "), no backup was made.";
+            } else {
+                $backup_error_string = "SETTINGS BACKUP: Something went wrong while writing the backup file to '" . $backup_local_fpath . "', JSON backup file unable to be downloaded.";
+            }
             $backup_errors[] = $backup_error_string;
             error_log($backup_error_string);
 

@@ -5338,7 +5338,7 @@ function ExtractBackupBlobs($node, $blob_dir, &$written, $depth = 0)
         return $node;
     }
 
-    $encoded = json_encode($node);
+    $encoded = json_encode($node, JSON_INVALID_UTF8_SUBSTITUTE);
     if ($encoded === false || strlen($encoded) < FPP_BACKUP_BLOB_MIN_BYTES) {
         return $node;
     }
@@ -5743,7 +5743,7 @@ function SaveBackupMetadataCache($cache)
         return false;
     }
 
-    return WriteFileAtomic($path, json_encode($cache));
+    return WriteFileAtomic($path, json_encode($cache, JSON_INVALID_UTF8_SUBSTITUTE));
 }
 
 /**
