@@ -194,9 +194,13 @@ private:
 
     // Scheduled starts decided under m_scheduleLock but not yet carried out
     // (RunPlayerActions runs unlocked), keyed by start time and entry index.
-    // The player still reads idle while such a start loads, and an API "Start
-    // Playlist At Item" (StartOpenPlaylist(), on its own thread) in that window
-    // must not start the item a second time.  Guarded by m_scheduleLock.
+    // The player still reads idle while such a start loads, and the main loop
+    // and API commands look at the schedule on threads of their own.  So the
+    // marks work both ways: an API "Start Playlist At Item"
+    // (StartOpenPlaylist()) must not start an item that the scheduler is
+    // starting, and a scheduler pass (CheckScheduledItems(),
+    // CheckIfShouldBePlayingNow()) must not start another item, or arm this
+    // one again, while an API start loads.  Guarded by m_scheduleLock.
     std::set<std::pair<std::time_t, int>> m_startsInFlight;
     std::map<std::time_t, std::vector<ScheduledItem>> m_oldItems;
     std::map<std::time_t, std::vector<ScheduledItem>> m_ranItems;
