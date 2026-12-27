@@ -77,7 +77,7 @@ private:
     // A reference, not a raw pointer: an output reload can remove the model
     // while this entry is drawing into it.
     std::shared_ptr<PixelOverlayModel> m_model;
-    // Counted among the entries that keep the model on (see s_turnedOn).
+    // One of the entries that keep the model on (see s_turnedOn).
     bool m_holdsModel = false;
 
     unsigned char* m_buffer;
