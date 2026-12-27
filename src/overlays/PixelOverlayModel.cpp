@@ -204,6 +204,7 @@ struct SubmodelLayers {
     size_t from = 0;
     size_t to = 0;
     bool redrawn = false; // the model has drawn all of its pixels anew
+    bool doubled = false; // a channel is in more than one cell of the grid
 };
 static std::mutex s_layersLock;
 static std::map<const PixelOverlayModel*, SubmodelLayers> s_layers;
@@ -1159,6 +1160,13 @@ void PixelOverlayModel::drawSubmodelPixels(const PixelOverlayModel* child, int x
         l.own = std::make_unique_for_overwrite<uint8_t[]>(channelCount);
         l.shown = std::make_unique_for_overwrite<uint8_t[]>(channelCount);
         l.next = std::make_unique_for_overwrite<uint8_t[]>(channelCount);
+        std::vector<bool> seen(channelCount);
+        for (auto ch : channelMap) {
+            if (ch != FPPD_OFF_CHANNEL) {
+                l.doubled |= seen[ch];
+                seen[ch] = true;
+            }
+        }
     }
     uint8_t* const own = l.own.get();
     uint8_t* const shown = l.shown.get();
@@ -1248,12 +1256,16 @@ void PixelOverlayModel::drawSubmodelPixels(const PixelOverlayModel* child, int x
         if (cst == PixelOverlayState::PixelState::Disabled) {
             continue;
         }
-        const int x1 = std::max(xOffset, a.x);
-        const int x2 = std::min(right, a.x + c->width);
+        // Only the rectangle counts, unless its nodes can also be in cells
+        // outside of it, where another submodel may light them.
+        const int x1 = l.doubled ? a.x : std::max(xOffset, a.x);
+        const int x2 = l.doubled ? a.x + c->width : std::min(right, a.x + c->width);
+        const int y1 = l.doubled ? a.y : std::max(yOffset, a.y);
+        const int y2 = l.doubled ? a.y + c->height : std::min(bottom, a.y + c->height);
         // A submodel's channelData is packed at its own node width. A UI-made
         // one is 3 channels per node, also on an RGBW model.
         const int cpn = c->channelsPerNode;
-        for (int y = std::max(yOffset, a.y); y < std::min(bottom, a.y + c->height); y++) {
+        for (int y = y1; y < y2; y++) {
             const uint8_t* src = &c->channelData[((size_t)(y - a.y) * c->width + (x1 - a.x)) * cpn];
             const uint32_t* map = mapAt(x1, y);
             for (int x = x1; x < x2; x++, src += cpn, map += bpp) {
