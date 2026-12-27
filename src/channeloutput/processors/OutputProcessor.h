@@ -99,5 +99,7 @@ void AddProcessorConfigWarning(const std::string& warning);
 
 // Reads "model" from a processor's config, makes start a 0-based channel of the
 // show and keeps the processor inside its model.  channelsPerCount is how many
-// channels one of count takes: 1, or 3 or 4 where it counts nodes.
-void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count, int channelsPerCount = 1);
+// channels one of count takes: 1, or 3 or 4 where it counts nodes.  False if the
+// model can't be used, which raised a warning; start and count are 0 then.
+bool ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count, int channelsPerCount);
+void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count);

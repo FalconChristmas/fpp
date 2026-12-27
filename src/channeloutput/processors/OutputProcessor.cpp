@@ -301,7 +301,11 @@ OutputProcessor::OutputProcessor() :
 OutputProcessor::~OutputProcessor() {
 }
 
-void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count, int channelsPerCount) {
+void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count) {
+    ProcessModelConfig(config, model, start, count, 1);
+}
+
+bool ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count, int channelsPerCount) {
     if (config.isMember("model")) {
         model = config["model"].asString();
         if (!model.empty() && model != "<Use Start Channel>") {
@@ -317,6 +321,7 @@ void ProcessModelConfig(const Json::Value& config, std::string& model, int& star
                                           ". Processor disabled.");
                 start = 0;
                 count = 0;
+                return false;
             } else {
                 int m_channel = m_model->getChannelCount();
                 // 64 bit: start and count come from the file unchecked
@@ -364,4 +369,5 @@ void ProcessModelConfig(const Json::Value& config, std::string& model, int& star
     if (count > (int)FPPD_MAX_CHANNELS + 1) {
         count = FPPD_MAX_CHANNELS + 1;
     }
+    return true;
 }

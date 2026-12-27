@@ -27,9 +27,8 @@ ThreeToFourOutputProcessor::ThreeToFourOutputProcessor(const Json::Value& config
     order = config["colorOrder"].asInt();
     algorithm = config["algorithm"].asInt();
     const int nodes = count;
-    ProcessModelConfig(config, model, start, count, 4);
-    if (!model.empty() && count > 0 && count < nodes) {
-        // The rest of the nodes go out unconverted, so say so.
+    if (ProcessModelConfig(config, model, start, count, 4) && count < nodes) {
+        // The rest of the nodes, or all of them, go out unconverted, so say so.
         AddProcessorConfigWarning("Three to Four output processor on model '" + model + "' has room for " +
                                   std::to_string(count) + " of its " + std::to_string(nodes) +
                                   " nodes: each node takes 4 channels");
