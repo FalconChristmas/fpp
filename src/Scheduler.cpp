@@ -251,7 +251,7 @@ void Scheduler::CheckIfShouldBePlayingNow(int ignoreRepeat, int forceStopped) {
     CheckScheduledItems(getSettingInt("restarted") == 1);
 }
 
-bool Scheduler::StartOpenPlaylist(const std::string& playlist, bool repeat) {
+bool Scheduler::StartOpenPlaylist(const std::string& playlist, bool repeat, int position) {
     if (m_schedulerDisabled)
         return false;
 
@@ -284,7 +284,7 @@ bool Scheduler::StartOpenPlaylist(const std::string& playlist, bool repeat) {
         if (m_startsInFlight.count({ open->startTime, open->entryIndex }))
             return true; // the scheduler is starting it right now
 
-        QueuePlaylistStart(*open, 0, actions);
+        QueuePlaylistStart(*open, position, actions);
         SetItemRan(*open, true);
     }
 

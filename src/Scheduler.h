@@ -70,9 +70,10 @@ public:
     bool HasEnabledEntries() const;
     void LoadScheduleIfRequested();
 
-    // Starts this playlist, on an idle player, as the entry that has it in an
-    // open window now, so the window still ends it.  False if there is none.
-    bool StartOpenPlaylist(const std::string& playlist, bool repeat);
+    // Starts this playlist at 'position', on an idle player, as the entry that
+    // has it in an open window now, so the window still ends it.  False if
+    // there is none.
+    bool StartOpenPlaylist(const std::string& playlist, bool repeat, int position);
     Json::Value GetInfo(void);
     Json::Value GetSchedule(void);
 

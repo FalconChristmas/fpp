@@ -229,7 +229,7 @@ std::unique_ptr<Command::Result> StartPlaylistAtCommand::run(const std::vector<s
         // This prevents the race condition where we're playing a scheduled background playlist and want
         // to start a different playlist via API.
         if ((Player::INSTANCE.GetStatus() == FPP_STATUS_IDLE) &&
-            scheduler->StartOpenPlaylist(args[0], r)) {
+            scheduler->StartOpenPlaylist(args[0], r, idx - 1)) {
             LogInfo(VB_COMMAND, "StartPlaylistAtCommand: Started as scheduled\n");
         } else {
             Player::SwitchScope switching; // see StartPlaylistCommand
