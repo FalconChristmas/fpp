@@ -1648,8 +1648,13 @@ function SystemGetStatus()
         }
         $running = null;
         do {
-            curl_multi_exec($curlmulti, $running);
-        } while ($running > 0);
+            $status = curl_multi_exec($curlmulti, $running);
+            // Sleep until an answer comes in.  -1 or an immediate 0 means curl
+            // had nothing to wait on just now, hence the short sleep.
+            if ($running > 0 && curl_multi_select($curlmulti, 0.1) < 1) {
+                usleep(1000);
+            }
+        } while ($running > 0 && $status == CURLM_OK);
 
         foreach ($curls as $ip => $curl) {
             $request_content = curl_multi_getcontent($curl);
