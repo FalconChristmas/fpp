@@ -67,6 +67,8 @@ public:
     void DrawPixel(int rOffset, int gOffset, int bOffset,
                    unsigned char r, unsigned char g, unsigned char b);
     virtual void DrawPixels(unsigned char* channelData);
+    // No pixel is lit in the 6 bits a colour the browser previews are sent.
+    bool AllPixelsDark(unsigned char* channelData);
 
     virtual void DumpConfig(void) override;
 

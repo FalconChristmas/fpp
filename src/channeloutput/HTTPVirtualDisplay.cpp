@@ -506,6 +506,10 @@ void HTTPVirtualDisplayOutput::PrepData(unsigned char* channelData) {
     LogExcess(VB_CHANNELOUT, "HTTPVirtualDisplayOutput::PrepData(%p)\n",
               channelData);
 
+    // The last frame was prepared but not sent: a stop blanks the channels
+    // and prepares again first.  Its changes are still to be sent.
+    RollbackCache();
+
     {
         // Short circuit if no current connections
         std::unique_lock<std::mutex> lock(m_connListLock);
@@ -528,20 +532,23 @@ void HTTPVirtualDisplayOutput::PrepData(unsigned char* channelData) {
     // that an update interval which isn't a multiple of the frame time still
     // averages out to the requested rate instead of aliasing down to the next
     // frame boundary (eg. 25ms against a 20ms sequence gives 40fps, not 25fps).
+    //
+    // The frame that turns the preview off doesn't wait for its turn: after a
+    // stop only two or three more frames are prepared, and it may never come.
     long long now = GetMonotonicTimeMS();
     if (now < m_nextSendMS) {
-        m_sseData.clear();
-        return;
+        if (!m_viewersLit || !AllPixelsDark(channelData)) {
+            m_sseData.clear();
+            return;
+        }
+    } else {
+        m_nextSendMS += m_updateInterval;
+        if (m_nextSendMS <= now) {
+            // First frame, or we've been idle/stalled long enough that the deadline
+            // is stale - resync rather than sending a burst to catch up.
+            m_nextSendMS = now + m_updateInterval;
+        }
     }
-    m_nextSendMS += m_updateInterval;
-    if (m_nextSendMS <= now) {
-        // First frame, or we've been idle/stalled long enough that the deadline
-        // is stale - resync rather than sending a burst to catch up.
-        m_nextSendMS = now + m_updateInterval;
-    }
-
-    // Start a fresh rollback record for this frame's cache writes
-    m_cacheRollback.clear();
 
     // A client joined: it has nothing yet, so diff this frame against black.
     if (m_resetCache.exchange(false)) {
@@ -577,6 +584,7 @@ void HTTPVirtualDisplayOutput::PrepData(unsigned char* channelData) {
     // every changed pixel, so nothing here formats or allocates per pixel.
     m_changedColor.clear();
     m_changedIndex.clear();
+    m_frameLit = false;
     unsigned char r, g, b;
     for (int i = 0; i < m_pixels.size(); i++) {
         GetPixelRGB(m_pixels[i], channelData, r, g, b);
@@ -586,6 +594,7 @@ void HTTPVirtualDisplayOutput::PrepData(unsigned char* channelData) {
         r = r >> 2;
         g = g >> 2;
         b = b >> 2;
+        m_frameLit |= (r | g | b) != 0;
 
         // Send pixels that changed OR when forcing black update (sequence ended)
         if (forceBlackUpdate ||
@@ -722,11 +731,22 @@ int HTTPVirtualDisplayOutput::SendData(unsigned char* channelData) {
     if (dropped) {
         // The payload held the only copy of this frame's pixel changes, so put
         // the cache back the way it was and let the next frame re-send them.
-        for (auto it = m_cacheRollback.rbegin(); it != m_cacheRollback.rend(); ++it) {
-            m_virtualDisplay[it->first] = it->second;
-        }
+        RollbackCache();
+        m_viewersLit |= m_frameLit;
+    } else if (m_sseData != "") {
         m_cacheRollback.clear();
+        m_viewersLit = m_frameLit;
     }
 
     return m_channelCount;
+}
+
+/*
+ *
+ */
+void HTTPVirtualDisplayOutput::RollbackCache() {
+    for (auto it = m_cacheRollback.rbegin(); it != m_cacheRollback.rend(); ++it) {
+        m_virtualDisplay[it->first] = it->second;
+    }
+    m_cacheRollback.clear();
 }
