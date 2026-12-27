@@ -213,6 +213,11 @@ int PlaylistEntryMedia::PreparePlay() {
             }
         }
     }
+    if (!m_resuming) {
+        // This pass's file may be another one, and the length only ever grows
+        // from here: a longer file of an earlier pass kept its length.
+        m_duration = 0;
+    }
     if (!OpenMediaOutput()) {
         FinishPlay();
         return 0;
