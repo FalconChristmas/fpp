@@ -349,9 +349,14 @@ void CommandManager::Init() {
                 size_t first = payload.find_first_not_of(" \t\r\n");
                 if (args.empty() && first != std::string::npos && payload[first] == '[') {
                     // The list of arguments POST /api/command/${command} takes.
-                    // Anything else is a single argument, as it stands.
+                    // Anything else is a single argument, as it stands, also a
+                    // name such as "[2024] Christmas": LoadJsonFromString()
+                    // would take that for a list, and log an error for "[a] b".
+                    Json::CharReaderBuilder builder;
+                    builder["failIfExtra"] = true;
+                    std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
                     Json::Value val;
-                    if (LoadJsonFromString(payload, val) && val.isArray()) {
+                    if (reader->parse(payload.data(), payload.data() + payload.size(), &val, nullptr) && val.isArray()) {
                         LogDebug(VB_COMMAND, "MQTT topic \"%s\" running command \"%s\" (JSON payload)\n", topic.c_str(), command.c_str());
                         CommandManager::INSTANCE.run(command, val);
                         return;

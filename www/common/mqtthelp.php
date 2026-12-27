@@ -11,7 +11,7 @@ function showMqttHelpTable() {
 <tbody>
 <tr>
 <td><code><?= $base ?>/set/command/${command}</code></td>
-<td>Runs an FPP Command. The payload should be the JSON input given to the REST API for a command, where <code>${command}</code> would be something like <code>Volume Set</code>.</td>
+<td>Runs an FPP Command. The payload should be the input given to the REST API for a command, where <code>${command}</code> would be something like <code>Volume Set</code>: the list of arguments, such as <code>["40"]</code>. Anything that isn't a list, such as <code>40</code>, is taken as the only argument.</td>
 </tr>
 <tr>
 <td><code><?= $base ?>/set/playlist/${PLAYLISTNAME}/start</code></td>
