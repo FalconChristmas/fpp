@@ -324,13 +324,24 @@ void RecurringTasks::Reload() {
     startTimers();
 }
 
+// Runs the preset and returns why it didn't run, or "" when it did.
+// TriggerPreset() also returns 0 for a preset that is already running further
+// up the same call chain, but a task isn't run from inside a preset.
+static std::string runTaskPreset(const std::string& preset) {
+    if (preset.empty()) {
+        return "No Command Preset selected";
+    }
+    if (!CommandManager::INSTANCE.TriggerPreset(preset)) {
+        return "Command Preset \"" + preset + "\" not found";
+    }
+    return "";
+}
+
 void RecurringTasks::runTask(const RecurringTask& task) {
     if (task.type == "preset") {
-        if (!task.preset.empty()) {
-            LogDebug(VB_COMMAND, "Recurring Task \"%s\" triggering preset \"%s\"\n", task.name.c_str(), task.preset.c_str());
-            CommandManager::INSTANCE.TriggerPreset(task.preset);
-        }
-        recordStatus(task.name, true, "");
+        LogDebug(VB_COMMAND, "Recurring Task \"%s\" triggering preset \"%s\"\n", task.name.c_str(), task.preset.c_str());
+        std::string err = runTaskPreset(task.preset);
+        recordStatus(task.name, err.empty(), err);
         return;
     }
     if (task.type != "command" || task.command.empty()) {
@@ -426,17 +437,15 @@ Json::Value RecurringTasks::TestRunTask(const Json::Value& taskJson) {
     RecurringTask task = ParseTask(taskJson);
 
     if (task.type == "preset") {
-        if (!task.preset.empty()) {
-            LogDebug(VB_COMMAND, "Recurring Task \"%s\" manual test-run triggering preset \"%s\"\n", task.name.c_str(), task.preset.c_str());
-            CommandManager::INSTANCE.TriggerPreset(task.preset);
-        }
+        LogDebug(VB_COMMAND, "Recurring Task \"%s\" manual test-run triggering preset \"%s\"\n", task.name.c_str(), task.preset.c_str());
+        std::string err = runTaskPreset(task.preset);
         if (!task.name.empty()) {
-            recordStatus(task.name, true, "");
+            recordStatus(task.name, err.empty(), err);
         }
-        result["ok"] = true;
+        result["ok"] = err.empty();
         result["raw"] = "";
         result["filtered"] = "";
-        result["error"] = "";
+        result["error"] = err;
         result["note"] = "Command Preset tasks have no output to filter.";
         return result;
     }
