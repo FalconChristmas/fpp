@@ -369,6 +369,15 @@ int StopEffect(const std::string& effectName) {
     std::unique_lock<std::mutex> lock(effectsLock);
     std::vector<std::string> names = split(effectName, ',');
 
+    // A list, unless a running effect has exactly this name: a file name can
+    // have a comma in it.
+    for (int i = 0; i < MAX_EFFECTS; i++) {
+        if (effects[i] && effects[i]->name == effectName) {
+            names = { effectName };
+            break;
+        }
+    }
+
     for (int j = 0; j < names.size(); j++) {
         for (int i = 0; i < MAX_EFFECTS; i++) {
             if (effects[i]) {
