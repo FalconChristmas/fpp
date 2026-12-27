@@ -14,7 +14,6 @@
 
 #include <sys/stat.h>
 #include <atomic>
-#include <unordered_map>
 
 #include "fpp-json.h"
 #include "Warnings.h"
@@ -914,14 +913,13 @@ const PolarBufferMap* PixelOverlayModel::getPolarMap(PolarMode mode) {
     }
     PolarBufferMap& polarMap = polarMaps[key];
 
-    std::vector<std::pair<uint32_t, std::pair<float, float>>> vdm;
-    if (!LoadVirtualDisplayPositions(vdm)) {
+    auto vdm = LoadVirtualDisplayPositions();
+    if (!vdm) {
         LogDebug(VB_CHANNELOUT,
                  "No config/virtualdisplaymap; polar buffer mapping unavailable for %s\n",
                  name.c_str());
         return nullptr;
     }
-    std::unordered_map<uint32_t, std::pair<float, float>> pos(vdm.begin(), vdm.end());
 
     std::vector<PolarPixel> pixels;
     pixels.reserve(static_cast<size_t>(width) * height);
@@ -939,8 +937,8 @@ const PolarBufferMap* PixelOverlayModel::getPolarMap(PolarMode mode) {
             if (ch == FPPD_OFF_CHANNEL) {
                 continue;
             }
-            auto it = pos.find(ch);
-            if (it == pos.end()) {
+            auto it = std::lower_bound(vdm->begin(), vdm->end(), ch, [](const auto& p, uint32_t c) { return p.first < c; });
+            if (it == vdm->end() || it->first != ch) {
                 continue; // this node was never exported to the layout
             }
             pixels.push_back({ it->second.first, it->second.second,

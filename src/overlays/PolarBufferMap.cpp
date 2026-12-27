@@ -15,7 +15,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <unordered_map>
 
 #include "log.h"
@@ -157,13 +159,34 @@ PolarMode PolarModeFromName(std::string_view name) {
     return PolarMode::None;
 }
 
-bool LoadVirtualDisplayPositions(std::vector<std::pair<uint32_t, std::pair<float, float>>>& out) {
-    std::ifstream in(FPP_DIR_CONFIG("/virtualdisplaymap"));
+std::shared_ptr<const VirtualDisplayPositions> LoadVirtualDisplayPositions() {
+    // An effect started on every model asks once per model, holding the lock
+    // on the models all the while: a large layout took seconds to read that
+    // many times.
+    static std::mutex lock;
+    static std::shared_ptr<const VirtualDisplayPositions> positions;
+    static std::filesystem::file_time_type positionsTime;
+    static uintmax_t positionsSize = 0;
+
+    const std::string filename = FPP_DIR_CONFIG("/virtualdisplaymap");
+    std::error_code noTime, noSize;
+    std::lock_guard<std::mutex> lg(lock);
+    // read before the file is, so a write in between only costs another read
+    auto time = std::filesystem::last_write_time(filename, noTime);
+    auto size = std::filesystem::file_size(filename, noSize);
+    if (positions && !noTime && !noSize && time == positionsTime && size == positionsSize) {
+        return positions;
+    }
+    positions.reset();
+
+    std::ifstream in(filename);
     if (!in.is_open()) {
         // No xLights layout has ever been uploaded. Not an error: the caller
         // falls back to the ordinary buffer mapping.
-        return false;
+        return nullptr;
     }
+    auto read = std::make_shared<VirtualDisplayPositions>();
+    VirtualDisplayPositions& out = *read;
     std::string line;
     while (std::getline(in, line)) {
         if (line.empty() || line[0] == '#') {
@@ -177,7 +200,17 @@ bool LoadVirtualDisplayPositions(std::vector<std::pair<uint32_t, std::pair<float
             out.emplace_back(ch, std::make_pair(static_cast<float>(x), static_cast<float>(y)));
         }
     }
-    return !out.empty();
+    if (out.empty()) {
+        return nullptr;
+    }
+    // Of a channel listed twice, the first line counts.
+    std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    out.erase(std::unique(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first == b.first; }), out.end());
+    out.shrink_to_fit();
+    positions = std::move(read);
+    positionsTime = time;
+    positionsSize = size;
+    return positions;
 }
 
 PolarBufferMap BuildPolarBufferMap(const std::vector<PolarPixel>& pixels, PolarMode mode) {
