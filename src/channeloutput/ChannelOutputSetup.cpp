@@ -304,9 +304,13 @@ static void ComputeOutputRanges() {
     for (auto& r : precise) {
         LogInfo(VB_CHANNELOUT, "Determined range needed %d - %d\n", r.first, r.first + r.second - 1);
     }
+    const bool changed = *GetOutputRangesSnapshot() != precise || haveOutputRanges != have;
     preciseOutputRanges.store(std::make_shared<const OutputRangeVec>(std::move(precise)));
     outputRanges.store(std::make_shared<const OutputRangeVec>(std::move(normal)));
     haveOutputRanges = have;
+    if (changed && sequence) {
+        sequence->OutputRangesChanged();
+    }
     Bridge_OutputRangesChanged();
     MultiSync::INSTANCE.Ping();
     MultiSync::INSTANCE.WriteRuntimeInfoFile();

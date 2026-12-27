@@ -55,6 +55,9 @@ public:
     // thread can poll it; the answer may be out of date at any moment.
     bool HasOpenSequence() const;
     int OpenSequenceFile(const std::string& filename, int startFrame = 0, int startSecond = -1);
+    // The channels that the outputs need changed: a sequence that is playing
+    // reads the new ones too, from the next frame it takes from the file.
+    void OutputRangesChanged();
     void StartSequence(const std::string& filename, int startFrame);
     void StartSequence();
     void ProcessSequenceData(int ms);
