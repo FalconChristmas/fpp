@@ -11789,13 +11789,14 @@ var CONDITION_SOURCE_HELP = {
 	// one - no need to type "=" or wrap anything in "%%...%%" by hand.
 	// HTML, not plain text (see the html-vs-EscapeHtml branch in
 	// RenderConditionFields below) - broken into bullets since this is the
-	// one help entry dense enough (3 examples + a tip) that a single
+	// one help entry dense enough (4 examples + a tip) that a single
 	// run-on sentence was hard to scan.
 	Expression: 'Type a Variable\'s exact name for a plain lookup, or a formula to compute one.' +
 		'<ul class="mb-1 ps-3">' +
 		'<li>Plain lookup: Name = "myCounter", Is = equal to, Value = "5"</li>' +
 		'<li>Formula: Name = "myCounter * 2", Is = greater than, Value = "10"</li>' +
 		'<li>MQTT variable: Name = "mqtt-homeassistant/sensor/outside_temperature/state", Is = equal to, Value = "20"</li>' +
+		'<li>Playlist, sequence or song name: Name = "fpp_current_song", Is = equal to, Value = "Artist - Title.mp3". The Value is the name as it is; start it with "=" for a formula.</li>' +
 		'</ul>' +
 		'Tip: every dedicated Source below (Time, Day, Player Status, etc.) is really just a shortcut for one of the read-only fpp_ variables on the Variables page - anything not listed as its own Source (fpp_volume, fpp_warning_count, and more) is still reachable this way, by name.',
 	Time: 'Compares the current wall-clock time (HH:MM, 24 hour). Example: Is = greater than, Value = "18:00" (after 6pm). Is = between, Value = "22:00,02:00" runs past midnight.',
@@ -12722,7 +12723,9 @@ function RenderConditionFields ($container, cond, onChange) {
 	// for what's still genuinely broken: a real variable name embedded in
 	// otherwise-literal, non-formula text (e.g. "Status: fpp_mode_name"),
 	// where nothing auto-substitutes it.
-	// A Value that is a name (ConditionValueIsName()) is never a formula.
+	// A Value that is a name (ConditionValueIsName()) is never a formula, and
+	// the characters right after a variable's name in it can be anything: there
+	// it takes a known name, standing by itself.
 	function FindUnwrappedVariableReference (text, isName) {
 		if (!text) {
 			return null;
@@ -12742,6 +12745,21 @@ function RenderConditionFields ($container, cond, onChange) {
 		var sortedNames = knownNames.slice().sort(function (a, b) {
 			return b.length - a.length;
 		});
+		if (isName) {
+			return (
+				sortedNames.find(function (n) {
+					if (!/^(fpp_|mqtt-)/.test(n)) {
+						return false;
+					}
+					for (var at = text.indexOf(n); at !== -1; at = text.indexOf(n, at + 1)) {
+						if (!/\w/.test(text.charAt(at - 1) + text.charAt(at + n.length))) {
+							return true;
+						}
+					}
+					return false;
+				}) || null
+			);
+		}
 		for (var i = 0; i < sortedNames.length; i++) {
 			var n = sortedNames[i];
 			if (!n) {
@@ -12752,7 +12770,7 @@ function RenderConditionFields ($container, cond, onChange) {
 				remaining = remaining.slice(0, idx) + remaining.slice(idx + n.length);
 			}
 		}
-		if (!isName && /[+\-*/()<>=!^]/.test(remaining)) {
+		if (/[+\-*/()<>=!^]/.test(remaining)) {
 			return null; // looks like a formula - auto-prepended "=" handles it, no wrapping needed
 		}
 		var m = text.match(/\bmqtt-\S+|\bfpp_\S+/);
@@ -12786,6 +12804,10 @@ function RenderConditionFields ($container, cond, onChange) {
 	}
 	RefreshConditionWarning();
 	$container.append($warning);
+	if (!CONDITION_NAME_OPTIONS_CACHE['Variable']) {
+		// The hint goes by the names there are, which come in later.
+		FetchConditionNameOptions('Variable', RefreshConditionWarning);
+	}
 
 	var innerOnChange = onChange;
 	onChange = function () {
