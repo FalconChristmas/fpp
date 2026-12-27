@@ -1832,8 +1832,10 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
             if (includeSubs && simple) {
                 // Append submodel names that are not already materialized. Only
                 // names are listed here to avoid materializing every submodel.
+                // One dropped by a reload keeps an entry, with no model.
                 for (auto& sc : subModelConfigs) {
-                    if (models.find(sc.first) == models.end()) {
+                    auto m = models.find(sc.first);
+                    if (m == models.end() || !m->second.model) {
                         result.append(sc.first);
                         empty = false;
                     }
