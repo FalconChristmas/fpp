@@ -81,9 +81,16 @@ protected:
     std::list<OutputProcessor*> processors;
     std::list<OutputProcessor*> fromJsonProcessors;
 
-    // warnings for processors addProcessor() refused; retracted on the next
-    // loadFromJSON(), which is when a corrected config arrives
+    // warnings for processors addProcessor() refused and those raised with
+    // AddProcessorConfigWarning(); retracted on the next loadFromJSON(), which
+    // is when a corrected config arrives
     std::list<std::string> rejectedWarnings;
 };
+
+// For a processor's constructor: raises a warning about its configuration that
+// comes down the next time the processors are loaded - when the user has
+// presumably fixed it.  A plain AddWarning() raised from there stays up until
+// fppd restarts.
+void AddProcessorConfigWarning(const std::string& warning);
 
 void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count);

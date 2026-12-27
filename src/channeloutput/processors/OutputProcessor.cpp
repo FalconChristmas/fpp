@@ -126,6 +126,18 @@ void OutputProcessors::removeAll() {
     processors.clear();
 }
 
+// Set while loadFromJSON() creates the processors, on the main loop.
+static std::vector<std::string>* configWarnings = nullptr;
+
+void AddProcessorConfigWarning(const std::string& warning) {
+    LogWarn(VB_CHANNELOUT, "%s\n", warning.c_str());
+    if (configWarnings) {
+        configWarnings->push_back(warning);
+    } else {
+        WarningHolder::AddWarning(warning);
+    }
+}
+
 void OutputProcessors::loadFromJSON(const Json::Value& config) {
     // Build the whole new chain first and swap it in under one lock: removing
     // the old processors, unlocking and adding the new ones one at a time let
@@ -137,9 +149,12 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
     // number, a list, null) threw Json::LogicError out of its constructor,
     // past everything up to std::terminate -- at startup, so with the config
     // saved fppd crash looped.  Refuse that one processor instead, with a
-    // warning (raised below, once last time's are retracted).
-    std::vector<std::string> failed;
-    auto tryCreate = [this, &created, &failed](const Json::Value& v) {
+    // warning.
+    //
+    // Those warnings, and the ones the processors raise about their own values,
+    // are raised below, once last time's are retracted.
+    std::vector<std::string> raised;
+    auto tryCreate = [this, &created, &raised](const Json::Value& v) {
         try {
             if (OutputProcessor* p = create(v)) {
                 created.push_back(p);
@@ -152,10 +167,12 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
             if (what.empty()) {
                 what = "an entry";
             }
-            failed.push_back("Output processor " + what + " could not be loaded (" + e.what() +
+            raised.push_back("Output processor " + what + " could not be loaded (" + e.what() +
                              "). Processor disabled.");
+            LogErr(VB_CHANNELOUT, "%s\n", raised.back().c_str());
         }
     };
+    configWarnings = &raised;
     for (Json::Value::const_iterator itr = config.begin(); itr != config.end(); ++itr) {
         std::string name = itr.key().asString();
         if (name == "outputProcessors") {
@@ -169,6 +186,7 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
             }
         }
     }
+    configWarnings = nullptr;
 
     std::list<OutputProcessor*> old;
     {
@@ -177,8 +195,7 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
             WarningHolder::RemoveWarning(w);
         }
         rejectedWarnings.clear();
-        for (auto& w : failed) {
-            LogErr(VB_CHANNELOUT, "%s\n", w.c_str());
+        for (auto& w : raised) {
             WarningHolder::AddWarning(w);
             rejectedWarnings.push_back(w);
         }

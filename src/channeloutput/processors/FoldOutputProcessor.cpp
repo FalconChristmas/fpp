@@ -14,7 +14,6 @@
 
 #include "fpp-json.h"
 
-#include "../../Warnings.h"
 #include "../../log.h"
 
 #include "FoldOutputProcessor.h"
@@ -36,8 +35,7 @@ FoldOutputProcessor::FoldOutputProcessor(const Json::Value& config) {
         if (node != 0) {
             std::string warning = "Fold output processor has an unknown node option (" +
                                   std::to_string(node) + "), falling back to By Channel";
-            LogWarn(VB_CHANNELOUT, "%s\n", warning.c_str());
-            WarningHolder::AddWarning(warning);
+            AddProcessorConfigWarning(warning);
             node = 0;
         }
         nodesize = 1;
@@ -45,8 +43,7 @@ FoldOutputProcessor::FoldOutputProcessor(const Json::Value& config) {
     if (count < 0) {
         std::string warning = "Fold output processor has a negative channel count (" +
                               std::to_string(count) + "), disabling it";
-        LogWarn(VB_CHANNELOUT, "%s\n", warning.c_str());
-        WarningHolder::AddWarning(warning);
+        AddProcessorConfigWarning(warning);
         count = 0;
     }
     // "source" is the 1-based channel the UI shows, so anything below 1 puts
@@ -54,8 +51,7 @@ FoldOutputProcessor::FoldOutputProcessor(const Json::Value& config) {
     if (sourceChannel < 0) {
         std::string warning = "Fold output processor has an invalid start channel (" +
                               std::to_string(config["source"].asInt()) + "), disabling it";
-        LogWarn(VB_CHANNELOUT, "%s\n", warning.c_str());
-        WarningHolder::AddWarning(warning);
+        AddProcessorConfigWarning(warning);
         sourceChannel = 0;
         count = 0;
     }
