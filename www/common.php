@@ -870,7 +870,9 @@ function WriteSettingToFile($settingName, $new_setting_value, $plugin = "")
     }
     flock($fd, LOCK_EX);
     $tmpSettings = custom_parse_ini_file($filename);
-    if (!isset($tmpSettings[$settingName]) || $tmpSettings[$settingName] != $new_setting_value) {
+    // Compared as text: to != two strings that are the same number ("0123456"
+    // and "123456", "1e3" and "1000") are equal, and the new one was not saved.
+    if (!isset($tmpSettings[$settingName]) || $tmpSettings[$settingName] !== (string) $new_setting_value) {
         $tmpSettings[$settingName] = $new_setting_value;
         $RevisedSettingsStr = "";
         foreach ($tmpSettings as $key => $value) {
