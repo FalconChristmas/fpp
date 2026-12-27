@@ -735,7 +735,7 @@ error_reporting(E_ALL);
                 if (holiday['shortName'] == userKey)
                     result += " selected";
 
-                result += ">" + holiday['name'] + "</option>";
+                result += ">" + EscapeHtml(holiday['name']) + "</option>";
             }
 
             result += "</select>";
@@ -777,8 +777,8 @@ error_reporting(E_ALL);
             }
 
             var row = '<tr>' +
-                '<td><input type="text" class="form-control form-control-sm holName" value="' + name + '" placeholder="e.g., My Holiday"></td>' +
-                '<td><input type="text" class="form-control form-control-sm holShortName" value="' + shortName + '" placeholder="e.g., MyHoliday"></td>' +
+                '<td><input type="text" class="form-control form-control-sm holName" value="' + EscapeHtmlAttr(name) + '" placeholder="e.g., My Holiday"></td>' +
+                '<td><input type="text" class="form-control form-control-sm holShortName" value="' + EscapeHtmlAttr(shortName) + '" placeholder="e.g., MyHoliday"></td>' +
                 '<td><select class="form-select form-select-sm holMonth">' + monthOptions + '</select></td>' +
                 '<td><select class="form-select form-select-sm holDay">' + dayOptions + '</select></td>' +
                 '<td><button type="button" class="btn btn-sm btn-danger" onclick="DeleteHolidayRow(this);"><i class="fas fa-trash"></i></button></td>' +
