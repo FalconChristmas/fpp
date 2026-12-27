@@ -143,8 +143,9 @@ public:
     std::vector<std::string> getModelNamesSnapshot();
 
     // Bumped whenever the set of models changes -- a (re)load of
-    // model-overlays.json, an auto-created model appearing or going away, or a
-    // lazy xLights submodel being materialized on first reference. Lets
+    // model-overlays.json, an auto-created model appearing or going away, a
+    // lazy xLights submodel being materialized on first reference, or an upload
+    // that changes the xLights submodels or groups. Lets
     // /api/models answer a conditional request without serializing every model
     // again. It deliberately does NOT cover a model's live state or running
     // effect, so it must not be used for /api/overlays/models, which reports

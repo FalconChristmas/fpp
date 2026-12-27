@@ -58,6 +58,7 @@ struct ModelGroupSummary {
     std::string name;
     std::string displayName;
     int memberCount;
+    bool operator==(const ModelGroupSummary&) const = default;
 };
 std::vector<ModelGroupSummary> modelGroupSummaries;
 }
@@ -505,10 +506,15 @@ void PixelOverlayManager::reloadModels() {
         bool hadIndex = subModelIndexLoaded;
         std::map<std::string, std::string> oldSubModels;
         oldSubModels.swap(subModelConfigs);
-        modelGroupSummaries.clear();
+        std::vector<ModelGroupSummary> oldGroups;
+        oldGroups.swap(modelGroupSummaries);
         subModelIndexLoaded = false;
         if (hadIndex) {
             loadSubModelIndex();
+            if (oldSubModels != subModelConfigs || oldGroups != modelGroupSummaries) {
+                // /api/models lists these too, also the ones with no model yet
+                ++modelsGeneration;
+            }
         }
 
         bool anyChange = s_fileDefinitions != newDefinitions ||
