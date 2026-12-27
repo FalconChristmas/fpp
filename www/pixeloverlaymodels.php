@@ -804,8 +804,12 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
                 }
                 savedAutoCreate = autoCreate;
                 common_ViewPortChange();
-            }).fail(function () {
-                DialogError("Save Pixel Overlay Models", "Save Failed, is fppd running?");
+            }).fail(function (xhr) {
+                let why = "Save Failed, is fppd running?";
+                try {
+                    why = JSON.parse(xhr.responseText).Message || why;
+                } catch (e) { }
+                DialogError("Save Pixel Overlay Models", why);
             });
         }
 

@@ -638,7 +638,7 @@ void PixelOverlayManager::ConvertCMMFileToJSON() {
     fclose(fp);
 
     // Only once the models are saved, or a failed save loses them.
-    if (SaveJsonToFile(result, FPP_DIR_CONFIG("/model-overlays.json"))) {
+    if (ReplaceFileContents(FPP_DIR_CONFIG("/model-overlays.json"), SaveJsonToString(result, "\t"))) {
         remove(filename.c_str());
     }
 }
@@ -2071,6 +2071,11 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
     }
     return makeStringResponse("Not found: " + p1, 404);
 }
+static HttpResponsePtr saveFailedResponse(const std::string& filename) {
+    LogErr(VB_CHANNELOUT, "Could not write %s\n", filename.c_str());
+    return makeStringResponse("{ \"Status\": \"Error\", \"Message\": \"Could not save the models, is the disk full? The saved ones were kept.\"}", 500);
+}
+
 /**
  * Replace the overlay model definitions (writes config/model-overlays.json) and
  * load them. Changed and new models are live when it answers; fppd is flagged
@@ -2078,6 +2083,7 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
  *
  * @route POST /api/models
  * @response 200 Model overlay configuration saved.
+ * @response 500 Could not be written (a full disk, for example). The saved models are unchanged.
  */
 
 /**
@@ -2086,6 +2092,7 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
  *
  * @route POST /api/models/raw
  * @response 200 Raw channel memory map saved.
+ * @response 500 Could not be written. The file is unchanged.
  */
 HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
     auto parts = getPathPieces(req->path());
@@ -2094,19 +2101,13 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
         std::string p2 = parts.size() > 1 ? parts[1] : "";
         if (p2 == "raw") {
             // upload of raw file
-            char filename[2048];
-            strcpy(filename, FPP_DIR_MEDIA("/channelmemorymaps").c_str());
-
-            int fp = open(filename, O_CREAT | O_TRUNC | O_RDWR, 0666);
-            if (fp == -1) {
-                LogErr(VB_CHANNELOUT, "Could not open Channel Memory Map config file %s\n", filename);
-                return makeStringResponse("Could not open Channel Memory Map config file", 500);
-            }
+            std::string filename = FPP_DIR_MEDIA("/channelmemorymaps");
             std::string content(getRequestContent(req));
-            write(fp, content.c_str(), content.length());
-            close(fp);
+            if (!ReplaceFileContents(filename, content)) {
+                return saveFailedResponse(filename);
+            }
             LogDebug(VB_COMMAND, "POST /api/models/raw from %s: saved %zu bytes to %s\n",
-                     getEffectiveClientIP(req).c_str(), content.length(), filename);
+                     getEffectiveClientIP(req).c_str(), content.length(), filename.c_str());
             std::string nvresults;
             urlPut(getLocalWebURL("/api/settings/restartFlag"), "1", nvresults);
             return makeStringResponse("{ \"Status\": \"OK\", \"Message\": \"\"}", 200);
@@ -2125,19 +2126,12 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
                     return makeStringResponse("{ \"Status\": \"Error\", \"Message\": \"Every entry in \\\"models\\\" must be an object\"}", 400);
                 }
             }
-            char filename[2048];
-            strcpy(filename, FPP_DIR_CONFIG("/model-overlays.json").c_str());
-
-            int fp = open(filename, O_CREAT | O_TRUNC | O_RDWR, 0666);
-            if (fp == -1) {
-                LogErr(VB_CHANNELOUT, "Could not open Channel Memory Map config file %s\n", filename);
-                return makeStringResponse("Could not open Channel Memory Map config file", 500);
+            std::string filename = FPP_DIR_CONFIG("/model-overlays.json");
+            if (!ReplaceFileContents(filename, body)) {
+                return saveFailedResponse(filename);
             }
-            std::string content(getRequestContent(req));
-            write(fp, content.c_str(), content.length());
-            close(fp);
             LogDebug(VB_COMMAND, "POST /api/models from %s: saved %zu bytes to %s\n",
-                     getEffectiveClientIP(req).c_str(), content.length(), filename);
+                     getEffectiveClientIP(req).c_str(), body.length(), filename.c_str());
             // The models are live when this answers; the file's own change
             // notification then finds nothing left to do. Only autoCreate
             // still needs a restart: the outputs make their models at start.

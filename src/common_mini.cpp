@@ -36,6 +36,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <ctime>
@@ -744,6 +745,27 @@ bool PutFileContents(const std::string& filename, const std::string& str) {
     SetFilePerms(filename);
     if (!ok) {
         fprintf(stderr, "ERROR: Unable to write %s: %s\n", filename.c_str(), strerror(err));
+    }
+    return ok;
+}
+bool ReplaceFileContents(const std::string& filename, const std::string& str) {
+    static std::atomic<int> count{ 0 };
+    std::string tmp = filename + ".tmp." + std::to_string(getpid()) + "." + std::to_string(++count);
+    bool ok = PutFileContents(tmp, str);
+    if (ok) {
+        // on the disk before the name is: a power cut must not leave it empty
+        int fd = open(tmp.c_str(), O_RDONLY | O_CLOEXEC);
+        ok = fd != -1 && fsync(fd) == 0;
+        if (fd != -1) {
+            close(fd);
+        }
+        ok = ok && rename(tmp.c_str(), filename.c_str()) == 0;
+        if (!ok) {
+            fprintf(stderr, "ERROR: Unable to replace %s: %s\n", filename.c_str(), strerror(errno));
+        }
+    }
+    if (!ok) {
+        unlink(tmp.c_str());
     }
     return ok;
 }
