@@ -4421,12 +4421,9 @@
             for (const [ip, data] of Object.entries(finalData)) {
                 let row = [];
                 row.push(ip);
-                let value = "";
                 for (const key of sortedKeys) {
-                    if (key in data) {
-                        value = data[key];
-                    }
-                    row.push(value);
+                    // null leaves the cell empty
+                    row.push(key in data ? data[key] : null);
                 }
                 allRows.push(row);
             }
