@@ -1028,8 +1028,18 @@ void Sequence::ProcessSequenceData(int ms) {
         // we shouldn't normally be reprocessing the same data, so
         // if we are then see if we can start with a pristine copy
         std::unique_lock<std::mutex> lock(frameCacheLock);
-        if (m_lastFrameData)
+        if (m_lastFrameData) {
             m_lastFrameData->readFrame((uint8_t*)m_seqData, FPPD_MAX_CHANNELS);
+        } else {
+            // No frame of a sequence is up, so a pristine copy is dark.  With
+            // nothing playing ReadSequenceData() has already blanked the data;
+            // during a playlist entry without a sequence it doesn't, and what
+            // an overlay drew last stayed lit after it was turned off.
+            auto ranges = GetOutputRangesSnapshot();
+            for (auto& a : *ranges) {
+                memset(&m_seqData[a.first], 0, a.second);
+            }
+        }
     }
 
     if (m_bridgeData && hasBridgeData()) {
