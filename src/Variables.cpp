@@ -39,6 +39,9 @@
 // std::to_string(double) always pads to 6 decimals ("45.000000"), and a bare
 // "%g" keeps six digits only: 999999 + 1 became "1e+06" and never moved again.
 std::string Variables::NumberToString(double v) {
+    if (v == 0.0) {
+        return "0"; // not "-0"
+    }
     char buf[64];
     if ((v == std::trunc(v)) && (std::fabs(v) < 9007199254740992.0)) { // 2^53
         snprintf(buf, sizeof(buf), "%.0f", v);
@@ -377,6 +380,23 @@ bool Variables::deleteVariable(const std::string& name) {
     }
     return existed;
 }
+// A double holds 15 decimal digits.  In a sum the larger number uses them up,
+// and what comes after its last one is rounding noise: 20.3 - 20 is
+// 0.300000000000001, and a Check on 0.3 would never be true.
+static double RoundSum(double sum, double a, double b) {
+    double larger = std::max(std::fabs(a), std::fabs(b));
+    if ((larger == 0.0) || !std::isfinite(sum)) {
+        return sum;
+    }
+    int decimals = std::min(14 - (int)std::floor(std::log10(larger)), 300);
+    if (decimals < 0) {
+        return sum;
+    }
+    char buf[400];
+    snprintf(buf, sizeof(buf), "%.*f", decimals, sum);
+    return strtod(buf, nullptr);
+}
+
 double Variables::incrementVariable(const std::string& name, double delta, bool persist) {
     double newValue = 0.0;
     bool wasPersisted = false;
@@ -390,7 +410,7 @@ double Variables::incrementVariable(const std::string& name, double delta, bool 
         } catch (...) {
             cur = 0.0;
         }
-        newValue = cur + delta;
+        newValue = RoundSum(cur + delta, cur, delta);
         e.value = NumberToString(newValue);
         e.persist = persist;
         e.lastUpdated = time(nullptr);
