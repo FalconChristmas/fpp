@@ -66,6 +66,8 @@ function pw_volume_body($override = null)
 // concurrent saves can't lose each other's changes or tear the file (#3268).
 // The file is re-read inside the lock; $mutate gets it decoded (null when
 // missing or unparseable) by reference and returns true to write it.
+// False when it wasn't saved, also when $mutate declined a file that doesn't
+// parse; true when $mutate had nothing to change.
 // When the lock or the atomic write can't be had (held over 5 s, root-owned
 // directory) the change is still saved the old way, and logged.
 // The lock lives in media/tmp, emptied at boot, out of config and backups.
@@ -83,12 +85,15 @@ function pw_update_json_file($path, $mutate, $flags = JSON_PRETTY_PRINT)
     }
     try {
         $data = null;
+        $damaged = false;
         if (file_exists($path)) {
             $raw = file_get_contents($path);
             $data = json_decode($raw, true);
             if ($data === null && json_last_error() !== JSON_ERROR_NONE && trim((string) $raw) !== '') {
                 error_log("pw_update_json_file: $path is not valid JSON");
             }
+            // Also one a power cut left empty or full of NULs
+            $damaged = (json_last_error() !== JSON_ERROR_NONE);
         }
         $ok = true;
         if ($mutate($data)) {
@@ -102,6 +107,8 @@ function pw_update_json_file($path, $mutate, $flags = JSON_PRETTY_PRINT)
                     error_log("pw_update_json_file: cannot write $path; not saved");
                 }
             }
+        } else if ($damaged) {
+            $ok = false;
         }
         return $ok;
     } finally {
@@ -4006,13 +4013,19 @@ function SaveRoutingPreset()
         return json(array("status" => "error", "message" => "No input groups configured"));
     }
 
+    // Read current config and extract routing data.  A damaged file must not
+    // replace a good preset with one that has no routes.
+    $data = json_decode(file_get_contents($configFile), true);
+    if (!is_array($data) || !isset($data['inputGroups']) || !is_array($data['inputGroups'])) {
+        http_response_code(500);
+        return json(array("status" => "error", "message" => "The input groups could not be read, so the preset was not saved"));
+    }
+
     // Create presets directory
     if (!is_dir($presetsDir)) {
         mkdir($presetsDir, 0775, true);
     }
 
-    // Read current config and extract routing data
-    $data = json_decode(file_get_contents($configFile), true);
     $preset = array(
         'name' => $name,
         'description' => isset($body['description']) ? $body['description'] : '',
@@ -4055,7 +4068,10 @@ function SaveRoutingPreset()
     }
 
     $presetFile = $presetsDir . "/" . $name . ".json";
-    file_put_contents($presetFile, json_encode($preset, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    if (file_put_contents($presetFile, json_encode($preset, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) {
+        http_response_code(500);
+        return json(array("status" => "error", "message" => "Preset '$name' could not be written"));
+    }
 
     GenerateBackupViaAPI("Routing preset '$name' saved.");
 
