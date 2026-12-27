@@ -126,6 +126,7 @@ public:
     /// same rate-convergence AdjustSpeed() that remote-mode MultiSync uses, so
     /// a slot drifting from the show is pulled back rather than hard-seeked.
     /// Safe to call every media tick — the rate nudge is throttled internally.
+    /// A slot whose file is shorter is left alone once masterPos is past its end.
     void SyncSlotsToMaster(float masterPos);
 
 private:

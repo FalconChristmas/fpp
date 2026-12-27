@@ -379,16 +379,29 @@ void StreamSlotManager::SyncSlotsToMaster(float masterPos) {
         // correction -- measured 0.9-2.5s oscillating, never converging, on
         // streams that were exactly locked before the "sync" was applied.
         float slotPos;
+        int slotLength;
         {
             std::lock_guard<std::mutex> fieldsLock(MediaOutputStatus::FieldsLock());
             slotPos = m_slots[i].status.mediaSeconds;
+            slotLength = m_slots[i].status.minutesTotal * 60 + m_slots[i].status.secondsTotal;
         }
+        // Where to seek: the reported positions have a positive global media
+        // offset taken off (MediaOutputBase::setMediaElapsed()), the file's
+        // own has not.
+        const float target = masterPos + std::max(0.0f, m_slots[i].activeOutput->getMediaOffset());
+        // Past the end of the slot's file there is nothing to follow, and the
+        // seek would end this pass of it: a looping file plays on, and one
+        // started late plays to its end.  From MAX_DRIFT_SEC before the end,
+        // as a looping slot ahead by less than that is already in its next
+        // pass.  (Length 0: not known.)
+        if (slotLength > 0 && target > slotLength - MAX_DRIFT_SEC)
+            continue;
         float drift = slotPos - masterPos;
         if (drift > -MAX_DRIFT_SEC && drift < MAX_DRIFT_SEC)
             continue;
         LogInfo(VB_MEDIAOUT, "StreamSlotManager: slot %d drifted %0.3fs from the primary, seeking to %0.3f\n",
-                i + 1, drift, masterPos);
-        m_slots[i].activeOutput->SeekTo(masterPos);
+                i + 1, drift, target);
+        m_slots[i].activeOutput->SeekTo(target);
     }
 #endif
 }
