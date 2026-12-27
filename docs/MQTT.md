@@ -83,6 +83,8 @@ Memory filesystems (tmpfs) and network shares are left out. It is only in the MQ
     "current_playlist": {
         "count": "14",
         "description": "Idle 30 seconds",
+        "editedTime": 0,
+        "generated": false,
         "index": "8",
         "playlist": "Idle30",
         "type": "pause"
