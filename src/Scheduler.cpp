@@ -251,37 +251,45 @@ void Scheduler::CheckIfShouldBePlayingNow(int ignoreRepeat, int forceStopped) {
     CheckScheduledItems(getSettingInt("restarted") == 1);
 }
 
-std::string Scheduler::GetPlaylistThatShouldBePlaying(int& repeat) {
+bool Scheduler::StartOpenPlaylist(const std::string& playlist, bool repeat) {
     if (m_schedulerDisabled)
-        return "";
+        return false;
 
     // As in CheckIfShouldBePlayingNow(): answer from the schedule asked for.
     if (m_loadSchedule)
         LoadScheduleFromFile();
 
     std::time_t now = time(nullptr);
-    std::unique_lock<std::recursive_mutex> lock(m_scheduleLock);
+    std::vector<PlayerAction> actions;
+    {
+        std::unique_lock<std::recursive_mutex> lock(m_scheduleLock);
 
-    for (auto& itemTime : m_scheduledItems) {
-        if (itemTime.first > now) {
-            break; // no need to look at items that are further in the future
-        }
+        ScheduledItem* open = nullptr;
+        for (auto& itemTime : m_scheduledItems) {
+            if (itemTime.first > now) {
+                break; // no need to look at items that are further in the future
+            }
 
-        for (auto& item : itemTime.second) {
-            if (item.isPlaylist) {
-                // Skip things that should have ended in the past
-                if (item.endTime <= now) {
-                    continue;
+            for (auto& item : itemTime.second) {
+                if (item.isPlaylist && (item.endTime > now) &&
+                    (item.entry->playlist == playlist) && (item.entry->repeat == repeat) &&
+                    (!open || (item.priority < open->priority))) {
+                    open = &item;
                 }
-
-                repeat = item.entry->repeat;
-                return item.entry->playlist;
             }
         }
+
+        if (!open)
+            return false;
+        if (m_startsInFlight.count({ open->startTime, open->entryIndex }))
+            return true; // the scheduler is starting it right now
+
+        QueuePlaylistStart(*open, 0, actions);
+        SetItemRan(*open, true);
     }
 
-    repeat = 0;
-    return "";
+    RunPlayerActions(actions);
+    return true;
 }
 
 void Scheduler::ReloadScheduleFile(void) {
@@ -561,6 +569,21 @@ void Scheduler::RunCountdownPresets(const std::vector<CountdownPreset>& presets)
 }
 
 void Scheduler::RunPlayerActions(const std::vector<PlayerAction>& actions) {
+    // Clear these actions' in-flight marks however this function leaves: every
+    // scheduled playlist start waits while any mark is set, so one leaked by
+    // an exception would stop the schedule.
+    struct InFlightGuard {
+        Scheduler* s;
+        const std::vector<PlayerAction>& actions;
+        ~InFlightGuard() {
+            std::unique_lock<std::recursive_mutex> lock(s->m_scheduleLock);
+            for (const auto& action : actions) {
+                if (action.type == PlayerAction::Type::StartPlaylist)
+                    s->m_startsInFlight.erase({ action.startTime, action.entryIndex });
+            }
+        }
+    } inFlightGuard{ this, actions };
+
     for (const auto& action : actions) {
         switch (action.type) {
         case PlayerAction::Type::StopUntilIdle:
@@ -784,6 +807,11 @@ bool Scheduler::doScheduledPlaylist(const std::time_t now, const std::time_t ite
         SetSetting("resumePosition", 0);
     }
 
+    QueuePlaylistStart(item, position, actions);
+    return true;
+}
+
+void Scheduler::QueuePlaylistStart(const ScheduledItem& item, int position, std::vector<PlayerAction>& actions) {
     if ((m_forcedNextPlaylist == item.entryIndex) &&
         (m_forcedNextPlaylistStart == item.startTime)) {
         // The pre-empted occurrence is getting its restart; that was the
@@ -801,7 +829,6 @@ bool Scheduler::doScheduledPlaylist(const std::time_t now, const std::time_t ite
                         .startTime = item.startTime,
                         .endTime = item.endTime,
                         .stopType = item.entry->stopType });
-    return true;
 }
 
 // How far ahead of a scheduled playlist the audio output is brought up.
@@ -956,23 +983,7 @@ void Scheduler::CheckScheduledItems(bool restarted) {
             }
         }
 
-        {
-            // Clear this pass's in-flight marks however RunPlayerActions()
-            // leaves: every scheduled playlist start waits while any mark is
-            // set, so one leaked by an exception would stop the schedule.
-            struct InFlightGuard {
-                Scheduler* s;
-                const std::vector<PlayerAction>& actions;
-                ~InFlightGuard() {
-                    std::unique_lock<std::recursive_mutex> lock(s->m_scheduleLock);
-                    for (const auto& action : actions) {
-                        if (action.type == PlayerAction::Type::StartPlaylist)
-                            s->m_startsInFlight.erase({ action.startTime, action.entryIndex });
-                    }
-                }
-            } inFlightGuard{ this, actions };
-            RunPlayerActions(actions);
-        }
+        RunPlayerActions(actions);
         RunCountdownPresets(presets);
     } while (!actions.empty());
 

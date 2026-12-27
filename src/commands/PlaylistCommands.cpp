@@ -221,29 +221,21 @@ std::unique_ptr<Command::Result> StartPlaylistAtCommand::run(const std::vector<s
         scheduleProtected = args[4] == "true" || args[4] == "1";
     }
     if (!iNR || args[0] != Player::INSTANCE.GetPlaylistName()) {
-        int scheduledRepeat = 0;
-        std::string playlistName = scheduler->GetPlaylistThatShouldBePlaying(scheduledRepeat);
-        bool repeat = scheduledRepeat;
-        
-        LogInfo(VB_COMMAND, "StartPlaylistAtCommand: args[0]='%s', status=%d, currentPlaylist='%s', scheduledPlaylist='%s'\n",
-                 args[0].c_str(), Player::INSTANCE.GetStatus(), 
-                 Player::INSTANCE.GetPlaylistName().c_str(), playlistName.c_str());
-        
-        // Only defer to scheduler if we're idle AND the requested playlist matches what should be scheduled
-        // AND it's not currently being played. This prevents the race condition where we're playing a
-        // scheduled background playlist and want to start a different playlist via API.
+        LogInfo(VB_COMMAND, "StartPlaylistAtCommand: args[0]='%s', status=%d, currentPlaylist='%s'\n",
+                 args[0].c_str(), Player::INSTANCE.GetStatus(),
+                 Player::INSTANCE.GetPlaylistName().c_str());
+
+        // Only leave it to the scheduler if we're idle AND the schedule has the requested playlist now.
+        // This prevents the race condition where we're playing a scheduled background playlist and want
+        // to start a different playlist via API.
         if ((Player::INSTANCE.GetStatus() == FPP_STATUS_IDLE) &&
-            (args[0] == playlistName) &&
-            (r == repeat)) {
-            LogInfo(VB_COMMAND, "StartPlaylistAtCommand: Deferring to scheduler\n");
-            // Allow the scheduler to restart even if force stopped
-            Player::INSTANCE.ClearForceStopped();
-            scheduler->CheckIfShouldBePlayingNow(1);
+            scheduler->StartOpenPlaylist(args[0], r)) {
+            LogInfo(VB_COMMAND, "StartPlaylistAtCommand: Started as scheduled\n");
         } else {
             Player::SwitchScope switching; // see StartPlaylistCommand
             // Always directly start the playlist if:
             // 1. Something is already playing (even if it's the scheduled playlist)
-            // 2. The requested playlist doesn't match what's scheduled
+            // 2. The requested playlist isn't scheduled now
             // 3. The repeat mode doesn't match
             
             // If playing a different playlist, stop the current one first

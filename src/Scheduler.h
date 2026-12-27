@@ -70,7 +70,9 @@ public:
     bool HasEnabledEntries() const;
     void LoadScheduleIfRequested();
 
-    std::string GetPlaylistThatShouldBePlaying(int& repeat);
+    // Starts this playlist, on an idle player, as the entry that has it in an
+    // open window now, so the window still ends it.  False if there is none.
+    bool StartOpenPlaylist(const std::string& playlist, bool repeat);
     Json::Value GetInfo(void);
     Json::Value GetSchedule(void);
 
@@ -150,6 +152,8 @@ private:
     void doScheduledCommand(const std::time_t itemTime, const ScheduledItem& item);
     bool doScheduledPlaylist(const std::time_t now, const std::time_t itemTime, ScheduledItem& item, bool restarted,
                              std::vector<PlayerAction>& actions);
+    // With m_scheduleLock held; RunPlayerActions() clears the in-flight mark.
+    void QueuePlaylistStart(const ScheduledItem& item, int position, std::vector<PlayerAction>& actions);
 
     bool m_schedulerDisabled;
     // Set lock-free from ScheduleProc, ReloadScheduleFile and SetTimeDelta on
