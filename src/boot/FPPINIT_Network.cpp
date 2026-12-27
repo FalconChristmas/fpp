@@ -50,6 +50,14 @@ static std::string ShellSingleQuote(const std::string& v) {
     return out;
 }
 
+// A setting, or def when it isn't there or is empty: a cleared field is saved
+// as "", and means the default as much as one never saved.
+static std::string getRawSettingOr(const std::string& setting, const std::string& def) {
+    std::string v;
+    getRawSetting(setting, v);
+    return v.empty() ? def : v;
+}
+
 std::string FindTetherWIFIAdapater() {
     std::string ret;
     if (!getRawSetting("TetherInterface", ret) || ret.empty()) {
@@ -165,12 +173,9 @@ static std::string WifiQREscape(const std::string& v) {
     return out;
 }
 static std::string CreateHostAPDConfig(const std::string& interface) {
-    std::string ssid = "FPP";
-    std::string psk = "Christmas";
-    std::string WifiRegulatoryDomain = "US";
-    getRawSetting("WifiRegulatoryDomain", WifiRegulatoryDomain);
-    getRawSetting("TetherSSID", ssid);
-    getRawSetting("TetherPSK", psk);
+    std::string ssid = getRawSettingOr("TetherSSID", "FPP");
+    std::string psk = getRawSettingOr("TetherPSK", "Christmas");
+    std::string WifiRegulatoryDomain = getRawSettingOr("WifiRegulatoryDomain", "US");
 
     std::string content;
     content.append("interface=").append(interface).append("\ndriver=nl80211\nwpa_passphrase=").append(psk).append("\nssid=");
@@ -324,8 +329,7 @@ void setupNetwork(bool fullReload) {
         dns += ",";
         dns += dnsSettings["DNS2"];
     }
-    std::string WifiRegulatoryDomain = "US";
-    getRawSetting("WifiRegulatoryDomain", WifiRegulatoryDomain);
+    std::string WifiRegulatoryDomain = getRawSettingOr("WifiRegulatoryDomain", "US");
     if (isShellSafeWord(WifiRegulatoryDomain)) {
         exec("/usr/sbin/iw reg set " + ShellSingleQuote(WifiRegulatoryDomain));
     }
