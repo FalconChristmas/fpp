@@ -515,9 +515,14 @@ void Scheduler::DumpScheduledItems() {
     }
 }
 
+// How far ahead of a scheduled playlist its countdown presets can run: three
+// digits of seconds in their names.  The UI offers up to 600.
+static constexpr std::time_t COUNTDOWN_MAX_S = 999;
+
+// 'counted' holds the entries that already have an earlier time to count down
+// to: one that repeats every few minutes counts down to its next start only.
 void Scheduler::doCountdown(const std::time_t now, const std::time_t itemTime, const std::vector<ScheduledItem>& items,
-                            std::vector<CountdownPreset>& presets) {
-    // Check to see if we should be counting down to the next item
+                            std::set<int>& counted, std::vector<CountdownPreset>& presets) {
     bool logItems = false;
     int diff = itemTime - now;
 
@@ -536,8 +541,8 @@ void Scheduler::doCountdown(const std::time_t now, const std::time_t itemTime, c
                  diff == 1 ? "" : "s");
 
         for (auto& item : items) {
-            if (item.isPlaylist &&
-                (diff < 1000)) {
+            if (item.isPlaylist && !counted.count(item.entryIndex) &&
+                (diff <= COUNTDOWN_MAX_S)) {
                 char tmpStr[27];
                 snprintf(tmpStr, 26, "PLAYLIST_START_TMINUS_%03d", diff);
                 presets.push_back({ .name = tmpStr, .playlist = item.entry->playlist });
@@ -545,6 +550,10 @@ void Scheduler::doCountdown(const std::time_t now, const std::time_t itemTime, c
 
             DumpScheduledItem(itemTime, item);
         }
+    }
+
+    for (auto& item : items) {
+        counted.insert(item.entryIndex);
     }
 }
 
@@ -860,9 +869,13 @@ void Scheduler::CheckScheduledItems(bool restarted) {
                 }
             }
 
+            std::set<int> counted;
             for (auto& itemTime : m_scheduledItems) {
                 if (itemTime.first > now) {
-                    doCountdown(now, itemTime.first, itemTime.second, presets);
+                    if (!counted.empty() && (itemTime.first - now > COUNTDOWN_MAX_S)) {
+                        break; // no need to look at items that are further in the future
+                    }
+                    doCountdown(now, itemTime.first, itemTime.second, counted, presets);
                     if (itemTime.first - now <= MEDIA_PREWARM_LEAD_S) {
                         for (auto& item : itemTime.second) {
                             if (!item.ran && item.isPlaylist) {
@@ -873,7 +886,7 @@ void Scheduler::CheckScheduledItems(bool restarted) {
                             }
                         }
                     }
-                    break; // no need to look at items that are further in the future
+                    continue;
                 }
 
                 for (auto& item : itemTime.second) {

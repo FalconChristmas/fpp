@@ -146,7 +146,7 @@ private:
     void RegisterCommands();
 
     void doCountdown(const std::time_t now, const std::time_t itemTime, const std::vector<ScheduledItem>& items,
-                     std::vector<CountdownPreset>& presets);
+                     std::set<int>& counted, std::vector<CountdownPreset>& presets);
     void doScheduledCommand(const std::time_t itemTime, const ScheduledItem& item);
     bool doScheduledPlaylist(const std::time_t now, const std::time_t itemTime, ScheduledItem& item, bool restarted,
                              std::vector<PlayerAction>& actions);
