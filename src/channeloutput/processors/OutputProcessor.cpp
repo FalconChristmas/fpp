@@ -281,7 +281,7 @@ static bool hasOwnChannels(const PixelOverlayModel& m) {
     return m.getType() == "Channel";
 }
 
-void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count) {
+void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count, int channelsPerCount) {
     if (config.isMember("model")) {
         model = config["model"].asString();
         if (!model.empty() && model != "<Use Start Channel>") {
@@ -298,9 +298,10 @@ void ProcessModelConfig(const Json::Value& config, std::string& model, int& star
                 count = 0;
             } else {
                 int m_channel = m_model->getChannelCount();
-                LogDebug(VB_CHANNELOUT, "Before Model applied:   %d-%d => Model: %s (%d channels)\n",
-                         start, start + count - 1,
-                         model.c_str(), m_channel);
+                // 64 bit: start and count come from the file unchecked
+                int64_t last = start + (int64_t)count * channelsPerCount - 1;
+                LogDebug(VB_CHANNELOUT, "Before Model applied:   %d-%lld => Model: %s (%d channels)\n",
+                         start, (long long)last, model.c_str(), m_channel);
 
                 // start arrives 1-based within the model; getStartChannel() is the
                 // model's 0-based absolute start, so the span still available from
@@ -308,16 +309,16 @@ void ProcessModelConfig(const Json::Value& config, std::string& model, int& star
                 int offset = start;
                 start = m_model->getStartChannel() + start - 1;
 
-                if (offset + count - 1 > m_channel) {
-                    count = m_channel - offset + 1;
+                if (last > m_channel) {
+                    count = (m_channel - offset + 1) / channelsPerCount;
                     if (count < 0) {
                         count = 0;
                     }
                     LogWarn(VB_CHANNELOUT, "Output processor for Model: %s starting at channel %d would run past the end of the model (%d channels).  Restricting to %d channels\n",
-                            model.c_str(), offset, m_channel, count);
-                } else if (offset + count - 1 < m_channel) {
+                            model.c_str(), offset, m_channel, count * channelsPerCount);
+                } else if (last < m_channel) {
                     LogInfo(VB_CHANNELOUT, "Output processor for Model: %s is using less channels (%d starting at %d) than overlay model has (%d).  This may be intentional\n",
-                            model.c_str(), count, offset, m_channel);
+                            model.c_str(), count * channelsPerCount, offset, m_channel);
                 }
             }
         } else {
