@@ -751,16 +751,17 @@
         // Mark the rows from the shared update state. Plugins with no verdict
         // keep whatever the page last learned.
         function ApplyPluginUpdateStateToRows(state) {
-            if (!state || !state.answered || state.checkFailed || installedPlugins.length === 0) return;
-            var withUpdates = state.plugins || [];
-            var unchecked = state.unchecked || [];
-            installedPlugins.forEach(function (plugin) {
-                if (withUpdates.indexOf(plugin) >= 0)
-                    RowEl(plugin).addClass('fppHasUpdate').find('.updatesAvailable').removeClass('d-none');
-                else if (unchecked.indexOf(plugin) < 0)
-                    RowEl(plugin).removeClass('fppHasUpdate').find('.updatesAvailable').addClass('d-none');
-            });
+            if (installedPlugins.length === 0) return;
+            installedPlugins.forEach(function (plugin) { ApplyPluginUpdateStateToRow(plugin, state); });
             FilterPlugins();
+        }
+
+        function ApplyPluginUpdateStateToRow(plugin, state) {
+            if (!state || !state.answered || state.checkFailed) return;
+            if ((state.plugins || []).indexOf(plugin) >= 0)
+                RowEl(plugin).addClass('fppHasUpdate').find('.updatesAvailable').removeClass('d-none');
+            else if ((state.unchecked || []).indexOf(plugin) < 0)
+                RowEl(plugin).removeClass('fppHasUpdate').find('.updatesAvailable').addClass('d-none');
         }
 
         // Check for Updates and Update All are one server-side check apart:
@@ -3173,6 +3174,9 @@
 
             if (installed) {
                 InsertCardSorted('installedGrid', data.name, html, sortRank);
+                // Each card loads on its own request, and can come after the
+                // update status has been applied to the others.
+                ApplyPluginUpdateStateToRow(data.repoName, FPP_PLUGIN_UPDATE_STATE);
             } else {
                 // Basic hides plugins whose declared requirements exceed this device.
                 // Advanced/Developer still see them, with an advisory badge and
