@@ -87,6 +87,9 @@ private:
     // was on the box before the reflash.
     bool awaitingReinstallAfterOS(const std::string& dirName);
     void addPlugin(FPPPlugins::Plugin* plugin);
+    // Takes back the commands registered while the plugin in directory name was
+    // loading (mPluginCommands) that are still registered.
+    void withdrawCommands(const std::string& name);
 
     // A plugin's own name - what it passed to FPPPlugins::Plugin's constructor -
     // is not required to match the directory it was installed from, and nothing

@@ -655,6 +655,9 @@ bool PluginManager::awaitingReinstallAfterOS(const std::string& dirName) {
 
 FPPPlugins::Plugin* PluginManager::loadUserPlugin(const std::string& name, bool explicitLoad) {
     LogDebug(VB_PLUGIN, "Found Plugin: (%s)\n", name.c_str());
+    // A plugin that has only commands, or whose last load failed after they were
+    // registered, still has them listed: they are read afresh below.
+    withdrawCommands(name);
     // Covers the whole load, so it catches both the commands FPP registers from
     // the plugin's descriptions.json below and the ones a C++ plugin registers
     // from its own constructor, which runs inside loadSHLIBPlugin().
@@ -1161,17 +1164,14 @@ bool PluginManager::loadPlugin(const std::string& name, std::string& error) {
         error = "no plugin directory for " + name;
         return false;
     }
-    // Plenty of plugins are web-UI only - no callbacks script, nothing for fppd
-    // to run. That is a successful no-op, not a failure: reporting it as one
-    // told the user to restart FPPD to enable something that needs neither.
+    // Plenty of plugins have no callbacks script - web pages, or commands in a
+    // descriptions.json, which loadUserPlugin() registers. No plugin object is
+    // a success for those, not a failure: reporting it as one told the user to
+    // restart FPPD to enable something that needs no restart.
     std::string callbacks = FPP_DIR_PLUGIN("/" + name + "/callbacks");
     bool haveCallbacks = FileExists(callbacks);
     for (const char* ext : { ".sh", ".pl", ".php", ".py" }) {
         haveCallbacks = haveCallbacks || FileExists(callbacks + ext);
-    }
-    if (!haveCallbacks) {
-        LogDebug(VB_PLUGIN, "Plugin %s has no callbacks; nothing for fppd to load\n", name.c_str());
-        return true;
     }
 
     // A previous unloadPlugin() left the name in this set (the library stays
@@ -1179,6 +1179,10 @@ bool PluginManager::loadPlugin(const std::string& name, std::string& error) {
     mLoadedUserPlugins.erase(name);
 
     FPPPlugins::Plugin* p = loadUserPlugin(name, true);
+    if (!p && !haveCallbacks) {
+        LogDebug(VB_PLUGIN, "Plugin %s has no callbacks; only its commands, if any, were loaded\n", name.c_str());
+        return true;
+    }
     if (!p) {
         // loadUserPlugin() logs the specific reason - a missing callbacks script,
         // an ABI-version refusal from loadSHLIBPlugin(), a createPlugin() that
@@ -1191,58 +1195,14 @@ bool PluginManager::loadPlugin(const std::string& name, std::string& error) {
     return true;
 }
 
-bool PluginManager::unloadPlugin(const std::string& name, std::string& error) {
-    // By directory name, which is what the Plugin Manager and the REST
-    // endpoints pass - a plugin is free to call itself something else.
-    FPPPlugins::Plugin* plugin = findPluginByDir(name);
-    if (!plugin) {
-        return true; // not loaded; the caller's goal already holds
-    }
-    // A channel output the plugin created is owned by the output system, not by
-    // the plugin, and may be mid-show. Nothing here can take it back, so refuse
-    // rather than leave an output running against a destroyed plugin. Keyed on
-    // having actually produced one - merely implementing ChannelOutputPlugin
-    // says nothing, since the FPPPlugin convenience base inherits all four
-    // plugin interfaces.
-    if (mPluginsWithOutputs.find(name) != mPluginsWithOutputs.end()) {
-        error = name + " provides a channel output in use and can only be removed by restarting";
-        return false;
-    }
-
-    // Order matters: stop inbound HTTP first (unregisterApis does not return
-    // until no request is inside the plugin's handlers and they are destroyed),
-    // then let the plugin stop its own threads and timers while it is still a
-    // whole object, then stop calling it, then destroy it.
-    if (auto* api = dynamic_cast<FPPPlugins::APIProviderPlugin*>(plugin)) {
-        api->unregisterApis();
-    }
-    // Withdraw the plugin's epoll descriptors BEFORE shutdown(), while they are
-    // still open: a plugin that closes them itself in shutdown() would make the
-    // EPOLL_CTL_DEL fail, and the callback - which lives in the plugin - has to
-    // come out of the map either way.
-    auto fds = mPluginControlFds.find(name);
-    if (fds != mPluginControlFds.end()) {
-        for (int fd : fds->second) {
-            EPollManager::INSTANCE.removeFileDescriptor(fd);
-        }
-        mPluginControlFds.erase(fds);
-    }
-
-    std::function<bool()> ready = plugin->shutdown();
-
-    // Anything the plugin still has in flight holds a callback that lives in its
-    // library. shutdown() cannot cancel those - they are owned by CurlManager -
-    // so drop them here. Requests the plugin did not tag with its name are
-    // invisible to this, which is exactly why unmapping is opt-in below.
-    CurlManager::INSTANCE.cancelRequests(name);
-
-    // Backstop for commands the plugin did not take back itself. A C++ plugin
-    // owns what it registers and is expected to withdraw and delete it in
-    // shutdown() (see Plugin.h) - this is the safety net for one that forgets,
-    // plus the only owner of the commands FPP itself registered from a script
-    // plugin's descriptions.json. A Command subclass declared in a plugin has
-    // its vtable in that plugin's .so, so anything left has to go before the
-    // library does.
+// Backstop for commands the plugin did not take back itself. A C++ plugin
+// owns what it registers and is expected to withdraw and delete it in
+// shutdown() (see Plugin.h) - this is the safety net for one that forgets,
+// plus the only owner of the commands FPP itself registered from a script
+// plugin's descriptions.json. A Command subclass declared in a plugin has
+// its vtable in that plugin's .so, so anything left has to go before the
+// library does.
+void PluginManager::withdrawCommands(const std::string& name) {
     auto cmds = mPluginCommands.find(name);
     if (cmds != mPluginCommands.end()) {
         // What is registered under each name NOW, so a command the plugin
@@ -1285,6 +1245,57 @@ bool PluginManager::unloadPlugin(const std::string& name, std::string& error) {
         }
         mPluginCommands.erase(cmds);
     }
+}
+
+bool PluginManager::unloadPlugin(const std::string& name, std::string& error) {
+    // By directory name, which is what the Plugin Manager and the REST
+    // endpoints pass - a plugin is free to call itself something else.
+    FPPPlugins::Plugin* plugin = findPluginByDir(name);
+    if (!plugin) {
+        // Nothing of it is running, but FPP registers the commands in a
+        // plugin's descriptions.json whether or not it has more to load.
+        withdrawCommands(name);
+        return true;
+    }
+    // A channel output the plugin created is owned by the output system, not by
+    // the plugin, and may be mid-show. Nothing here can take it back, so refuse
+    // rather than leave an output running against a destroyed plugin. Keyed on
+    // having actually produced one - merely implementing ChannelOutputPlugin
+    // says nothing, since the FPPPlugin convenience base inherits all four
+    // plugin interfaces.
+    if (mPluginsWithOutputs.find(name) != mPluginsWithOutputs.end()) {
+        error = name + " provides a channel output in use and can only be removed by restarting";
+        return false;
+    }
+
+    // Order matters: stop inbound HTTP first (unregisterApis does not return
+    // until no request is inside the plugin's handlers and they are destroyed),
+    // then let the plugin stop its own threads and timers while it is still a
+    // whole object, then stop calling it, then destroy it.
+    if (auto* api = dynamic_cast<FPPPlugins::APIProviderPlugin*>(plugin)) {
+        api->unregisterApis();
+    }
+    // Withdraw the plugin's epoll descriptors BEFORE shutdown(), while they are
+    // still open: a plugin that closes them itself in shutdown() would make the
+    // EPOLL_CTL_DEL fail, and the callback - which lives in the plugin - has to
+    // come out of the map either way.
+    auto fds = mPluginControlFds.find(name);
+    if (fds != mPluginControlFds.end()) {
+        for (int fd : fds->second) {
+            EPollManager::INSTANCE.removeFileDescriptor(fd);
+        }
+        mPluginControlFds.erase(fds);
+    }
+
+    std::function<bool()> ready = plugin->shutdown();
+
+    // Anything the plugin still has in flight holds a callback that lives in its
+    // library. shutdown() cannot cancel those - they are owned by CurlManager -
+    // so drop them here. Requests the plugin did not tag with its name are
+    // invisible to this, which is exactly why unmapping is opt-in below.
+    CurlManager::INSTANCE.cancelRequests(name);
+
+    withdrawCommands(name);
 
     // Detach now: from here nothing calls into the plugin, so as far as the rest
     // of FPP is concerned it is unloaded, whatever the settling time says.
