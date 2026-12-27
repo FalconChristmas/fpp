@@ -2227,6 +2227,7 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
  *
  * @route PUT /api/overlays/model/{model}/text
  * @response 200 Text effect started.
+ * @response 400 The text could not be started: its font is not installed, for example.
  */
 
 /**
@@ -2398,7 +2399,13 @@ HttpResponsePtr PixelOverlayManager::render_PUT(const HttpRequestPtr& req) {
                             }
                             lock.unlock();
                             LogDebug(VB_COMMAND, "PixelOverlay HTTP API from %s running \"Overlay Model Effect\" on model \"%s\"\n", getEffectiveClientIP(req).c_str(), p3.c_str());
-                            CommandManager::INSTANCE.run("Overlay Model Effect", args);
+                            auto result = CommandManager::INSTANCE.run("Overlay Model Effect", args);
+                            if (result && result->isError()) {
+                                Json::Value r;
+                                r["Status"] = "Error";
+                                r["Message"] = result->get();
+                                return makeStringResponse(SaveJsonToString(r, ""), 400);
+                            }
                             return makeStringResponse("{ \"Status\": \"OK\", \"Message\": \"\"}", 200);
                         }
                     }
@@ -2564,6 +2571,14 @@ public:
     PixelOverlayModel* getModelLocked(const std::string& name) {
         return manager->getModelLocked(name);
     }
+    // The names in a Model argument: a list, or one model with a comma in its
+    // own name.
+    std::vector<std::string> modelNames(const std::string& arg) {
+        if (arg.find(',') != std::string::npos && getModelLocked(arg)) {
+            return { arg };
+        }
+        return split(arg, ',');
+    }
 
     PixelOverlayManager* manager;
 };
@@ -2582,7 +2597,7 @@ public:
         }
         std::unique_lock<std::recursive_mutex> lock(getLock());
         std::list<PixelOverlayModel*> models;
-        for (auto& ms : split(args[0], ',')) {
+        for (auto& ms : modelNames(args[0])) {
             auto m = getModelLocked(ms);
             if (m) {
                 models.push_back(m);
@@ -2610,7 +2625,7 @@ public:
         }
         std::unique_lock<std::recursive_mutex> lock(getLock());
         std::list<PixelOverlayModel*> models;
-        for (auto& ms : split(args[0], ',')) {
+        for (auto& ms : modelNames(args[0])) {
             auto m = getModelLocked(ms);
             if (m) {
                 models.push_back(m);
@@ -2640,7 +2655,7 @@ public:
         }
         std::unique_lock<std::recursive_mutex> lock(getLock());
         std::list<PixelOverlayModel*> models;
-        for (auto& ms : split(args[0], ',')) {
+        for (auto& ms : modelNames(args[0])) {
             auto m = getModelLocked(ms);
             if (m) {
                 models.push_back(m);
@@ -2741,7 +2756,7 @@ public:
         std::unique_lock<std::recursive_mutex> lock(getLock());
         std::list<PixelOverlayModel*> models;
 
-        for (auto& ms : split(args[0], ',')) {
+        for (auto& ms : modelNames(args[0])) {
             if (ms == "--All Models--") {
                 for (auto& mn : manager->getModelNames()) {
                     auto m = getModelLocked(mn);
