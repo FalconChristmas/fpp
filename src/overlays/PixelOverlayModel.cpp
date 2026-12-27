@@ -1085,6 +1085,48 @@ void PixelOverlayModel::setData(const uint8_t* data, int xOffset, int yOffset, i
     dirtyBuffer = true;
 }
 
+void PixelOverlayModel::setChildData(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st,
+                                     std::vector<uint8_t>& under, std::vector<uint8_t>& drawn) {
+    if (((int64_t)w + xOffset > width) ||
+        ((int64_t)h + yOffset > height) ||
+        (xOffset < 0) || (yOffset < 0) || (w < 0) || (h < 0)) {
+        return; // doOverlay() of the submodel checked it
+    }
+    const int bpp = bytesPerPixel;
+    const int cst = st.getState();
+    const bool first = drawn.size() != (size_t)w * h * bpp;
+    if (first) {
+        under.assign((size_t)w * h * bpp, 0);
+        drawn.assign((size_t)w * h * bpp, 0);
+    }
+    size_t s = 0;
+    for (int y = 0; y < h; y++) {
+        const uint32_t* map = &channelMap[((size_t)(y + yOffset) * width + xOffset) * bpp];
+        for (int x = 0; x < w; x++, map += bpp, s += bpp) {
+            uint8_t now[4]; // bytesPerPixel is 3 or 4
+            bool lit = false;
+            for (int i = 0; i < bpp; i++) {
+                now[i] = map[i] != FPPD_OFF_CHANNEL ? channelData[map[i]] : 0;
+                lit |= data[s + i] != 0;
+            }
+            // Anything else than what the submodel left there was drawn since,
+            // by this model or by another submodel, and is what is under it.
+            if (first || memcmp(now, &drawn[s], bpp) != 0) {
+                memcpy(&under[s], now, bpp);
+            }
+            for (int i = 0; i < bpp; i++) {
+                const bool show = cst == 2 ? data[s + i] != 0 : (cst != 3 || lit);
+                const uint8_t v = show ? data[s + i] : under[s + i];
+                drawn[s + i] = map[i] != FPPD_OFF_CHANNEL ? v : 0;
+                if (v != now[i] && map[i] != FPPD_OFF_CHANNEL) {
+                    channelData[map[i]] = v;
+                }
+            }
+        }
+    }
+    dirtyBuffer = true;
+}
+
 // Clip a srcW x srcH rect placed at (xOffset, yOffset) against a w x h model.
 // On success sx/sy are the first source pixel to read, dx/dy where it lands,
 // and cw/ch the visible size. Returns false when nothing is visible.

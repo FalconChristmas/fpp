@@ -277,6 +277,7 @@ void PixelOverlayModelSub::resetParent() {
     parent = nullptr;
     parentRef.reset();
     fbRoot = false;
+    drawnPixels.clear();
 }
 bool PixelOverlayModelSub::readyForPassThrough() {
     if (fbRoot) {
@@ -388,7 +389,7 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
         }
         data = repacked.data();
     }
-    p->setData(data, xOffset, yOffset, width, height, state);
+    p->setChildData(data, xOffset, yOffset, width, height, getState(), underPixels, drawnPixels);
     p->doOverlay(channels);
     dirtyBuffer = false;
 }

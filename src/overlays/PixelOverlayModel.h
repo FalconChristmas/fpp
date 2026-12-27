@@ -170,6 +170,14 @@ public:
     virtual void setData(const uint8_t* data); // full pixel data, width*height*bytesPerPixel
     virtual void setData(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st = PixelOverlayState(PixelOverlayState::Enabled));
 
+    // For a submodel drawing into this, its parent: as setData() for the
+    // region, but a pixel the submodel lets go of (black in a transparent
+    // state) gets back what was under it. under and drawn belong to the
+    // submodel and carry that from one call to the next: what the region held
+    // without the submodel, and with it. Empty before the first call.
+    void setChildData(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st,
+                      std::vector<uint8_t>& under, std::vector<uint8_t>& drawn);
+
     // Blit externally supplied pixel data onto the model. src is srcW*srcH
     // pixels of srcBpp bytes each (1 = greyscale, 3 = RGB, 4 = RGBW); it is
     // converted to this model's bytesPerPixel and CLIPPED to the model bounds,

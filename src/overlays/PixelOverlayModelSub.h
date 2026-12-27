@@ -71,6 +71,9 @@ private:
 
     int xOffset = 0;
     int yOffset = 0;
+    // For the parent's setChildData(); under useLock.
+    std::vector<uint8_t> underPixels;
+    std::vector<uint8_t> drawnPixels;
 
     // Grid-mode (xLights submodel) support.  When set, the submodel is a sparse
     // subset of its parent's nodes defined by a grid of parent node numbers.
