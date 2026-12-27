@@ -908,7 +908,7 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
         // lines out of it as root let a crafted one run anything.  A script
         // that needs its install steps is reinstalled from the Script
         // Repository, which fetches it from FPP's own scripts repository.
-        processRestoreDataArray($restore_area_key, $restore_area_sub_key, $restore_areas, $restore_area_data, $backup_version);
+        processRestoreDataArray($restore_area_key, $restore_area_sub_key, $restore_areas, $restore_area_data, $backup_version, $restore_area_system_settings);
 
         //Set FPPD Restart flag
         WriteSettingToFile('restartFlag', 1);
@@ -931,6 +931,7 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
                 // Initialized: skipped (unsafe) filenames must not leave this
                 // undefined for the SUCCESS assignment below.
                 $save_result = false;
+                $write_failed = false;
                 foreach ($plugin_data as $p_data_filename => $p_data_data) {
                     // Same traversal guard as the dir restores below: the
                     // filename comes from inside the uploaded backup.
@@ -943,12 +944,13 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
                     //Write the data out each time
                     if (file_put_contents($plugin_settings_path, $data) === false) {
                         $save_result = false;
+                        $write_failed = true;
                     } else {
                         $save_result = true;
                     }
                 }
 
-                $settings_restored[$restore_area_key][$plugin_name]['SUCCESS'] = $save_result;
+                $settings_restored[$restore_area_key][$plugin_name]['SUCCESS'] = $save_result && !$write_failed;
             }
         }
     }
@@ -1429,7 +1431,7 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
  * @param $backup_version Float Backup version used to determine any backward compatibility tweaks
  * @return void
  */
-function processRestoreDataArray($restore_area_key, $restore_area_sub_key, $restore_areas, $restore_area_data, $backup_version)
+function processRestoreDataArray($restore_area_key, $restore_area_sub_key, $restore_areas, $restore_area_data, $backup_version, $restore_area_system_settings = array())
 {
     global $SUDO, $settings, $mediaDirectory, $scheduleFile, $system_config_areas, $keepMasterSlaveSettings, $keepNetworkSettings, $uploadData_IsProtected, $settings_restored,
     $network_settings_restored, $network_settings_restored_post_apply, $network_settings_restored_applied_ips,
@@ -1455,6 +1457,7 @@ function processRestoreDataArray($restore_area_key, $restore_area_sub_key, $rest
             //eg. if we are on events, then look for events in the restore data, when found restore data to the events location (eg look at the location)
             foreach ($restore_area_data as $restore_area_data_index => $restore_area_data_payload) {
                 $save_result = false;
+                $write_failed = false; //any one file of the area, not just the last
 
                 //$restore_area_data_data is an array representing the file contents
                 //$restore_area_data_index represents the filename (used to key the array)
@@ -1526,7 +1529,7 @@ function processRestoreDataArray($restore_area_key, $restore_area_sub_key, $rest
                                     array_key_exists('ledPanelsLayout', $final_file_restore_data['channelOutputs'][0])
                                 ) {
                                     WriteSettingToFile('LEDPanelsLayout', $final_file_restore_data['channelOutputs'][0]['ledPanelsLayout']);
-                                } elseif (!empty($restore_area_system_settings)) {
+                                } elseif (!empty($restore_area_system_settings[0]['LEDPanelsLayout'])) {
                                     // If it's a full backup we can get the panel settings from the system settings
                                     $panel_layout = $restore_area_system_settings[0]['LEDPanelsLayout'];
 
@@ -1541,15 +1544,15 @@ function processRestoreDataArray($restore_area_key, $restore_area_sub_key, $rest
                                     $panel_layout_data = $final_file_restore_data['channelOutputs'][0]['panels'];
 
                                     foreach ($panel_layout_data as $idx => $panel) {
-                                        if ($panel['col'] > $maxCol) {
+                                        if ($maxCol === null || $panel['col'] > $maxCol) {
                                             $maxCol = $panel['col'];
                                         }
-                                        if ($panel['row'] > $maxRow) {
+                                        if ($maxRow === null || $panel['row'] > $maxRow) {
                                             $maxRow = $panel['row'];
                                         }
                                     }
 
-                                    if ($maxCol != null && $maxRow != null) {
+                                    if ($maxCol !== null && $maxRow !== null) {
                                         //Adjust max values due to the array being 0 base
                                         $maxCol = $maxCol + 1;
                                         $maxRow = $maxRow + 1;
@@ -1580,6 +1583,7 @@ function processRestoreDataArray($restore_area_key, $restore_area_sub_key, $rest
                                     //Save out the file
                                     if (file_put_contents($restore_location, $final_file_restore_data) === false) {
                                         $save_result = false;
+                                        $write_failed = true;
                                     } else {
                                         $save_result = true;
                                     }
@@ -1605,7 +1609,7 @@ function processRestoreDataArray($restore_area_key, $restore_area_sub_key, $rest
                         //Not an array, we need an array here, so data is not valid
                         $settings_restored[$restore_area_key][$restore_area_data_index]['VALID_DATA'] = false;
                     }
-                    $settings_restored[$restore_area_key][$restore_area_data_index]['SUCCESS'] = $save_result;
+                    $settings_restored[$restore_area_key][$restore_area_data_index]['SUCCESS'] = $save_result && !$write_failed;
 
                     //Cheat and remove the success key if no attempt was even made (no attempt key) and there was no valid data
                     //meaning that we didn't even try, this check is done after the key and value is set because $restore_area_data_index might not exist at all if the ATTEMPT or VALID_DATA key was set
