@@ -96,6 +96,9 @@ public:
 
     // Block until audio fed now will reach the card, or timeoutMs passes.
     bool WaitReady(int timeoutMs);
+    // The last open failed or the stream died, and it hasn't been opened since:
+    // nothing fed to it now will be heard.
+    bool Failed();
     // Block until what earlier feeds (and the silence pushed behind them)
     // queued has played out, or maxMs passes.  A track that starts right
     // behind another must not go to PLAYING before then: its position runs

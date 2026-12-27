@@ -5253,7 +5253,15 @@ int64_t GStreamerOutput::AudioSinkLatencyNs(bool* notRunning) {
         // 250 ms later.  What it queued last time is still the best guess at
         // what it will queue now.
         if (notRunning && !m_sinkSeenRunning) {
-            *notRunning = true;
+            if (m_pwFeed && m_pwStream && m_pwStream->Failed()) {
+                // The output stream has given up on the card, so none of this
+                // track will ever be heard.  Held at the start for the rest of
+                // it, the position slowed the sequence down and stopped the
+                // remotes' media sync: run on without the sound.
+                m_sinkSeenRunning = true;
+            } else {
+                *notRunning = true;
+            }
         }
         return m_sinkLatencyNs;
     }

@@ -294,7 +294,7 @@ private:
     std::string m_alsaHwParamsPath;
     int m_alsaRate = 0;
     bool m_loggedSinkLatency = false;
-    bool m_sinkSeenRunning = false;   // AudioSinkLatencyNs() has seen the card play this track
+    bool m_sinkSeenRunning = false;   // AudioSinkLatencyNs() has seen the card play this track, or the stream give up on it
     // The latency Process() last backed the position up by, when it was
     // measured from the output stream, and when (GetMonotonicTimeMS(); 0:
     // never).  AdjustFeedSpeed() reads the position the same way.
