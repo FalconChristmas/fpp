@@ -272,6 +272,7 @@ inline void checkForReplacementFile(const std::string &fname) {
 // the sequence and clears the warning outright), not the total display time.
 static constexpr int MISSING_SEQUENCE_WARNING_ID = 25;
 static constexpr int MISSING_SEQUENCE_WARNING_TIMEOUT = 30;
+static constexpr int UNREADABLE_SEQUENCE_WARNING_ID = 77;
 
 // Sequence names already reported missing or invalid, so a playlist that keeps
 // coming round to them (or a master that keeps naming one in sync packets)
@@ -488,6 +489,9 @@ int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int 
     if (seqFile == NULL) {
         LogErr(VB_SEQUENCE, "Error opening sequence file: %s. FSEQFile::openFSEQFile returned NULL\n",
                tmpFilename);
+        // Not the missing-sequence warning: the next sequence to open clears that.
+        WarningHolder::AddWarningTimeout(60, UNREADABLE_SEQUENCE_WARNING_ID,
+                                         std::string("Sequence file ") + tmpFilename + " could not be opened: it may be damaged, or in a format this version of FPP does not support");
         m_seqStarting = 0;
         return 0;
     }

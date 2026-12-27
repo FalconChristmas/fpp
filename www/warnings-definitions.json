@@ -540,6 +540,13 @@
             "HelpTxt": "",
             "HelpPageType": "md",
             "WarningGroup": "Plugin_Warnings"
+        },
+        {
+            "id": 77,
+            "Title": "Sequence File Could Not Be Opened",
+            "HelpTxt": "The sequence file may be damaged, or in a format this version of FPP does not support; fppd.log says more. Upload it again, or render and save it again in xLights. If it still fails, update FPP.",
+            "HelpPageType": "",
+            "WarningGroup": "FPPD_Warnings"
         }
     ]
 }

@@ -307,6 +307,15 @@ FSEQFile* FSEQFile::openFSEQFile(const std::string& fn) {
         return nullptr;
     }
 
+    // The low 4 bits of byte 20 are the compression type.  Reading a type we
+    // don't know as uncompressed would send its compressed bytes to the lights.
+    if (seqVersionMajor == V2FSEQ_MAJOR_VERSION && headerPeek[0] != V1ESEQ_HEADER_IDENTIFIER && (header[20] & 0xF) > 2) {
+        LogErr(VB_SEQUENCE, "Error opening FSEQ file (%s), unknown compression type: %d\n", fn.c_str(), (int)(header[20] & 0xF));
+        flock(fileno(seqFile), LOCK_UN);
+        fclose(seqFile);
+        return nullptr;
+    }
+
     // Validate the major version is supported
     // Return a file wrapper to handle version specific metadata
     FSEQFile* file = nullptr;
