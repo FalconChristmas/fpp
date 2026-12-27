@@ -59,7 +59,7 @@
     mode <i>Full disclosure</i> also shows the disclosure exactly as the author wrote it. For a plugin that
     is not installed, this screen shows everything the install screen would - the disclosure, and the
     disclosure of any other plugin it depends on and would install with it - and its <b>Install</b> button
-    installs straight away; what is on the screen is what you are accepting.</p>
+    installs straight away (after a warning if FPP is playing); what is on the screen is what you are accepting.</p>
 <p>The <b>Install</b> button reads <i>Install anyway</i> when the plugin has not been updated for this
     version of FPP, needs more memory or CPU than this player has, or was loaded from a URL. The privacy
     lights do not change it.</p>
@@ -80,6 +80,8 @@
     cannot be checked, for example because the player is offline, is left as it is. If only the installed
     copy's origin has gone (its branch was renamed or the repository moved) but the plugin list still points
     at it, the check says so: <b>Update</b> cannot run for that plugin, and <b>Reinstall</b> clones it afresh.</p>
+<p>If FPP is playing when you install, update, reinstall or uninstall a plugin, FPP warns you first, because it
+    could disturb the show. You can carry on or cancel.</p>
 <p>When a plugin has an update waiting, a puzzle piece (<i class="fa-solid fa-puzzle-piece"></i>) appears in
     the header of every page; hover it to see which plugins, or click it to open the <b>Updates</b> tab. FPP
     rechecks in the background, one plugin at a time at low priority, when someone opens the web interface
