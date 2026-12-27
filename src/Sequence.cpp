@@ -1259,11 +1259,13 @@ void Sequence::CloseIfOpen(const std::string& filename) {
         // already in flight arrives after the close; without a record it looks
         // like a join mid-stream and reopens what was just stopped (or closes
         // the next sequence to make room).  Ignore syncs from about a second
-        // before where we stopped: a repeat's syncs start near frame 0.
+        // before where we stopped: a repeat's syncs start near frame 0.  One
+        // stopped before it started has had no syncs, and "before where we
+        // stopped" would be every frame of its next play.
         std::string stopped = m_seqSyncName.empty() ? m_seqFilename : m_seqSyncName;
         int stepTime = m_seqStepTime;
         int ignoreFrom = 0;
-        if (stepTime > 0 && m_seqFile.load()) {
+        if (stepTime > 0 && IsSequenceRunning()) {
             ignoreFrom = std::max(1, m_seqMSElapsed.load() / stepTime - 1000 / stepTime);
         }
         CloseSequenceFile();
@@ -1309,6 +1311,7 @@ void Sequence::CloseSequenceFile(void) {
     // opened is no longer worth warning about.
     ClearMissingSequenceWarning();
 
+    bool neverStarted = false;
     std::unique_lock<std::mutex> readLock(readFileLock);
     if (std::shared_ptr<FSEQFile> old = m_seqFile.load()) {
         std::string fn = old->getFilename();
@@ -1327,6 +1330,11 @@ void Sequence::CloseSequenceFile(void) {
             // opened and never started -- the next playlist entry prepared,
             // then a stop -- used to fire a STOPPED with no STARTED.
             queuePreset("SEQUENCE_STOPPED", { { "SEQUENCE_NAME", m_seqFilename } });
+        } else {
+            // Left set, ReadSequenceData() returned at once from now on, and
+            // never got to its blanking.
+            m_seqStarting = 0;
+            neverStarted = true;
         }
         ForgetTriggers();
     }
@@ -1350,6 +1358,11 @@ void Sequence::CloseSequenceFile(void) {
             ((getFPPmode() != REMOTE_MODE) &&
              (Player::INSTANCE.GetStatus() != FPP_STATUS_PLAYLIST_PLAYING)) ||
         (m_blankBetweenSequences)) {
+        SendBlankingData();
+    } else if (neverStarted && getFPPmode() == REMOTE_MODE) {
+        // The open put its first frame on the lights.  A remote blanks by
+        // itself after a few passes of the output thread (ReadSequenceData()),
+        // but only a start makes sure that many are left.
         SendBlankingData();
     }
 }
