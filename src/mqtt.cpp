@@ -164,6 +164,14 @@ static std::list<HeldMessage> s_heldMessages;
 static constexpr long long HELD_EVENT_MS = 30000;
 static constexpr int HELD_EVENTS_MAX = 500;
 
+// Set once the broker has answered the subscriptions of this connection; until
+// then messages are held as if there were none.  They can't go out from the
+// connect callback: libmosquitto sends what was never acknowledged on the last
+// connection again only after that callback, so an old state would arrive
+// after a newer one.  The answer is read later, on the same thread.
+// Guarded by m_mosqLock.
+static bool s_subscriptionsAnswered = false;
+
 static void HoldMessage(const std::string& topic, const std::string& msg, bool retain, int qos) {
     long long now = GetMonotonicTimeMS();
     if (retain) {
@@ -179,6 +187,7 @@ static void HoldMessage(const std::string& topic, const std::string& msg, bool r
 }
 
 static void PublishHeldMessages(struct mosquitto* mosq) {
+    s_subscriptionsAnswered = true;
     long long now = GetMonotonicTimeMS();
     for (auto& m : s_heldMessages) {
         if (m.retain || now - m.heldAt <= HELD_EVENT_MS) {
@@ -258,6 +267,7 @@ MosquittoClient::~MosquittoClient() {
         mosquitto_log_callback_set(m_mosq, nullptr);
         mosquitto_connect_callback_set(m_mosq, nullptr);
         mosquitto_disconnect_callback_set(m_mosq, nullptr);
+        mosquitto_subscribe_callback_set(m_mosq, nullptr);
         mosquitto_disconnect(m_mosq);
 
         if (mqttLoopThread.joinable()) {
@@ -325,6 +335,12 @@ int MosquittoClient::Init(const std::string& username, const std::string& passwo
     mosquitto_log_callback_set(m_mosq, mosq_log_callback);
     mosquitto_disconnect_callback_set(m_mosq, mosq_disc_callback);
     mosquitto_connect_callback_set(m_mosq, mosq_connect_callback);
+    mosquitto_subscribe_callback_set(m_mosq, [](struct mosquitto* mosq, void* userdata, int, int, const int*) {
+        std::lock_guard<std::mutex> lock(((MosquittoClient*)userdata)->m_mosqLock);
+        if (!s_subscriptionsAnswered) {
+            PublishHeldMessages(mosq);
+        }
+    });
 
     // Back off failed reconnects exponentially (1s doubling up to 60s) rather
     // than libmosquitto's default fixed 1s retry, so an unreachable or
@@ -405,7 +421,7 @@ int MosquittoClient::PublishRaw(const std::string& topic, const std::string& msg
         // Scope the lock to just the mosquitto_publish() call, matching the
         // coverage of the previous pthread_mutex_lock()/unlock() pair.
         std::lock_guard<std::mutex> lock(m_mosqLock);
-        if (!m_isConnected) {
+        if (!m_isConnected || !s_subscriptionsAnswered) {
             // QoS 0 messages are just lost, as they are in libmosquitto.
             if (qos > 0) {
                 LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker yet; holding the message\n");
@@ -538,10 +554,9 @@ void MosquittoClient::SetReady() {
 
 void MosquittoClient::HandleConnect() {
     {
-        // In one step, so that nothing newer goes out ahead of a held message.
         std::lock_guard<std::mutex> lock(m_mosqLock);
+        s_subscriptionsAnswered = false;
         m_isConnected = true;
-        PublishHeldMessages(m_mosq);
     }
     LogWarn(VB_CONTROL, "Mosquitto Connected\n");
     if (!m_canProcessMessages) {
@@ -593,12 +608,20 @@ void MosquittoClient::HandleConnect() {
         }
     }
 
+    bool subscribed = false;
     for (auto& subscribe : subscribe_topics) {
         LogDebug(VB_CONTROL, "MQTT: Preparing to Subscribe to %s\n", subscribe.c_str());
         int rc = mosquitto_subscribe(m_mosq, NULL, subscribe.c_str(), 0);
         if (rc != MOSQ_ERR_SUCCESS) {
             LogErr(VB_CONTROL, "Error, unable to subscribe to %s: %d\n", subscribe.c_str(), rc);
+        } else {
+            subscribed = true;
         }
+    }
+    if (!subscribed) {
+        // No answer to wait for (an MQTTPrefix that isn't a valid topic).
+        std::lock_guard<std::mutex> lock(m_mosqLock);
+        PublishHeldMessages(m_mosq);
     }
 
     WarningHolder::RemoveWarning(4, "MQTT Disconnected");
