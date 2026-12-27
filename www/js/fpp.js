@@ -12097,6 +12097,21 @@ function EscapeHtml (s) {
 	return $('<div>').text(String(s == null ? '' : s)).html();
 }
 
+// The name for a new PipeWire audio or input group: prefix and the first number
+// from first up that no group has yet.  Names are compared as the PipeWire node
+// names they make, of which no two may be the same.
+function FreePipeWireGroupName (groups, prefix, first) {
+	var node = function (name) {
+		return String(name || '').replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase();
+	};
+	var taken = groups.map(function (g) {
+		return node(g.name);
+	});
+	var n = first;
+	while (taken.includes(node(prefix + n))) n++;
+	return prefix + n;
+}
+
 // Small whitelisting markdown renderer for text FPP doesn't control: GitHub
 // release bodies, FPP's own (about.php) and plugins' (plugins.php). Every
 // character of the source is HTML-escaped; only a fixed set of tags is ever

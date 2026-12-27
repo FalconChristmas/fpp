@@ -849,7 +849,7 @@
 
             inputGroups.inputGroups.push({
                 id: newId,
-                name: "Input Group " + newId,
+                name: FreePipeWireGroupName(inputGroups.inputGroups, "Input Group ", newId),
                 enabled: true,
                 channels: 2,
                 volume: 100,
@@ -1173,7 +1173,7 @@
                 error: function (xhr) {
                     var msg = 'Save failed';
                     try { msg = JSON.parse(xhr.responseText).message || msg; } catch (e) { }
-                    $.jGrowl(msg, { theme: 'danger' });
+                    DialogError('Save Error', EscapeHtml(msg));
                 }
             });
         }
@@ -1212,7 +1212,7 @@
                 error: function (xhr) {
                     var msg = 'Save failed';
                     try { msg = JSON.parse(xhr.responseText).message || msg; } catch (e) { }
-                    $.jGrowl(msg, { theme: 'danger' });
+                    DialogError('Save Error', EscapeHtml(msg));
                 }
             });
         }

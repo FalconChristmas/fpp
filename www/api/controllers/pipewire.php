@@ -507,6 +507,31 @@ function GetPipeWireAudioGroups()
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Helper: the 400 answer for groups of which two have names that make the same
+// PipeWire node name, where the faders and routes of one would work the other
+// one's; null if there are none.
+function pw_same_name_response($groups)
+{
+    $names = array();
+    foreach ($groups as $group) {
+        $name = isset($group['name']) && is_string($group['name']) ? trim($group['name']) : '';
+        if ($name === '')
+            continue;
+        $node = preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($group['name']));
+        if (isset($names[$node])) {
+            http_response_code(400);
+            return json(array("status" => "ERROR", "message" => $names[$node] === $name
+                ? "Two groups are named '$name'. Rename one of them."
+                : "The names '" . $names[$node] . "' and '$name' are the same to PipeWire, where"
+                . " capitals don't count and anything but the letters a-z and digits becomes _."
+                . " Rename one of them."));
+        }
+        $names[$node] = $name;
+    }
+    return null;
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // POST /api/pipewire/audio/groups
 function SavePipeWireAudioGroups()
 {
@@ -529,6 +554,10 @@ function SavePipeWireAudioGroups()
     // Store names the way the generators will write them (PwConfSanitize()),
     // so node names derived from the saved names match the generated config.
     $decoded = PwConfSanitize($decoded);
+
+    $refused = pw_same_name_response($decoded['groups']);
+    if ($refused !== null)
+        return $refused;
 
     // Assign IDs if missing
     $maxId = 0;
@@ -2412,6 +2441,10 @@ function SavePipeWireInputGroups()
     // Store names the way the generators will write them (PwConfSanitize()),
     // so node names derived from the saved names match the generated config.
     $decoded = PwConfSanitize($decoded);
+
+    $refused = pw_same_name_response($decoded['inputGroups']);
+    if ($refused !== null)
+        return $refused;
 
     // Assign IDs if missing
     $maxId = 0;
