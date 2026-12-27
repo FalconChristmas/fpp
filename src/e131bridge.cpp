@@ -76,7 +76,8 @@ static std::atomic<int> artnetSock = -1;
 static volatile bool artnetSocketAsInput = false;
 
 static long long last_packet_time = GetTimeMS();
-static long long expireOffSet = 1000; // expire after 1 second
+static constexpr long long DEFAULT_EXPIRE_MS = 1000;
+static long long expireOffSet = DEFAULT_EXPIRE_MS; // the Timeout of ci-universes.json
 
 // When true, the bridge tracks the active source per universe and prefers
 // the highest-priority sender. For E1.31 the priority comes from the packet
@@ -623,6 +624,7 @@ bool LoadInputUniversesFromFile(void) {
         // absence this way.)
         LogDebug(VB_E131BRIDGE, "Universe file %s does not exist\n",
                  filename.c_str());
+        expireOffSet = DEFAULT_EXPIRE_MS;
         return false;
     }
 
@@ -639,6 +641,8 @@ bool LoadInputUniversesFromFile(void) {
     int count = 0;
 
     bool enabled = false;
+    // Not the last load's: a Timeout that was cleared is the default again.
+    long long expire = DEFAULT_EXPIRE_MS;
     // Every value comes out of a file a user or an API may have written with
     // the wrong JSON type, and jsoncpp throws on those: an entry or a universe
     // that can't be read is skipped (with a warning) instead of the exception
@@ -660,10 +664,7 @@ bool LoadInputUniversesFromFile(void) {
 
             if (o.isMember("timeout")) {
                 if (!o["timeout"].isNull()) {
-                    expireOffSet = o["timeout"].asInt();
-                    if (expireOffSet < 10) {
-                        expireOffSet = 10;
-                    }
+                    expire = std::max(o["timeout"].asInt(), 10);
                 }
             }
 
@@ -728,6 +729,8 @@ bool LoadInputUniversesFromFile(void) {
         LogWarn(VB_E131BRIDGE, "%s\n", universeCapWarning.c_str());
         WarningHolder::AddWarning(WARNING_ID_INPUT, universeCapWarning);
     }
+
+    expireOffSet = expire;
 
     std::lock_guard<std::mutex> lg(universesStructureLock);
     InputUniverses = std::move(newUniverses);
