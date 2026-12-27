@@ -45,7 +45,7 @@ int TestPatternSingleChase::Init(Json::Value config) {
     int chaseSize = JsonInt(config, "chaseSize");
     // SetupTest() steps through the channels by the chase size, so a size below
     // 1 looped forever (0) or wrote before the test buffer (negative).  2 is the
-    // smallest the API offers.
+    // smallest the API offers.  The upper limit is only for sanity.
     if (chaseSize < 2 || chaseSize > FPPD_MAX_CHANNELS) {
         LogWarn(VB_CHANNELOUT, "Single Channel Chase size %d is out of range, using %d\n",
                 chaseSize, chaseSize < 2 ? 2 : (int)FPPD_MAX_CHANNELS);
@@ -87,10 +87,8 @@ int TestPatternSingleChase::SetupTest(void) {
 void TestPatternSingleChase::CycleData(void) {
     memmove(m_testData + 1, m_testData, m_channelCount - 1);
 
-    // Counted, not read back from the channel one chase size in: a range no
-    // longer than the chase size has no such channel, and the buffer is char,
-    // so where that is signed a level of 128 or more never compared equal.
-    // Channel 1 was then never lit again and the test went dark after one walk.
+    // Counted, not read back: a short range has no channel one chase size in,
+    // and char may be signed.
     if (++m_chaseStep >= m_chaseSize) {
         m_chaseStep = 0;
         m_testData[0] = m_chaseValue;
