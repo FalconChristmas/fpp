@@ -169,6 +169,11 @@ public:
 
     int startDate; // YYYYMMDD format as an integer
     int endDate;   // YYYYMMDD format as an integer
+    // startDate and endDate as they fall in rangeYear, the year of the
+    // occurrence pushStartEndTimes() last looked at.
+    int rangeYear;
+    int rangeStart;
+    int rangeEnd;
     int stopType;
 
     int startTimeOffset;

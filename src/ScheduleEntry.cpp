@@ -183,6 +183,9 @@ ScheduleEntry::ScheduleEntry() :
     endSecond(0),
     startDate(0),
     endDate(0),
+    rangeYear(0),
+    rangeStart(0),
+    rangeEnd(0),
     stopType(0),
     startTimeOffset(0),
     endTimeOffset(0),
@@ -682,7 +685,18 @@ void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold
     if (endTime < cutoff)
         return;
 
-    if (!DateInRange(startTime, startDate, endDate)) {
+    // The day the window starts decides, for all of it: also what repeats
+    // after midnight on the last date.  And a holiday counts where it falls in
+    // that day's own year, as in the calendar.  startDate and endDate move on
+    // to next year's once this year's has passed, and yearless, next year's
+    // date matched a day in this year.
+    struct tm startDay;
+    localtime_r(&startTime, &startDay);
+    if (rangeYear != startDay.tm_year + 1900) {
+        rangeYear = startDay.tm_year + 1900;
+        GetDateRangeForYear(rangeYear, rangeStart, rangeEnd);
+    }
+    if (!DateInRange(startTime, rangeStart, rangeEnd)) {
         return;
     }
 

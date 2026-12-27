@@ -426,19 +426,6 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
         startTime = startEnd.first;
         endTime = startEnd.second;
 
-        // Check to see if this occurrence is within the date range
-        struct tm later;
-        localtime_r(&startTime, &later);
-        int dateInt = 0;
-        dateInt += (later.tm_year + 1900) * 10000;
-        dateInt += (later.tm_mon + 1) * 100;
-        dateInt += (later.tm_mday);
-
-        // Skip if occurrence is outside the date range
-        if (!DateInRange(dateInt, entry->startDate, entry->endDate)) {
-            continue;
-        }
-
         auto& vec = m_scheduledItems[startTime];
         vec.push_back({ .entry = entry,
                         .priority = index, // change this if we add a priority field
