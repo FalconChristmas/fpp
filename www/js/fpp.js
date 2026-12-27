@@ -7569,12 +7569,15 @@ function parseStatus (jsonStatus) {
 			$('#playerTime').show();
 			$('#txtTimePlayed').html(jsonStatus.time_elapsed);
 			$('#txtTimeRemaining').html(jsonStatus.time_remaining);
-			// Both are 0 in the first second of an item of unknown length, a script.
+			// How far a script is isn't known, as its length isn't: 0%.  Not by its
+			// 0 s remaining, which every item has in its last second.
 			jsonStatus.percentage_played = (
-				(parseInt(jsonStatus.seconds_elapsed) /
-					(parseInt(jsonStatus.seconds_elapsed) +
-						parseInt(jsonStatus.seconds_remaining) || 1)) *
-				100
+				currentPlaylist.type == 'script' ?
+					0
+				:	(parseInt(jsonStatus.seconds_elapsed) /
+						(parseInt(jsonStatus.seconds_elapsed) +
+							parseInt(jsonStatus.seconds_remaining) || 1)) *
+					100
 			).toFixed(0);
 			$('#playerTime .progress')[0].setAttribute(
 				'aria-valuenow',

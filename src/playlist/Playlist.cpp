@@ -3571,7 +3571,7 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
             const bool finished = ple->IsFinished();
             const uint64_t length = ple->GetLengthInMS();
             const uint64_t elapsed = finished ? length : ple->GetElapsedMS();
-            int msecs = elapsed;
+            int msecs = (int)elapsed;
             int secsElapsed = (int)(msecs / 1000);
             // Elapsed can be past the length: a script has none (0), as it
             // isn't known.  Unsigned, the difference was thousands of days.
