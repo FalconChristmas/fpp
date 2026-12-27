@@ -237,16 +237,16 @@ char* ProcessCommand(char* command, char* response) {
             // Don't use strtok_r for the value: it skips empty fields, so a
             // command clearing a setting to "" (e.g. "SetSetting,foo,,")
             // would otherwise never call SetSetting() at all. saveptr points
-            // at the start of the value here; split it on the next comma
-            // manually so an empty value still comes through.
+            // at the start of the value here, and the value is all the rest:
+            // it can hold commas itself (MultiSyncRemotes is a list), so only
+            // the one comma the web API ends the command with comes off.
             // With no comma after the name ("SetSetting,foo") glibc leaves
             // saveptr at the terminating NUL but BSD/macOS strtok_r sets it to
             // NULL, so treat a NULL saveptr as an empty value.
-            static char emptyValue[1] = { 0 };
-            char* value = saveptr ? saveptr : emptyValue;
-            char* comma = strchr(value, ',');
-            if (comma)
-                *comma = '\0';
+            std::string value(saveptr ? saveptr : "");
+            if (endsWith(value, ",")) {
+                value.pop_back();
+            }
             SetSetting(name, value);
         }
     } else if (!strcmp(CommandStr, "StartSequence")) {
