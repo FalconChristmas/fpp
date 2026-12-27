@@ -1198,8 +1198,18 @@ int ScheduleEntry::LoadFromJson(Json::Value& entry) {
         entry["startDate"] = "2019-01-01";
     }
     startDateStr = entry["startDate"].asString();
+    if (!entry.isMember("endDate") || (entry["endDate"].asString() == "")) {
+        entry["endDate"] = "2099-12-31";
+    }
+    endDateStr = entry["endDate"].asString();
+
+    // Both before returning: with two holidays missing, the warnings name both.
     std::string tempStr = ResolveDate(startDateStr, startDateOffset);
-    if (IsUndatedHoliday(*this, startDateStr, tempStr))
+    std::string endTempStr = ResolveDate(endDateStr, endDateOffset);
+    bool undated = IsUndatedHoliday(*this, startDateStr, tempStr);
+    if (endDateStr != startDateStr)
+        undated = IsUndatedHoliday(*this, endDateStr, endTempStr) || undated;
+    if (undated)
         return 0;
 
     if (tempStr.length() == 10) {
@@ -1209,16 +1219,8 @@ int ScheduleEntry::LoadFromJson(Json::Value& entry) {
         startDateStr = "20190101";
     }
 
-    if (!entry.isMember("endDate") || (entry["endDate"].asString() == "")) {
-        entry["endDate"] = "2099-12-31";
-    }
-    endDateStr = entry["endDate"].asString();
-    tempStr = ResolveDate(endDateStr, endDateOffset);
-    if (IsUndatedHoliday(*this, endDateStr, tempStr))
-        return 0;
-
-    if (tempStr.length() == 10) {
-        endDate = DateStrToInt(tempStr.c_str());
+    if (endTempStr.length() == 10) {
+        endDate = DateStrToInt(endTempStr.c_str());
     } else {
         endDate = 20991231;
         endDateStr = "20991231";
