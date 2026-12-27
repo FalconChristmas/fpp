@@ -70,6 +70,9 @@ int main(int argc, char* argv[]) {
     // printf reaches only the journal, which on these boxes is RAM-only and
     // never reaches a Support Zip.
     SetLogFile(FPP_FILE_LOG.c_str(), true);
+    // Under systemd stdout is a socket, which stdio buffers in blocks: a line
+    // would reach the journal only once 4 KB of later ones had followed it.
+    setvbuf(stdout, nullptr, _IOLBF, 0);
     LogInfo(VB_GENERAL, "FPP OLED Status Display Driver\n");
     int lt = getRawSettingInt("LEDDisplayType", 7);
     LogInfo(VB_GENERAL, "    LED Display Type: %d\n", lt);
