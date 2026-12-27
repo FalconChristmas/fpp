@@ -6389,7 +6389,7 @@ function validateEmail (email) {
 	);
 }
 
-function validateUniverseData () {
+function validateUniverseData (input) {
 	var i;
 	var txtUniverse;
 	var txtStartAddress;
@@ -6401,13 +6401,17 @@ function validateUniverseData () {
 	for (i = 0; i < UniverseCount; i++) {
 		// unicast address
 		universeType = document.getElementById('universeType[' + i + ']').value;
-		if (
-			universeType == 1 ||
-			universeType == 3 ||
-			universeType == 4 ||
-			universeType == 5
-		) {
+		if (universeType == 1 || universeType >= 3) {
+			var txtIP = document.getElementById('txtIP[' + i + ']');
 			if (!validateIPaddress('txtIP[' + i + ']', true)) {
+				returnValue = false;
+			} else if (
+				!input &&
+				txtIP.value == '' &&
+				document.getElementById('chkActive[' + i + ']').checked
+			) {
+				// fppd switches an active output with no address off
+				txtIP.style.border = '#F00 2px solid';
 				returnValue = false;
 			}
 		}

@@ -80,7 +80,7 @@
                 if (!UniverseSaveAllowed()) {
                     return false;
                 }
-                var success = validateUniverseData();
+                var success = validateUniverseData(true);
                 if (success == true) {
                     postUniverseJSON(true);
                     return false;

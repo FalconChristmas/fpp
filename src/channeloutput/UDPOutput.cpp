@@ -512,7 +512,32 @@ in_addr_t UDPOutputData::toInetAddr(const std::string& ipAddress, bool& valid) {
         }
         return addr;
     }
-    return inet_addr(ipAddress.c_str());
+    // Not inet_addr(): for text it can't read (blank, 192.168.1.256) it returns
+    // INADDR_NONE, which is also 255.255.255.255, and every frame was broadcast.
+    struct in_addr addr;
+    if (!inet_aton(ipAddress.c_str(), &addr)) {
+        valid = false;
+        return 0;
+    }
+    return addr.s_addr;
+}
+
+in_addr_t UDPOutputData::resolveAddress() {
+    in_addr_t addr = toInetAddr(ipAddress, valid);
+    if (!valid) {
+        // Taken down by the next load of the config file, where it is fixed.
+        std::string warning;
+        if (std::any_of(ipAddress.begin(), ipAddress.end(), [](unsigned char c) { return isalpha(c); })) {
+            warning = "Could not resolve host name " + ipAddress;
+        } else {
+            warning = GetOutputTypeString() + " output " + (description.empty() ? "" : description + " ") +
+                      "(start channel " + std::to_string(startChannel) + ") has " +
+                      (ipAddress.empty() ? "no IP address" : "an IP address that is not valid: " + ipAddress);
+        }
+        AddOutputConfigWarning(14, warning + " - disabling output");
+        active = false;
+    }
+    return addr;
 }
 
 void UDPOutputData::SaveFrame(unsigned char* channelData, int len) {

@@ -106,6 +106,10 @@ public:
         return a;
     }
 
+    // toInetAddr() for this output's own address.  One that can't be used
+    // switches the output off, with a warning.
+    in_addr_t resolveAddress();
+
     std::string description;
     bool active;
     int startChannel;

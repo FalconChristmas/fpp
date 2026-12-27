@@ -130,11 +130,7 @@ DDPOutputData::DDPOutputData(const Json::Value& config) :
     ddpAddress.sin_family = AF_INET;
     ddpAddress.sin_port = htons(DDP_PORT);
     if (active) {
-        ddpAddress.sin_addr.s_addr = toInetAddr(ipAddress, valid);
-        if (!valid) {
-            AddOutputConfigWarning(14, "Could not resolve host name " + ipAddress + " - disabling output");
-            active = false;
-        }
+        ddpAddress.sin_addr.s_addr = resolveAddress();
     }
 
     pktCount = channelCount / DDP_CHANNELS_PER_PACKET;
