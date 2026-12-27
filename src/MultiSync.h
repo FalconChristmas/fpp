@@ -460,7 +460,10 @@ private:
     void SendControlPacket(void* outBuf, int len);
     void SendControlPacketViaMsgs(std::vector<struct mmsghdr>& msgs, struct iovec& iovec, void* outBuf, int len);
     void SendMulticastPacket(void* outBuf, int len);
-    void SendUnicastPacket(const std::string& address, void* outBuf, int len);
+    // Returns 0, or the errno of the failed send.
+    int SendUnicastPacket(const std::string& address, void* outBuf, int len);
+    void SendFPPCommandTo(const std::string& host, const std::string& address, const std::string& cmd, const std::vector<std::string>& args);
+    void SendCommandsToLookedUpHosts(struct CommandLookup&& lookup);
     // Rebuild the cached "all known remotes" unicast destination list from the
     // currently-known remote systems that support unicast.  Only used when the
     // MultiSyncUnicast ("send to ALL known remotes") setting is enabled.
