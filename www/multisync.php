@@ -2955,6 +2955,33 @@
         // SECTION: Falcon polling
         // ============================================================
 
+        /**
+         * Shows in its row that the player got no status from a controller, and
+         * returns true.  The player's answer for one is a status_name and none of
+         * the device's own fields (SystemGetStatus() in api/controllers/system.php),
+         * so what those fields showed before is taken out of the row.
+         */
+        function showNoStatus(ip, data) {
+            var status;
+            if (data.status_name == 'unreachable') {
+                status = '<span class="warning-text">Unreachable</span>';
+            } else if (data.status_name == 'password') {
+                status = '<span class="text-danger">Protected</span>';
+            } else if (data.status_name == 'unknown') {
+                status = '-';
+            } else {
+                return false;
+            }
+            var rowId = hostRows[ip.replace(/\./g, '_')];
+            var item = $('#fppSystemsTable').bootstrapTable('getRowByUniqueId', rowId);
+            if (item) {
+                item.status = status;
+                item.utilization = '';
+                item.ipaddress = (item._baseIpHtml || '') + (item._extraIpHtml || '');
+            }
+            return true;
+        }
+
         async function getFalconControllerStatus(fv3ips, fv4ips, refreshing = false) {
             falconPoller.cancel();
 
@@ -3007,6 +3034,11 @@
                     var $tbl = $('#fppSystemsTable');
                     Object.entries(alldata).forEach(function (entry) {
                         var ip = entry[0], s = entry[1];
+                        // Nothing here may throw: that would leave out every
+                        // controller after this one, and the redraw below.
+                        if (s == null || showNoStatus(ip, s) || s.P == null) {
+                            return;
+                        }
 
                         var tempthreshold = s.P.BS;
                         var t1temp = s.P.T1 / 10;
