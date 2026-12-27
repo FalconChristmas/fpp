@@ -49,7 +49,8 @@ MQTTOutput::MQTTOutput(unsigned int startChannel, unsigned int channelCount) :
     m_r(0x00),
     m_g(0x00),
     m_b(0x00),
-    m_w(0x00) {
+    m_w(0x00),
+    m_published(false) {
     LogDebug(VB_CHANNELOUT, "MQTTOutput::MQTTOutput(%u, %u)\n",
              startChannel, channelCount);
 
@@ -150,10 +151,14 @@ int MQTTOutput::RawSendData(unsigned char* channelData) {
         break;
     }
 
-    if (r == m_r && g == m_g && b == m_b && w == m_w) {
+    // What the light shows at the start isn't known: it may still be on from
+    // before a crash or power cut.  So the first values go out whatever they
+    // are, 0 too.
+    if (m_published && r == m_r && g == m_g && b == m_b && w == m_w) {
         return m_channelCount;
     }
 
+    m_published = true;
     m_r = r;
     m_g = g;
     m_b = b;
