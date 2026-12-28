@@ -460,8 +460,9 @@ private:
     void SendControlPacket(void* outBuf, int len);
     void SendControlPacketViaMsgs(std::vector<struct mmsghdr>& msgs, struct iovec& iovec, void* outBuf, int len);
     void SendMulticastPacket(void* outBuf, int len);
-    // Returns 0, or the errno of the failed send.
-    int SendUnicastPacket(const std::string& address, void* outBuf, int len);
+    // Returns 0, or the errno of the failed send.  With retry, one that finds
+    // the socket's buffer full is tried again for a moment.
+    int SendUnicastPacket(const std::string& address, void* outBuf, int len, bool retry);
     void SendFPPCommandTo(const std::string& host, const std::string& address, const std::string& cmd, const std::vector<std::string>& args);
     void SendCommandsToLookedUpHosts(struct CommandLookup&& lookup);
     // Rebuild the cached "all known remotes" unicast destination list from the

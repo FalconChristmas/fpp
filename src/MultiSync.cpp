@@ -2816,7 +2816,7 @@ void MultiSync::PingSingleRemote(MultiSyncSystem& sys, int discover) {
         }
         len = CreatePingPacket(m_localSystems[0], outBuf, discover);
     }
-    SendUnicastPacket(sys.address, outBuf, len);
+    SendUnicastPacket(sys.address, outBuf, len, false);
 }
 int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int discover) {
     ControlPkt* cpkt = (ControlPkt*)outBuf;
@@ -4070,7 +4070,7 @@ void MultiSync::SendMulticastPacket(void* outBuf, int len) {
         }
     }
 }
-int MultiSync::SendUnicastPacket(const std::string& address, void* outBuf, int len) {
+int MultiSync::SendUnicastPacket(const std::string& address, void* outBuf, int len, bool retry) {
     if (WillLog(LOG_EXCESSIVE, VB_SYNC)) {
         LogExcess(VB_SYNC, "SendControlPacket()\n");
         HexDump("Sending Control packet with contents:", outBuf, len, VB_SYNC);
@@ -4087,8 +4087,10 @@ int MultiSync::SendUnicastPacket(const std::string& address, void* outBuf, int l
     }
     dest_addr.sin_port = htons(FPP_CTRL_PORT);
     std::unique_lock<std::mutex> lock(m_socketLock);
+    // A start time of 0 leaves no budget, so one attempt
+    long long startTime = retry ? GetMonotonicTimeMS() : 0;
     if (m_controlSock >= 0) {
-        return SendDatagramBounded(m_controlSock, outBuf, len, dest_addr, GetMonotonicTimeMS());
+        return SendDatagramBounded(m_controlSock, outBuf, len, dest_addr, startTime);
     }
     int uSock = OpenSocket(AF_INET, SOCK_DGRAM, 0);
     if (uSock < 0) {
@@ -4096,7 +4098,7 @@ int MultiSync::SendUnicastPacket(const std::string& address, void* outBuf, int l
         LogErr(VB_SYNC, "Error opening Unicast socket\n");
         return err;
     }
-    int err = SendDatagramBounded(uSock, outBuf, len, dest_addr, GetMonotonicTimeMS());
+    int err = SendDatagramBounded(uSock, outBuf, len, dest_addr, startTime);
     close(uSock);
     return err;
 }
@@ -5290,7 +5292,7 @@ void MultiSync::SendFPPCommandTo(const std::string& host, const std::string& add
 
     if (address.empty()) {
         SendControlPacket(outBuf, pos);
-    } else if (int err = SendUnicastPacket(address, outBuf, pos)) {
+    } else if (int err = SendUnicastPacket(address, outBuf, pos, true)) {
         // Not repeated like a sync packet, so it is lost to that host
         LogErr(VB_SYNC, "ERROR: FPP Command \"%s\" not sent to %s (%s): %s\n",
                TruncateForLog(cmd).c_str(), host.c_str(), address.c_str(), FPPstrerror(err));
