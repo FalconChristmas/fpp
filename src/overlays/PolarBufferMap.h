@@ -104,3 +104,5 @@ using VirtualDisplayPositions = std::vector<std::pair<uint32_t, std::pair<float,
  * Returns nullptr when the file is absent or unreadable — the no-xLights case.
  */
 std::shared_ptr<const VirtualDisplayPositions> LoadVirtualDisplayPositions();
+/** The form from before they were shared, for plugins built against it: a copy, false for none. */
+bool LoadVirtualDisplayPositions(VirtualDisplayPositions& out);

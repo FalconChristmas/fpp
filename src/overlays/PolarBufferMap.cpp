@@ -213,6 +213,15 @@ std::shared_ptr<const VirtualDisplayPositions> LoadVirtualDisplayPositions() {
     return positions;
 }
 
+bool LoadVirtualDisplayPositions(VirtualDisplayPositions& out) {
+    auto shared = LoadVirtualDisplayPositions();
+    if (!shared) {
+        return false;
+    }
+    out = *shared;
+    return true;
+}
+
 PolarBufferMap BuildPolarBufferMap(const std::vector<PolarPixel>& pixels, PolarMode mode) {
     PolarBufferMap map;
     if (mode == PolarMode::None || pixels.empty()) {
