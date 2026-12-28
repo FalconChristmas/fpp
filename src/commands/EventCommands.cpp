@@ -367,7 +367,7 @@ std::unique_ptr<Command::Result> StopFSEQAsEffectCommand::run(const std::vector<
 }
 
 AllLightsOffCommand::AllLightsOffCommand() :
-    Command("All Lights Off", "Turn all lights off.") {
+    Command("All Lights Off", "Turn all lights off once. Whatever is still playing lights them again: use Stop Now to end a playlist, Effects Stop to end effects.") {
 }
 std::unique_ptr<Command::Result> AllLightsOffCommand::run(const std::vector<std::string>& args) {
     sequence->SendBlankingData();

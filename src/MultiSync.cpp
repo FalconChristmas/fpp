@@ -155,6 +155,9 @@ void MultiSync::ForEachPlugin(F&& f) {
     }
 }
 
+// fppd's main thread, which runs the main loop.  Set by Init().
+static std::thread::id s_mainThread;
+
 MultiSync MultiSync::INSTANCE;
 MultiSync* multiSync = &MultiSync::INSTANCE;
 
@@ -624,6 +627,8 @@ MultiSync::~MultiSync() {
  *
  */
 int MultiSync::Init(void) {
+    s_mainThread = std::this_thread::get_id();
+
     if (getFPPmode() == REMOTE_MODE) {
         m_multiSyncEnabled = false;
     } else {
@@ -4362,6 +4367,42 @@ void MultiSync::SyncStopAll() {
         return;
     }
     CloseMediaOutput();
+}
+
+bool MultiSync::StopSyncedPlayback() {
+    if (getFPPmode() != REMOTE_MODE) {
+        return false;
+    }
+    LogDebug(VB_SYNC, "StopSyncedPlayback()\n");
+    // Not by the name: a sequence this remote doesn't have leaves its name.
+    bool stopped = sequence->HasOpenSequence();
+    // The lights first: closing media can take seconds.
+    std::string seq = sequence->GetSeqFilenameCopy();
+    if (!seq.empty()) {
+        // Not CloseSequenceFile(): a sync packet still in flight would reopen it.
+        sequence->CloseIfOpen(seq);
+    }
+    auto isMediaOpen = []() {
+        std::unique_lock<std::mutex> lock(mediaOutputLock);
+        return mediaOutput != nullptr;
+    };
+    stopped |= isMediaOpen();
+    auto closeMedia = [this, isMediaOpen]() {
+        if (isMediaOpen()) {
+            m_lastSyncedMediaPacketMS = 0;
+            CloseMediaOutput();
+        }
+    };
+    // The main loop handles the sync packets, and reads mediaOutput without
+    // the lock while it does: closed on another thread (an API request, MQTT),
+    // the media is gone in the middle of that.  On the main loop itself close
+    // at once: the next packet can be the player's next song.
+    if (std::this_thread::get_id() == s_mainThread) {
+        closeMedia();
+    } else {
+        Timers::INSTANCE.addTimer("StopSyncedMedia", GetTimeMS(), closeMedia);
+    }
+    return stopped;
 }
 
 void MultiSync::SyncPlaylistToMS(uint64_t ms, const std::string& pl, bool sendSyncPackets) {

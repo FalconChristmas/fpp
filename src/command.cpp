@@ -27,6 +27,7 @@
 #include <string>
 #include <unistd.h>
 
+#include "MultiSync.h"
 #include "Player.h"
 #include "Scheduler.h"
 #include "Sequence.h"
@@ -135,10 +136,14 @@ char* ProcessCommand(char* command, char* response) {
     if ((!strcmp(CommandStr, "d")) ||
         (!strcmp(CommandStr, "StopNow"))) {
         if ((Player::INSTANCE.GetStatus() == FPP_STATUS_PLAYLIST_PLAYING) ||
+            (Player::INSTANCE.GetStatus() == FPP_STATUS_PLAYLIST_PAUSED) ||
             (Player::INSTANCE.GetStatus() == FPP_STATUS_STOPPING_GRACEFULLY) ||
             (Player::INSTANCE.GetStatus() == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP)) {
             Player::INSTANCE.StopNow(1);
+            multiSync->StopSyncedPlayback();
             snprintf(response, MAX_RESPONSE_SIZE - 1, "%d,%d,Playlist Stopping Now,,,,,,,,,,\n", getFPPmode(), COMMAND_SUCCESS);
+        } else if (multiSync->StopSyncedPlayback()) {
+            snprintf(response, MAX_RESPONSE_SIZE - 1, "%d,%d,Stopping Now,,,,,,,,,,\n", getFPPmode(), COMMAND_SUCCESS);
         } else if ((Player::INSTANCE.GetStatus() == FPP_STATUS_IDLE) &&
                    (sequence->IsSequenceRunning())) {
             sequence->CloseSequenceFile();

@@ -16,6 +16,7 @@
 #include "../log.h"
 #include <thread> // std::this_thread::sleep_for -- needed directly for NOPCH builds
 
+#include "MultiSync.h"
 #include "Player.h"
 #include "PlaylistCommands.h"
 #include "Scheduler.h"
@@ -39,10 +40,14 @@ static std::unique_ptr<Command::Result> MissingPlaylistName(const std::vector<st
 }
 
 StopPlaylistCommand::StopPlaylistCommand() :
-    Command("Stop Now") {
+    Command("Stop Now", "Stop the running playlist at once. On a remote, also stop the sequence and media it plays along with its player.") {
 }
 std::unique_ptr<Command::Result> StopPlaylistCommand::run(const std::vector<std::string>& args) {
     Player::INSTANCE.StopNow(1);
+    // What a remote plays along with its player is in no playlist.  One that
+    // the player's stop never reached (the packet was lost, or the player lost
+    // power) played on to the end of the song, Stop Now or not.
+    multiSync->StopSyncedPlayback();
     return std::make_unique<Command::Result>("Stopped");
 }
 
