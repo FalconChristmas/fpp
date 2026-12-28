@@ -2816,17 +2816,6 @@ void MultiSync::SendPlayPacket(int fileType, void* outBuf, int len) {
     SendControlPacket(outBuf, len);
 }
 
-// xSchedule, up to 2026.09 at least, takes a stop for a sequence it doesn't play
-// as a call to start it, and only then stops it: each repeat would light up the
-// stopped show again.  It pings as a remote every minute while it follows FPP,
-// and answers our discover ping.
-bool MultiSync::HaveXScheduleRemote() {
-    std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
-    return std::any_of(m_remoteSystems.begin(), m_remoteSystems.end(), [](const MultiSyncSystem& s) {
-        return s.type == kSysTypexSchedule && s.fppMode == REMOTE_MODE;
-    });
-}
-
 void MultiSync::SendStopPacket(int fileType, void* outBuf, int len) {
     std::unique_lock<std::mutex> lock(s_stopRepeatLock);
     std::string packet((const char*)outBuf, len);
@@ -2854,17 +2843,7 @@ void MultiSync::ScheduleStopRepeat() {
 // On the main loop.  Only the packet goes out again: the MultiSyncPlugins, whose
 // own links may be slow ones, are told of a stop once.
 void MultiSync::RepeatStops() {
-    // Asked here, not when the stop is sent, so that no stop waits for
-    // m_systemsLock.
-    bool once = HaveXScheduleRemote();
     std::unique_lock<std::mutex> lock(s_stopRepeatLock);
-    if (once) {
-        LogDebug(VB_SYNC, "An xSchedule remote is known, so stops aren't repeated\n");
-        for (auto& repeats : s_stopRepeats) {
-            repeats.clear();
-        }
-        return;
-    }
     long long now = GetMonotonicTimeMS();
     for (auto& repeats : s_stopRepeats) {
         for (auto& r : repeats) {
@@ -3377,7 +3356,7 @@ void MultiSync::ShutdownSync(void) {
         s_listenerQuiesceCV.wait(lock, []() { return s_listenersInFlight == 0; });
     }
 
-    if (m_controlSock >= 0 && !HaveXScheduleRemote()) {
+    if (m_controlSock >= 0) {
         // No main loop repeats these any more: one last copy each.
         std::unique_lock<std::mutex> repeatLock(s_stopRepeatLock);
         for (auto& repeats : s_stopRepeats) {

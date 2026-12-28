@@ -464,8 +464,6 @@ private:
     void SendStopPacket(int fileType, void* outBuf, int len);
     void ScheduleStopRepeat();
     void RepeatStops();
-    // Takes m_systemsLock.
-    bool HaveXScheduleRemote();
     void SendControlPacketViaMsgs(std::vector<struct mmsghdr>& msgs, struct iovec& iovec, void* outBuf, int len);
     void SendMulticastPacket(void* outBuf, int len);
     void SendUnicastPacket(const std::string& address, void* outBuf, int len);
