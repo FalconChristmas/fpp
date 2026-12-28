@@ -823,11 +823,12 @@ bool ScheduleEntry::DateRangeIncludes(time_t when) {
 
     // The Islamic year is 11 days shorter, so now and then Ramadan or Eid al-Fitr
     // comes twice in a year and the table has only the first.  With one missing
-    // the range would go on, or stay away, for more than a year: go by this
-    // year's month and day then.  (Two Easters can be 385 days apart.)
-    const long gap = running ? firstFrom(today, endOffset, &YearDates::endDay) - started
-                             : firstFrom(today + 1, startOffset, &YearDates::startDay) - ended;
-    if (gap > (running ? 366 : 385)) {
+    // the range would go on, or stay away, until the one after it: go by this
+    // year's month and day then.  Any other holiday comes round within the 385
+    // days there can be between two Easters.
+    const long gap = running ? firstFrom(today, endOffset, &YearDates::endDay) - ended
+                             : firstFrom(today + 1, startOffset, &YearDates::startDay) - started;
+    if (gap > 385) {
         return DateInRange(when, dates.sDate, dates.eDate);
     }
     return running;
