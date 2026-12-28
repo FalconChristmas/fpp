@@ -915,6 +915,25 @@ static bool boundaryIsSpace(const std::string& s, const std::vector<size_t>& bou
 }
 
 /**
+ * fontTypeMetrics() for a font that may turn out to be unreadable. When it
+ * throws, the image is left pointing at the text, and its destructor frees
+ * that, which is not its own. annotate() sets the pointer and clears it again
+ * also when it fails, so call that before the text goes.
+ */
+static void measureText(Magick::Image& img, const std::string& text, Magick::TypeMetric& tm) {
+    try {
+        img.fontTypeMetrics(text, &tm);
+    } catch (...) {
+        try {
+            img.annotate("", Magick::CenterGravity);
+        } catch (...) {
+            // the same error again
+        }
+        throw;
+    }
+}
+
+/**
  * Cumulative text width at every character boundary of `line`.
  *
  * One fontTypeMetrics() call per character is the only way to get this out of
@@ -930,7 +949,7 @@ static std::vector<double> measurePrefixWidths(Magick::Image& img, const std::st
         return prefix;
     }
     Magick::TypeMetric tm;
-    img.fontTypeMetrics(line, &tm);
+    measureText(img, line, tm);
     double total = tm.textWidth();
 
     if (n > MAX_MEASURED_GLYPHS) {
@@ -940,7 +959,7 @@ static std::vector<double> measurePrefixWidths(Magick::Image& img, const std::st
         return prefix;
     }
     for (size_t k = 1; k < n; ++k) {
-        img.fontTypeMetrics(line.substr(0, bounds[k]), &tm);
+        measureText(img, line.substr(0, bounds[k]), tm);
         prefix[k] = tm.textWidth();
     }
     prefix[n] = total;
@@ -1326,7 +1345,7 @@ public:
         // start position below is measured from.
         Magick::TypeMetric metrics;
         for (const auto& line : lines) {
-            image->fontTypeMetrics(line, &metrics);
+            measureText(*image, line, metrics);
             maxWid = std::max(maxWid, (int)metrics.textWidth());
             totalHi += (int)metrics.textHeight();
         }
