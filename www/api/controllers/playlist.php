@@ -639,7 +639,10 @@ function WritePlaylistFile($filename, $json)
         error_log("WritePlaylistFile: unable to encode $filename: " . json_last_error_msg());
         return false;
     }
-    return WriteFileAtomic($filename, $json);
+    // A playlist can be a link to a file kept elsewhere: replace that file, not
+    // the link.
+    $target = is_link($filename) ? realpath($filename) : false;
+    return WriteFileAtomic($target !== false ? $target : $filename, $json);
 }
 
 /**
