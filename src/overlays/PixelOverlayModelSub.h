@@ -46,10 +46,16 @@ public:
     // Where this one comes among the submodels: the highest number if it has
     // something new to draw, otherwise when it was last drawn.
     uint64_t drawOrder();
-    // The parent, if it has changed since a submodel was last drawn into it.
-    PixelOverlayModel* changedParent();
-    // Has this drawn again if p is its parent.
-    void parentChanged(const PixelOverlayModel* p);
+    bool hasSubmodels() const { return hasChildren(); }
+    // Whether the parent has something new, or had when it was last drawn.
+    bool parentHasChanged();
+    // The model was drawn with something new in it.  If it is the parent, this
+    // is drawn again in the next frame: it may have come too late for this one.
+    void parentDrawn(const PixelOverlayModel* p);
+    // doOverlay() without its last step: the parent is returned, for the caller
+    // to draw, or nullptr if this did not draw into it.  The parent is not made
+    // dirty, so if it is, that is a change of its own.
+    PixelOverlayModel* drawIntoParent(uint8_t* channels, bool parentChanged);
 
 protected:
     // Grid submodels and groups SCATTER: a buffer cell lands on an arbitrary
@@ -60,6 +66,7 @@ protected:
 
 private:
     bool foundParent();
+    PixelOverlayModel* draw(bool parentChanged);
 
     // `parent` is what doOverlay() draws through; `parentRef` owns a share
     // of the same model, so setState() can call into it from any thread
@@ -82,8 +89,9 @@ private:
     int yOffset = 0;
 
     // Channel output thread only.
-    bool drawAgain = false; // the parent changed
-    uint64_t lastDrawn = 0; // counts the draws of all submodels
+    bool drawAgain = false; // see parentDrawn()
+    uint64_t lastDrawn = 0; // the value of `draws` at the last draw
+    static inline uint64_t draws = 0; // of all submodels
 
     // Grid-mode (xLights submodel) support.  When set, the submodel is a sparse
     // subset of its parent's nodes defined by a grid of parent node numbers.

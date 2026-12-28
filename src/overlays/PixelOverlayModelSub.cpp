@@ -191,7 +191,7 @@ bool PixelOverlayModelSub::foundParent() {
 
     // Refuse a parent chain that leads back here: a submodel naming itself
     // (the Parent picker lists every model, this one included) or a loop of
-    // them. doOverlay() calls parent->setData() then parent->doOverlay(), and
+    // them. doOverlay() draws into the parent, then calls its doOverlay(), and
     // with this model somewhere up the chain that never returned - the channel
     // output thread recursed until its stack overflowed. Grid submodels end
     // the walk: they scatter to output channels and never call their parent.
@@ -338,15 +338,15 @@ uint32_t PixelOverlayModelSub::outputChannelForData(uint32_t dataOffset) const {
 uint64_t PixelOverlayModelSub::drawOrder() {
     return gridMode || needRefresh() ? UINT64_MAX : lastDrawn;
 }
-PixelOverlayModel* PixelOverlayModelSub::changedParent() {
+bool PixelOverlayModelSub::parentHasChanged() {
+    const bool again = drawAgain;
+    drawAgain = false;
     std::lock_guard<std::mutex> l(parentLock);
-    return parent && parent->needRefresh() ? parent : nullptr;
+    return again || (parent && parent->needRefresh());
 }
-void PixelOverlayModelSub::parentChanged(const PixelOverlayModel* p) {
+void PixelOverlayModelSub::parentDrawn(const PixelOverlayModel* p) {
     std::lock_guard<std::mutex> l(parentLock);
-    if (parent == p) {
-        drawAgain = true;
-    }
+    drawAgain |= parent == p;
 }
 
 void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
@@ -357,19 +357,37 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
         doGridOverlay(channels);
         return;
     }
+    std::lock_guard<std::mutex> use(useLock);
+    if (PixelOverlayModel* p = draw(parentHasChanged())) {
+        p->setBufferIsDirty(true); // or it may not draw
+        p->doOverlay(channels);
+    }
+}
+PixelOverlayModel* PixelOverlayModelSub::drawIntoParent(uint8_t* channels, bool parentChanged) {
+    if (PixelOverlayModel::overlayBufferIsDirty())
+        flushOverlayBuffer();
 
+    if (gridMode) {
+        doGridOverlay(channels);
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> use(useLock);
+    return draw(parentChanged);
+}
+
+// The caller holds useLock.
+PixelOverlayModel* PixelOverlayModelSub::draw(bool parentChanged) {
     // The parent already resolved, NOT foundParent(): this runs on the channel
     // output thread, where the lookup inverts the locks (see foundParent()),
     // and retrying every frame would spam the log. None means it does not
     // exist (yet); setState() or the VirtualMatrix reports that once.
-    std::lock_guard<std::mutex> use(useLock);
     PixelOverlayModel* p;
     {
         std::lock_guard<std::mutex> l(parentLock);
         p = parent;
     }
     if (!p)
-        return;
+        return nullptr;
     // A submodel that no longer fits its parent (the parent's geometry changed
     // after the submodel was saved) can't be drawn: setChildState() warned
     // about it once.  Asking the parent anyway logged "region is out of
@@ -378,14 +396,12 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
         (int64_t)xOffset + width > p->getWidth() ||
         (int64_t)yOffset + height > p->getHeight()) {
         dirtyBuffer = false;
-        return;
+        return nullptr;
     }
 
-    dirtyBuffer = dirtyBuffer | drawAgain | p->needRefresh();
-    if (!dirtyBuffer)
-        return;
-    drawAgain = false;
-    static uint64_t draws = 0;
+    if (!dirtyBuffer && !parentChanged)
+        return nullptr;
+    dirtyBuffer = false; // before the copy, as PixelOverlayModel::doOverlay()
     lastDrawn = ++draws;
 
     // channelData is packed at this model's node width, but the parent reads
@@ -405,15 +421,8 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
         }
         data = repacked.data();
     }
-    p->setData(data, xOffset, yOffset, width, height, state);
-    if (getState().getState() == PixelOverlayState::PixelState::Disabled || p->getType() == "Sub") {
-        p->doOverlay(channels);
-    } else {
-        // doOverlays() draws the parent once, after all of its submodels.  For
-        // a framebuffer each time is a copy of the whole screen.
-        p->setBufferIsDirty(false);
-    }
-    dirtyBuffer = false;
+    p->drawRect(data, xOffset, yOffset, width, height, state);
+    return p;
 }
 
 // Scatter each populated grid cell's color from channelData (dense, indexed by
