@@ -5191,6 +5191,10 @@ function read_directory_files($directory, $return_data = true, $sort_by_date = f
 
     if ($handle = @opendir($directory)) {
         while (false !== ($file = readdir($handle))) {
+            // WriteFileAtomic()'s temp file: a save under way, or cut off by a power loss
+            if (preg_match('/\.tmp\.\d+\.[0-9a-f]{8}$/D', $file)) {
+                continue;
+            }
             // do something with the file
             // note that '.' and '..' is returned even
             // if file isn't this directory or its parent, add it to the results
