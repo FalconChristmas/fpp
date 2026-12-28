@@ -488,12 +488,15 @@ void Events::RunPublishThread() {
         // Until the next one is due, but never longer than the shortest
         // period, so that a clock that stepped back is noticed.  Not from the
         // `now` above: publishing takes time too.
-        now = system_clock::now();
-        sleepDuration = system_clock::duration::max();
+        auto done = system_clock::now();
+        system_clock::duration untilDue = system_clock::duration::max();
+        system_clock::duration shortest = system_clock::duration::max();
         for (auto& pNotifier : eventNotifiers) {
-            sleepDuration = std::min({ sleepDuration, system_clock::from_time_t(pNotifier->next_time) - now,
-                                       system_clock::duration(seconds(pNotifier->frequency)) });
+            untilDue = std::min(untilDue, system_clock::from_time_t(pNotifier->next_time) - done);
+            shortest = std::min(shortest, system_clock::duration(seconds(pNotifier->frequency)));
         }
-        sleepDuration = std::max(sleepDuration, system_clock::duration::zero());
+        // A device that needs longer to publish than the shortest period is
+        // always late: pause as long as the publishing took then.
+        sleepDuration = std::clamp(std::max(untilDue, done - now), system_clock::duration::zero(), shortest);
     }
 }
