@@ -1747,12 +1747,14 @@ bool Scheduler::Extend(int delta, int timeLimit) {
         e.playlist = Player::INSTANCE.GetScheduledPlaylistName();
         e.playlistStart = Player::INSTANCE.GetOrigStartTime();
     }
+    // Reloads the next time the schedule is looked at.  Set before the stop time
+    // changes: a playlist that ends right away isn't judged by the old schedule,
+    // as the load waits for the lock.
+    m_loadSchedule = true;
     if (!Player::INSTANCE.AdjustPlaylistStopTime(delta))
         return false;
 
     m_extensions.push_back(std::move(e));
-    // Trigger a reload the next time Scheduler::ScheduleProc() is called
-    m_loadSchedule = true;
     return true;
 }
 

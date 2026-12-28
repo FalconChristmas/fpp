@@ -638,61 +638,61 @@ static void mapTimeString(const std::string& tm, int& h, int& m, int& s) {
 
 /*
  * Move the start and end of an occurrence as the extensions did, one after the
- * other.  Returns when one put the start at a time that had already passed, if
- * it hasn't begun since; otherwise 0.
+ * other.  For a command, returns until when its times are skipped, as an
+ * extension put them at a time that had already passed; otherwise 0.
  */
 time_t ScheduleEntry::ApplyExtensions(const std::vector<ScheduleExtension>& extensions, bool repeating,
                                       time_t& start, time_t& end) const {
+    const bool command = playlist.empty();
     const time_t configuredStart = start;
     const time_t configuredEnd = end;
-    // A time that an extension moved into the past hasn't happened.  Those
-    // after that still move it, as they can undo that one.
-    time_t startSkipped = 0;
-    time_t endSkipped = 0;
-
-    // Whether a playlist that started at 'when' is this one, or one of the runs
-    // of an entry that repeats at an interval.
-    auto isThis = [&](const std::string& name, time_t when) {
-        return (name == playlist) && (when >= start) && (repeating ? (when < end) : (when == start));
-    };
+    // Until when an extension can still move them
+    time_t startOpen = start;
+    time_t endOpen = end;
+    time_t skippedUntil = 0;
+    bool played = false; // since the first extension
 
     for (const auto& e : extensions) {
-        if (startSkipped && repeating && playlist.empty()) {
-            // A command has begun once the time of a later run has come
-            time_t next = startSkipped + repeatInterval - ((startSkipped - start) % repeatInterval);
-            if ((next <= e.madeAt) && (next < end))
-                startSkipped = 0;
-        }
+        // What has happened stays: a command that ran, the end of a playlist that
+        // has played.  A time that an extension put in the past, or that passed
+        // for a waiting playlist or an entry that repeats at an interval, can
+        // still be moved, so that an extension can be undone.  That goes on
+        // until the configured time, or the later one it had, has passed.
+        const bool waits = repeating || (!command && !played);
 
-        // Moves what is still to come.  What the limit reaches goes by the
-        // configured time, so that extending twice, or taking an extension
-        // back, moves the entries after the show as often as the show.
-        auto move = [&e](time_t configured, time_t& moved, time_t& skipped) {
-            if ((skipped || (moved > e.madeAt)) && (configured < e.until)) {
-                moved += e.delta;
-                skipped = (moved <= e.madeAt) ? e.madeAt : 0;
-            }
+        // What the limit reaches goes by the configured time, so that extending
+        // twice, or taking an extension back, moves the entries after the show
+        // as often as the show.
+        auto move = [&e, waits](time_t configured, time_t& moved, time_t& open) {
+            if ((open <= e.madeAt) || (configured >= e.until))
+                return false;
+            moved += e.delta;
+            if (moved <= e.madeAt)
+                open = std::max(open, configured);
+            else
+                open = waits ? std::max(moved, configured) : moved;
+            return true;
         };
 
-        const bool playing = isThis(e.playlist, e.playlistStart);
-        if (playing && !repeating) {
+        const bool single = !repeating && !command;
+        const bool playing = single && (e.playlist == playlist) && (e.playlistStart == start);
+        if (playing) {
             // The end is the player's stop time, which it has moved.  With any
             // other end the playlist could be played again once it stops.
             end += e.delta;
         } else {
-            move(configuredStart, start, startSkipped);
-            move(configuredEnd, end, endSkipped);
+            if (move(configuredStart, start, startOpen) && command)
+                skippedUntil = (start <= e.madeAt) ? e.madeAt : 0;
+            move(configuredEnd, end, endOpen);
         }
 
-        if (playing) {
-            startSkipped = endSkipped = 0;
-        } else if (startSkipped) {
-            auto it = e.startedSince.lower_bound({ playlist, start });
-            if ((it != e.startedSince.end()) && isThis(it->first, it->second))
-                startSkipped = 0;
+        if (playing || (single && e.startedSince.count({ playlist, start }))) {
+            played = true;
+            startOpen = 0; // it keeps its start
+            endOpen = end;
         }
     }
-    return startSkipped;
+    return skippedUntil;
 }
 
 void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtension>& extensions, time_t now) {
@@ -736,7 +736,7 @@ void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtensi
     const bool repeating = (repeatInterval > 0) && (startTime != endTime);
     time_t movedStart = startTime;
     time_t movedEnd = endTime;
-    const time_t skippedAt = ApplyExtensions(extensions, repeating, movedStart, movedEnd);
+    const time_t skippedUntil = ApplyExtensions(extensions, repeating, movedStart, movedEnd);
 
     // A command occurrence has no duration (the UI saves endTime = startTime),
     // so once its second passed it used to be dropped here -- by any reload in
@@ -758,7 +758,7 @@ void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtensi
 
     // The catch-up must not run a skipped command, as undoing the move would
     // then run it a second time.
-    auto skipped = [&](time_t start) { return playlist.empty() && (start <= skippedAt); };
+    auto skipped = [&](time_t start) { return start <= skippedUntil; };
 
     // Occurrences end where the next one starts, half-open like every endTime
     // check.  Ending a second early let a lower entry start in the gap (#3141).
