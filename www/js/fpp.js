@@ -9350,6 +9350,9 @@ function PopulatePlaylistDetailsEntries (
 		success: function (data, reqStatus, xhr) {
 			PopulatePlaylistDetails(data, 0, pl);
 			gblCurrentPlaylistRowsPlaying = !playselected && !edited;
+			// The name in the file can be another one.  The status has pl, and
+			// lists the rows again for as long as this is not the same.
+			if (edited) gblCurrentLoadedPlaylist = pl;
 			VerbosePlaylistItemDetailsToggled();
 		},
 		error: function () {
