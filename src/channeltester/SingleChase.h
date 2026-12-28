@@ -31,5 +31,6 @@ private:
     void CycleData(void) override;
 
     int m_chaseSize;
+    int m_chaseStep; // steps since channel 1 was last lit
     uint8_t m_chaseValue;
 };
