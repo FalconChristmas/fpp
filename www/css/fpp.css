@@ -3499,7 +3499,14 @@ pre.testData,
 	color: var(--bs-success) !important;
 }
 
+/* --bs-warning is too pale to read as text on a light background, so text uses
+   the per-theme --fpp-warning-text.  Stand-alone icons (i.text-warning) keep the
+   brighter yellow, which the header needs: it is dark in both themes. */
 .text-warning {
+	color: var(--fpp-warning-text) !important;
+}
+
+i.text-warning {
 	color: var(--bs-warning) !important;
 }
 

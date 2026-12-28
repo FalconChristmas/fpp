@@ -331,7 +331,7 @@
 }
 
 .fpp-text-warning {
-	color: var(--bs-warning) !important;
+	color: var(--fpp-warning-text) !important;
 }
 
 .fpp-text-danger {
@@ -864,6 +864,10 @@
 }
 
 .fpp-status--warn {
+	color: var(--fpp-warning-text);
+}
+
+i.fpp-status--warn {
 	color: var(--bs-warning);
 }
 
@@ -1737,7 +1741,7 @@
 
 .fpp-comparison-table .text-warning,
 .fpp-comparison-table .fpp-text-warning {
-	color: var(--bs-warning);
+	color: var(--fpp-warning-text);
 }
 
 .fpp-comparison-table .text-danger,
