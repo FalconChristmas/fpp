@@ -2556,7 +2556,7 @@
 			"name": "MQTTStatusFrequency",
 			"description": "Publish FPPD Status Frequency",
 			"gatherStats": true,
-			"tip": "Optional frequency in seconds to publish FPP status Json to MQTT Broker.  Zero indicates that the status will not be published",
+			"tip": "Optional frequency in seconds to publish FPP status Json, including free disk space, to MQTT Broker.  Zero indicates that the status will not be published",
 			"restart": 2,
 			"default": 0,
 			"type": "number",

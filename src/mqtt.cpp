@@ -549,6 +549,10 @@ void MosquittoClient::HandleConnect() {
     Publish(MQTT_READY_TOPIC_NAME, 1, true, 1);
     Publish("version", getFPPVersion(), true, 1);
     Publish("branch", getFPPBranch(), true, 1);
+    std::string systemInfo = Events::GetSystemInfo();
+    if (!systemInfo.empty()) {
+        Publish("system_info", systemInfo, true, 1);
+    }
     
     LogDebug(VB_CONTROL, "MQTT HandleConnect Complete\n");
 }

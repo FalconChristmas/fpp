@@ -56,6 +56,9 @@ public:
 
     static void PrepareForShutdown();
 
+    // The "system_info" payload, or empty until it has been read.
+    static std::string GetSystemInfo();
+
     static void InvokeCallback(const std::string& topic, const std::string& topic_in, const std::string& payload);
 
 private:

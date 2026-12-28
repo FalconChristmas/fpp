@@ -25,13 +25,17 @@
 #include <mutex>
 #include <semaphore>
 #include <string>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
 #include <thread>
 #include <unistd.h>
 #include <utility>
 #include <vector>
 
+#include "CurlManager.h"
 #include "OutputMonitor.h"
 #include "Player.h"
+#include "Timers.h"
 #include "Warnings.h"
 #include "common.h"
 #include "fppversion.h"
@@ -94,6 +98,16 @@ public:
 
 extern void GetCurrentFPPDStatus(Json::Value& result);
 
+// Size and free space, in bytes, of the filesystem holding path.  Named and
+// computed as api/system/info does (free is what a non-root user can use).
+static void AddDiskSpace(Json::Value& disk, const char* name, const std::string& path) {
+    struct statvfs fs;
+    if (statvfs(path.c_str(), &fs) == 0) {
+        disk[name]["Free"] = (Json::UInt64)fs.f_bavail * fs.f_frsize;
+        disk[name]["Total"] = (Json::UInt64)fs.f_blocks * fs.f_frsize;
+    }
+}
+
 class PublishFPPDStatus : public EventNotifier {
 public:
     PublishFPPDStatus(int freq) :
@@ -103,6 +117,10 @@ public:
     void notify() {
         Json::Value json;
         GetCurrentFPPDStatus(json);
+        // Added here rather than in GetCurrentFPPDStatus(), which also feeds
+        // the status API and the web UI's WebSocket.
+        AddDiskSpace(json["disk"], "Media", FPP_DIR_MEDIA("/upload"));
+        AddDiskSpace(json["disk"], "Root", "/");
 
         std::stringstream buffer;
         buffer << json << std::endl;
@@ -146,6 +164,65 @@ public:
 };
 static std::unique_ptr<EventWarningListener> EVENT_WARNING_LISTENER;
 
+// The hardware fppd runs on, for the "system_info" topic.  The board names come
+// from www/config.php by way of the local web API, so there is one table of
+// them.  Fetched once, since nothing in it changes while fppd runs, and kept
+// for MosquittoClient to publish again whenever it reconnects.
+static std::mutex SYSTEM_INFO_LOCK;
+static std::string SYSTEM_INFO;
+static constexpr int SYSTEM_INFO_ATTEMPTS = 24;
+static constexpr int SYSTEM_INFO_RETRY_MS = 5000;
+
+std::string Events::GetSystemInfo() {
+    std::lock_guard<std::mutex> lock(SYSTEM_INFO_LOCK);
+    return SYSTEM_INFO;
+}
+
+static void CopyStrings(const Json::Value& from, Json::Value& to, std::initializer_list<const char*> keys) {
+    for (auto key : keys) {
+        const Json::Value& v = from[key];
+        if ((v.isString() || v.isNumeric()) && !v.asString().empty()) {
+            to[key] = v.asString();
+        }
+    }
+}
+
+// Asynchronous: the reply and the retries run on the main loop.
+static void FetchSystemInfo(int attemptsLeft) {
+    CurlManager::INSTANCE.addGet(getLocalWebURL("/api/system/info?simple=1"), [attemptsLeft](int rc, const std::string& resp) {
+        Json::Value reply;
+        if (rc != 200 || !LoadJsonFromString(resp, reply, JsonRoot::Object)) {
+            // The web server may still be starting when fppd does at boot.
+            if (attemptsLeft > 1) {
+                Timers::INSTANCE.addTimer("PublishSystemInfo", GetTimeMS() + SYSTEM_INFO_RETRY_MS, [attemptsLeft]() {
+                    FetchSystemInfo(attemptsLeft - 1);
+                });
+            } else {
+                LogWarn(VB_CONTROL, "Not publishing system_info: could not read it from the web server (rc: %d)\n", rc);
+            }
+            return;
+        }
+
+        // Only these: the reply also has the UUID, host name and more.
+        Json::Value info;
+        CopyStrings(reply, info, { "Platform", "Variant", "SubPlatform", "OSVersion", "OSRelease" });
+        struct utsname un;
+        if (uname(&un) == 0) {
+            info["Kernel"] = un.release;
+        }
+        if (reply["capeInfo"].isObject()) {
+            CopyStrings(reply["capeInfo"], info["capeInfo"], { "id", "name", "version" });
+        }
+
+        std::string msg = SaveJsonToString(info);
+        {
+            std::lock_guard<std::mutex> lock(SYSTEM_INFO_LOCK);
+            SYSTEM_INFO = msg;
+        }
+        Events::Publish("system_info", msg);
+    });
+}
+
 EventHandler::EventHandler() {}
 EventHandler::~EventHandler() {}
 
@@ -158,6 +235,9 @@ void Events::Ready() {
     Events::Publish(MQTT_READY_TOPIC_NAME, 1);
     Events::Publish("version", getFPPVersion());
     Events::Publish("branch", getFPPBranch());
+    if (HasEventHandlers()) {
+        FetchSystemInfo(SYSTEM_INFO_ATTEMPTS);
+    }
 
     int playlistFrequency = getSettingInt("MQTTFrequency");
     int statusFrequency = getSettingInt("MQTTStatusFrequency");
