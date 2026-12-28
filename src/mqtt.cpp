@@ -422,13 +422,15 @@ int MosquittoClient::PublishRaw(const std::string& topic, const std::string& msg
         // coverage of the previous pthread_mutex_lock()/unlock() pair.
         std::lock_guard<std::mutex> lock(m_mosqLock);
         if (!m_isConnected || !s_subscriptionsAnswered) {
-            // QoS 0 messages are just lost, as they are in libmosquitto.
+            // A QoS 0 message, which only a plugin can ask for, is just lost:
+            // as in libmosquitto without a connection, and also until the
+            // subscriptions are answered.
             if (qos > 0) {
                 LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker yet; holding the message\n");
                 HoldMessage(topic, msg, retain, qos);
-            } else {
-                LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker\n");
+                return 1; // kept to be sent: a caller that tries again on 0 would send it twice
             }
+            LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker\n");
             return 0;
         }
         result = mosquitto_publish(m_mosq, NULL, topic.c_str(), msg.size(), msg.c_str(), qos, retain);
