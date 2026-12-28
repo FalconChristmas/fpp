@@ -50,6 +50,7 @@ KEEP_WORK="${KEEP_WORK:-0}"                  # 1 => leave WORK_DIR populated
 SKIP_FPPOS="${SKIP_FPPOS:-0}"                # 1 => skip squashfs generation
 SKIP_ZIP="${SKIP_ZIP:-0}"                    # 1 => leave raw .img only, no zip
 USE_LOCAL_SRC="${USE_LOCAL_SRC:-0}"          # 1 => seed /opt/fpp from local tree
+CCACHE_SEED="${CCACHE_SEED:-}"                # start from this ccache-*.tar.gz
 FPP_SRC_DIR="${FPP_SRC_DIR:-$(readlink -f "$(dirname "$(readlink -f "$0")")/..")}"
 # Default OFF (don't skip) - need the latest fixes for various GPU/media issues
 SKIP_KERNEL_UPDATE="${SKIP_KERNEL_UPDATE:-0}"    # 1 => skip rpi-update next
@@ -96,6 +97,9 @@ Options:
   --fpp-src-dir DIR        Path to local FPP checkout (default: parent of this
                            script). Used for the local FPP_Install.sh and,
                            when --use-local-src is set, for /opt/fpp.
+  --ccache-seed FILE       Start from the compiled files of an earlier build:
+                           the ccache-<suffix>.tar.gz it left in the output
+                           dir. Default: compile everything.
   --keep-work              Keep working directory on success
   -h, --help               Show this help
 
@@ -123,6 +127,7 @@ while [ $# -gt 0 ]; do
         --skip-zip)          SKIP_ZIP=1; shift ;;
         --use-local-src)     USE_LOCAL_SRC=1; shift ;;
         --fpp-src-dir)       FPP_SRC_DIR="$(readlink -f "$2")"; shift 2 ;;
+        --ccache-seed)       CCACHE_SEED="$(readlink -f "$2")"; shift 2 ;;
         --keep-work)         KEEP_WORK=1; shift ;;
         -h|--help)           usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -709,7 +714,12 @@ echo "uninitialized" > /etc/machine-id
 CHROOT_EOF
 chmod +x "$ROOT_MNT/tmp/fpp-chroot-install.sh"
 
+. "$(dirname "$(readlink -f "$0")")/image-ccache.sh"
+start_ccache "$ROOT_MNT/root/.cache/ccache" "$CCACHE_SEED"
+
 chroot "$ROOT_MNT" /tmp/fpp-chroot-install.sh
+
+finish_ccache chroot "$ROOT_MNT"
 
 rm -f "$ROOT_MNT/tmp/fpp-chroot-install.sh"
 

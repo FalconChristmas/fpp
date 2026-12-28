@@ -56,6 +56,11 @@ on:
         type: boolean
         required: false
         default: false
+      from_scratch:
+        description: 'Compile everything, without the compiled files of last night''s build (releases always do)'
+        type: boolean
+        required: false
+        default: false
   schedule:
     - cron: '0 4 * * *'
   push:
@@ -383,6 +388,31 @@ jobs:
           # downloaded fresh rather than restoring a stale prior week's image.
           key: base-image-${{ matrix.platform }}-${{ steps.baseid.outputs.id }}
 
+      - name: Get the compiled files of the last nightly
+        # Every build leaves its ccache as a release asset, for devices that
+        # upgrade; starting from the last nightly's, only what changed since
+        # is compiled. Under qemu (Pi, BBB) compiling everything takes 12 to
+        # 22 minutes. A release never starts from another build's files, and
+        # neither does the nightly of Sunday, which so checks once a week that
+        # everything still compiles and renews the files the others start from.
+        id: ccache
+        if: steps.gate.outputs.skip == 'false'
+        env:
+          FROM_SCRATCH: ${{ needs.prep.outputs.is_release == 'true' || inputs.from_scratch }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/nightly/ccache-${{ matrix.suffix }}.tar.gz
+        run: |
+          if [ "$FROM_SCRATCH" = true ] || { [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date -u +%u)" = 7 ]; }; then
+            echo "Compiling everything"
+            exit 0
+          fi
+          mkdir -p build
+          if curl -fsSL --retry 3 --max-time 300 -o build/ccache-seed.tar.gz "$URL"; then
+            ls -l build/ccache-seed.tar.gz
+            echo "args=--ccache-seed build/ccache-seed.tar.gz" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::could not download $URL; compiling everything"
+          fi
+
       - name: Build image
         if: steps.gate.outputs.skip == 'false'
         # Pass the RESOLVED release branch (see "Resolve release branch" above),
@@ -398,6 +428,7 @@ jobs:
             --os-version "${{ needs.prep.outputs.os_version }}" \
             --branch "${{ steps.relbranch.outputs.branch }}" \
             --use-local-src \
+            ${{ steps.ccache.outputs.args }} \
             ${{ matrix.extra_args }}
 
       - name: List output
