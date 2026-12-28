@@ -294,9 +294,7 @@ function GetFilesHelper($dirName, $prefix = '')
                 $current["sizeHuman"] = 'Directory';
                 $current["isDirectory"] = true;
 
-                $entries = array($current);
-
-                $files = array_merge($files, $entries);
+                $files[] = $current;
             }
         }
 

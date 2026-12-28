@@ -2993,6 +2993,10 @@ function media_duration_cache($media, $duration_seconds = null, $filesize = null
  */
 function sequence_fps_cache($sequence, $fps = null, $filesize = null)
 {
+    if ($fps === null) {
+        return media_cache_value(read_media_cache("sequence_fps.cache"), $sequence, $filesize, 'fps');
+    }
+
     global $settings;
     $config_dir = $settings['configDirectory'];
     $file_path = $config_dir . "/sequence_fps.cache";
@@ -3002,11 +3006,9 @@ function sequence_fps_cache($sequence, $fps = null, $filesize = null)
 
     if (!file_exists($file_path) || (time() - filemtime($file_path) > $time)) {
         // cache doesn't exist or expired so lets create it and insert our entry
-        if ($fps !== null) {
-            $fps_cache[$sequence] = array('filesize' => $filesize, 'fps' => $fps);
-            $return_fps = $fps;
-            file_put_contents($file_path, json_encode($fps_cache, JSON_PRETTY_PRINT), LOCK_EX);
-        }
+        $fps_cache[$sequence] = array('filesize' => $filesize, 'fps' => $fps);
+        $return_fps = $fps;
+        file_put_contents($file_path, json_encode($fps_cache, JSON_PRETTY_PRINT), LOCK_EX);
     } else {
         //else cache exists and is valid, replace/append our entry to it
         $fps_cache = file_get_contents($file_path);
@@ -3025,7 +3027,7 @@ function sequence_fps_cache($sequence, $fps = null, $filesize = null)
         //if the file size matches then it's the same file
         if (array_key_exists($sequence, $fps_cache) && $fps_cache[$sequence]['filesize'] == $filesize) {
             $return_fps = $fps_cache[$sequence]['fps'];
-        } else if ($fps !== null) {
+        } else {
             $fps_cache[$sequence] = array('filesize' => $filesize, 'fps' => $fps);
             $return_fps = $fps;
             file_put_contents($file_path, json_encode($fps_cache, JSON_PRETTY_PRINT), LOCK_EX);
