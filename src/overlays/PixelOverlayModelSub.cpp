@@ -355,6 +355,11 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
     draw(p, st);
     p->setBufferIsDirty(true); // or it may not draw
     p->doOverlay(channels);
+    if (parentIsNew) {
+        // What is new in it may cover its other submodels.  Still dirty, it has
+        // them drawn again by doOverlays().
+        p->setBufferIsDirty(true);
+    }
 }
 
 bool PixelOverlayModelSub::drawIntoParent(PixelOverlayModel* p, bool wasDirty, bool active) {
