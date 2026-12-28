@@ -4334,7 +4334,7 @@ function pw_store_routing_preset($configFile, $preset)
 
 /////////////////////////////////////////////////////////////////////////////
 // POST /api/pipewire/audio/routing/presets/live-apply
-// Load a routing preset and apply it in real-time without stopping playback.
+// Load a routing preset and apply it live, or with a restart of PipeWire if it has to.
 //
 // Live-applied changes (no PipeWire restart):
 //   - Routing path volume / mute changes
