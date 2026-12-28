@@ -254,15 +254,15 @@ char* ProcessCommand(char* command, char* response) {
             (!sequence->IsSequenceRunning())) {
             // "<name>,<second>": the name can hold commas itself, so the
             // second is what follows the last one.  (saveptr can be NULL, see
-            // SetSetting; commas at the very end are empty fields.)
+            // SetSetting; commas at the very end, a line end after them too,
+            // and several in front of the second are empty fields.)
             std::string name(saveptr ? saveptr : "");
-            while (endsWith(name, ",")) {
-                name.pop_back();
-            }
+            name.resize(name.find_last_not_of(", \t\r\n") + 1);
             size_t comma = name.rfind(',');
-            if (comma != std::string::npos && comma > 0 && comma + 1 < name.size()) {
+            size_t nameLen = comma == std::string::npos ? 0 : name.find_last_not_of(',', comma) + 1;
+            if (nameLen > 0) {
                 i = atoi(name.c_str() + comma + 1);
-                name.resize(comma);
+                name.resize(nameLen);
                 // Start only what this request opened.  A refused name leaves
                 // any sequence already open but not started (a remote's,
                 // waiting for its master) in place, and StartSequence() would
