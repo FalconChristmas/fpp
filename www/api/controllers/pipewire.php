@@ -4391,6 +4391,11 @@ function LiveApplyRoutingPreset()
         }
     }
 
+    // As the generators do, so that the node names below are the running ones:
+    // a group saved by an older FPP can have a quote or backslash in its name.
+    $data = PwConfSanitize($data);
+    $outputGroups = PwConfSanitize($outputGroups);
+
     // Build output group lookup: id → node name
     $ogNodeNames = array();
     $ogEnabled = array();
