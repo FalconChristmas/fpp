@@ -11,6 +11,7 @@ gblCurrentPlaylistEntryType = '';
 gblCurrentPlaylistEntrySeq = '';
 gblCurrentPlaylistEntrySong = '';
 gblCurrentPlaylistEditedTime = 0;
+gblCurrentPlaylistRowsPlaying = false; // the rows are of the copy fppd plays
 gblCurrentLoadedPlaylist = '';
 gblCurrentLoadedPlaylistCount = 0;
 gblNavbarMenuVisible = 0;
@@ -7609,7 +7610,9 @@ function parseStatus (jsonStatus) {
 			if (1) {
 				// The index counts fppd's copy.  While the rows are those of a newer
 				// file it can be another row, so none is marked.
-				UpdateCurrentEntryPlaying(editedTime ? -1 : currentPlaylist.index);
+				UpdateCurrentEntryPlaying(
+					editedTime && !gblCurrentPlaylistRowsPlaying ? -1 : currentPlaylist.index
+				);
 				gblCurrentPlaylistIndex = currentPlaylist.index;
 			}
 
@@ -9346,6 +9349,7 @@ function PopulatePlaylistDetailsEntries (
 		dataType: 'json',
 		success: function (data, reqStatus, xhr) {
 			PopulatePlaylistDetails(data, 0, pl);
+			gblCurrentPlaylistRowsPlaying = !playselected && !edited;
 			VerbosePlaylistItemDetailsToggled();
 		},
 		error: function () {
