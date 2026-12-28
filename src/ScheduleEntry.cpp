@@ -677,29 +677,38 @@ void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtensi
     time_t movedStart = startTime;
     time_t movedEnd = endTime;
     time_t pending = 0;
+    time_t runStart = 0;
     bool reached = false;
     for (const auto& e : extensions) {
-        // Which entries a limit reaches goes by their configured times, so that
-        // extending twice, or taking an extension back, moves the entries after
-        // the show as often as the show.
-        if (movedStart > e.madeAt) {
-            if (startTime < e.until) {
-                movedStart += e.delta;
+        if ((e.playlistStart == movedStart) && (e.playlist == playlist)) {
+            // The player was playing this one and moved its stop time.  Follow
+            // that if the limit reaches the end here or the player now stops
+            // before it, and from then on for all of the run: a playlist whose
+            // end here changes to one that isn't the player's is played again.
+            if (runStart != e.runStart) {
+                runStart = e.runStart;
+                pending = 0;
+                reached = false;
             }
-            if (endTime < e.until) {
-                movedEnd += e.delta;
-            }
-        } else if (movedEnd >= e.madeAt) {
-            // Running, so it keeps its start.  The player adds every extension
-            // to its own stop time.  Once one reaches the end here, all count:
-            // with only some, this is neither the player's stop time nor the one
-            // it started with, and a playlist that ends early is played again.
             pending += e.delta;
-            reached = reached || (endTime < e.until);
+            reached = reached || (pending < 0) || (endTime < e.until);
             if (reached) {
                 movedEnd += pending;
                 pending = 0;
             }
+            continue;
+        }
+
+        // Which times a limit reaches goes by the configured ones, so that
+        // extending twice, or taking an extension back, moves the entries after
+        // the show as often as the show.
+        const bool startToCome = movedStart > e.madeAt;
+        const bool endToCome = movedEnd > e.madeAt;
+        if (startToCome && (startTime < e.until)) {
+            movedStart += e.delta;
+        }
+        if (endToCome && (endTime < e.until)) {
+            movedEnd += e.delta;
         }
     }
 

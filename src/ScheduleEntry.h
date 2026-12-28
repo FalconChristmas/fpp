@@ -97,12 +97,16 @@ private:
     SchedulePreviewScope* m_prev;
 };
 
-// One Extend Schedule with a Limit: what starts or ends before 'until' and was
-// still to come at 'madeAt' is 'delta' seconds later (or earlier).
+// One Extend Schedule: what starts or ends before 'until' and was still to come
+// at 'madeAt' is 'delta' seconds later (or earlier).  The player has moved the
+// stop time of what it was playing by itself; the last three say what that was.
 struct ScheduleExtension {
     time_t madeAt;
-    time_t until;
+    time_t until; // 0 without a Limit
     int delta;
+    std::string playlist;
+    time_t playlistStart; // the occurrence's
+    time_t runStart;      // later if it was interrupted and started again
 };
 
 class ScheduleEntry {

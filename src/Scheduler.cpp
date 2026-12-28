@@ -1045,11 +1045,10 @@ void Scheduler::LoadScheduleFromFile(void) {
     m_schedulesExtendBeyondDistance = false;
     m_Schedule.clear();
     ClearScheduledItems();
-    // A window that started just before the limit can go on for a day and the
-    // extension itself (12 hours at most; several added up would have to pass
-    // 24 hours to outlast this).
+    // What one moved can start 12 hours after it (the most a Limit can be),
+    // go on for a day, and be extended by 12 hours itself.
     std::erase_if(m_extensions, [loadTime](const ScheduleExtension& e) {
-        return e.until < loadTime - (2 * SECONDS_PER_DAY);
+        return e.madeAt < loadTime - (3 * SECONDS_PER_DAY);
     });
 
     std::string playlistFile;
@@ -1732,7 +1731,15 @@ void Scheduler::SetTimeDelta(int delta, int timeLimit) {
     // there, and this runs on the command's thread.
     std::unique_lock<std::recursive_mutex> lock(m_scheduleLock);
     time_t now = time(NULL);
-    m_extensions.push_back({ .madeAt = now, .until = now + timeLimit, .delta = delta });
+    // The entry by its index: while a playlist is inserted into the scheduled
+    // one, the player's playlist name is the inserted one's.
+    size_t index = Player::INSTANCE.GetPriority();
+    m_extensions.push_back({ .madeAt = now,
+                             .until = timeLimit > 0 ? now + timeLimit : 0,
+                             .delta = delta,
+                             .playlist = index < m_Schedule.size() ? m_Schedule[index].playlist : "",
+                             .playlistStart = Player::INSTANCE.GetOrigStartTime(),
+                             .runStart = Player::INSTANCE.GetStartTime() });
     // Trigger a reload the next time Scheduler::ScheduleProc() is called
     m_loadSchedule = true;
 }
@@ -1857,9 +1864,7 @@ public:
         }
 
         if (Player::INSTANCE.AdjustPlaylistStopTime(seconds)) {
-            if (limit != 0) {
-                scheduler->SetTimeDelta(seconds, limit);
-            }
+            scheduler->SetTimeDelta(seconds, limit);
             return std::make_unique<Command::Result>("Schedule Updated");
         }
         return std::make_unique<Command::ErrorResult>("Error extending Schedule");
