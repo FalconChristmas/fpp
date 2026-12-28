@@ -28,6 +28,7 @@ require_once '../config.php';
 <tr><td>ready</td><td>1 when fppd starts, 0 when fppd stops. Has "last will" set to 0.</td><td>Yes</td></tr>
 <tr><td>version</td><td>Current full version of FPP software</td><td>Yes</td></tr>
 <tr><td>branch</td><td>Git branch currently in use</td><td>Yes</td></tr>
+<tr><td>system_info</td><td>Platform, board, OS version, kernel and cape as JSON. Published when fppd starts and when it reconnects to the broker</td><td>Yes</td></tr>
 <tr><td>status</td><td>Current player status: <code>idle</code> or <code>playing</code></td><td>Yes</td></tr>
 <tr><td>warnings</td><td>JSON array of warning messages</td><td>Yes</td></tr>
 </tbody>
@@ -120,7 +121,7 @@ require_once '../config.php';
 </thead>
 <tbody>
 <tr><td>playlist_details</td><td>Full playlist status as JSON. Set frequency with "MQTT Playlist Publish Frequency"</td></tr>
-<tr><td>fppd_status</td><td>Complete FPPD status as JSON. Set frequency with "MQTT Status Publish Frequency"</td></tr>
+<tr><td>fppd_status</td><td>Complete FPPD status as JSON, including size and free space in bytes of each storage mountpoint (<code>disk</code>). Set frequency with "MQTT Status Publish Frequency"</td></tr>
 <tr><td>port_status</td><td>Output port sensor data as JSON. Set frequency with "MQTT Port Status Publish Frequency"</td></tr>
 </tbody>
 </table>

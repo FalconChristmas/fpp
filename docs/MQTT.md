@@ -17,6 +17,7 @@ FPP will published the following sub_topics (using the full topic format) if MQT
 * /ready -- 1 when fppd starts, 0 when fppd goes down.  Has "last will" set to 0.
 * /version -- The current full version of the fpp software
 * /branch -- The git branch currently in use
+* /system_info -- A JSON description of the hardware and OS. Published (retained) when fppd starts and each time it reconnects to the broker.
 * /status -- Status of the player (idle, playing)
 * /warnings -- A JSON string that can be parsed into an Array of Warning messages.
 
@@ -41,11 +42,35 @@ Note: GPIO pin names match those shown in GPIO configuration (e.g., GPIO17, P8-0
 * /command/preset/triggered - Published when a command preset is triggered. Payload is JSON with preset name or slot number, and optional keyword replacements.
 
 * /playlist_details - If the MQTT Playlist Publish Frequency option (Advanced settings) is > 0 then a JSON file is published based on the duration (seconds) specified.
-* /fppd_status - If the MQTT Status Publish Frequency option (Advanced settings) is > 0 then a JSON file is published based on the duration (seconds) specified.
+* /fppd_status - If the MQTT Status Publish Frequency option (Advanced settings) is > 0 then a JSON file is published based on the duration (seconds) specified. Includes the size and free space of the storage.
 * /port_status - If the MQTT Port Status Publish Frequency option (Advanced settings) is > 0 then a JSON file is published based on the duration (seconds) specified.
+
+Message Example for system_info
+-------------------------------
+
+`capeInfo` is only present when a cape is detected. A field FPP has no value for is left out.
+
+```json
+{
+    "Platform": "BeagleBone 64",
+    "Variant": "PocketBeagle 2 Industrial",
+    "SubPlatform": "BeagleBoard.org PocketBeagle2",
+    "OSVersion": "v2026-11 (64bit)",
+    "OSRelease": "Debian GNU/Linux 13 (trixie)",
+    "Kernel": "6.18.60-arm64-k3-r65",
+    "capeInfo": {
+        "id": "K8-Pro",
+        "name": "K8-Pro",
+        "version": "4.0"
+    }
+}
+```
 
 Message Example for fppd_status
 -------------------------------
+
+`disk` has the size and free space, in bytes, of each local storage filesystem by mountpoint.
+Memory filesystems (tmpfs) and network shares are left out. It is only in the MQTT message, not in `api/fppd/status`.
 
 ```json
 {
@@ -65,6 +90,16 @@ Message Example for fppd_status
     "current_sequence": "",
     "current_song": "",
     "dateStr": "Fri Jan 26",
+    "disk": {
+        "/": {
+            "Free": 21474836480,
+            "Total": 31268536320
+        },
+        "/home/fpp/media": {
+            "Free": 107374182400,
+            "Total": 125829120000
+        }
+    },
     "fppd": "running",
     "mode": 2,
     "mode_name": "player",

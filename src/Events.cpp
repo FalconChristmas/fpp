@@ -18,20 +18,35 @@
 #include <chrono>
 #include <climits>
 #include <condition_variable>
+#include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <list>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <poll.h>
 #include <semaphore>
 #include <string>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
 #include <thread>
 #include <unistd.h>
 #include <utility>
 #include <vector>
 
+#ifdef PLATFORM_OSX
+#include <sys/mount.h>
+#include <sys/param.h>
+#else
+#include <mntent.h>
+#endif
+
+#include "CurlManager.h"
 #include "OutputMonitor.h"
 #include "Player.h"
+#include "Timers.h"
 #include "Warnings.h"
 #include "common.h"
 #include "fppversion.h"
@@ -94,6 +109,83 @@ public:
 
 extern void GetCurrentFPPDStatus(Json::Value& result);
 
+// Where local storage is mounted.  Only block devices, plus "/" whatever it is
+// (an overlay in Docker): that leaves out tmpfs, proc and the like, and network
+// shares, where asking for the free space can block for as long as the server
+// is away.
+static std::vector<std::string> ReadStorageMounts() {
+    std::vector<std::string> mounts;
+#ifdef PLATFORM_OSX
+    struct statfs* fs = nullptr;
+    int count = getmntinfo_r_np(&fs, MNT_NOWAIT);
+    for (int x = 0; x < count; x++) {
+        // MNT_DONTBROWSE is macOS's own volumes, which share the space of "/"
+        if ((fs[x].f_flags & MNT_LOCAL) && !(fs[x].f_flags & MNT_DONTBROWSE)) {
+            mounts.push_back(fs[x].f_mntonname);
+        }
+    }
+    free(fs);
+#else
+    FILE* f = setmntent("/proc/self/mounts", "re");
+    if (!f) {
+        return mounts;
+    }
+    struct mntent ent;
+    char buf[4096];
+    while (getmntent_r(f, &ent, buf, sizeof(buf))) {
+        std::string device = ent.mnt_fsname;
+        std::string dir = ent.mnt_dir;
+        bool isBlockDevice = startsWith(device, "/dev/") && strcmp(ent.mnt_type, "squashfs");
+        // Docker binds single files, such as /etc/hosts, from the host's disk
+        struct stat st;
+        if ((dir == "/" || isBlockDevice) && stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+            mounts.push_back(dir);
+        }
+    }
+    endmntent(f);
+#endif
+    return mounts;
+}
+
+// The list above, read again only when something is mounted or unmounted: a
+// path nothing is mounted on any more would report its parent's space.  For
+// the publish thread only.
+static const std::vector<std::string>& GetStorageMounts() {
+    static std::vector<std::string> mounts;
+#ifdef PLATFORM_OSX
+    mounts = ReadStorageMounts();
+#else
+    // The kernel flags POLLERR | POLLPRI on this file after a mount change
+    static int fd = -1;
+    bool changed = false;
+    if (fd < 0) {
+        fd = open("/proc/self/mounts", O_RDONLY | O_CLOEXEC);
+        changed = true;
+    } else {
+        struct pollfd pfd = { fd, POLLPRI, 0 };
+        changed = poll(&pfd, 1, 0) > 0;
+    }
+    if (changed) {
+        mounts = ReadStorageMounts();
+    }
+#endif
+    return mounts;
+}
+
+// Size and free space, in bytes, by mountpoint.  Free is what a non-root user
+// can use, as in api/system/info.
+static Json::Value GetDiskSpace() {
+    Json::Value disk(Json::objectValue);
+    for (auto& dir : GetStorageMounts()) {
+        struct statvfs fs;
+        if (statvfs(dir.c_str(), &fs) == 0) {
+            disk[dir]["Free"] = (Json::UInt64)fs.f_bavail * fs.f_frsize;
+            disk[dir]["Total"] = (Json::UInt64)fs.f_blocks * fs.f_frsize;
+        }
+    }
+    return disk;
+}
+
 class PublishFPPDStatus : public EventNotifier {
 public:
     PublishFPPDStatus(int freq) :
@@ -103,6 +195,9 @@ public:
     void notify() {
         Json::Value json;
         GetCurrentFPPDStatus(json);
+        // Added here rather than in GetCurrentFPPDStatus(), which also feeds
+        // the status API and the web UI's WebSocket.
+        json["disk"] = GetDiskSpace();
 
         std::stringstream buffer;
         buffer << json << std::endl;
@@ -146,6 +241,65 @@ public:
 };
 static std::unique_ptr<EventWarningListener> EVENT_WARNING_LISTENER;
 
+// The hardware fppd runs on, for the "system_info" topic.  The board names come
+// from www/config.php by way of the local web API, so there is one table of
+// them.  Fetched once, since nothing in it changes while fppd runs, and kept
+// for MosquittoClient to publish again whenever it reconnects.
+static std::mutex SYSTEM_INFO_LOCK;
+static std::string SYSTEM_INFO;
+static constexpr int SYSTEM_INFO_ATTEMPTS = 24;
+static constexpr int SYSTEM_INFO_RETRY_MS = 5000;
+
+std::string Events::GetSystemInfo() {
+    std::lock_guard<std::mutex> lock(SYSTEM_INFO_LOCK);
+    return SYSTEM_INFO;
+}
+
+static void CopyStrings(const Json::Value& from, Json::Value& to, std::initializer_list<const char*> keys) {
+    for (auto key : keys) {
+        const Json::Value& v = from[key];
+        if ((v.isString() || v.isNumeric()) && !v.asString().empty()) {
+            to[key] = v.asString();
+        }
+    }
+}
+
+// Asynchronous: the reply and the retries run on the main loop.
+static void FetchSystemInfo(int attemptsLeft) {
+    CurlManager::INSTANCE.addGet(getLocalWebURL("/api/system/info?simple=1"), [attemptsLeft](int rc, const std::string& resp) {
+        Json::Value reply;
+        if (rc != 200 || !LoadJsonFromString(resp, reply, JsonRoot::Object)) {
+            // The web server may still be starting when fppd does at boot.
+            if (attemptsLeft > 1) {
+                Timers::INSTANCE.addTimer("PublishSystemInfo", GetTimeMS() + SYSTEM_INFO_RETRY_MS, [attemptsLeft]() {
+                    FetchSystemInfo(attemptsLeft - 1);
+                });
+            } else {
+                LogWarn(VB_CONTROL, "Not publishing system_info: could not read it from the web server (rc: %d)\n", rc);
+            }
+            return;
+        }
+
+        // Only these: the reply also has the UUID, host name and more.
+        Json::Value info;
+        CopyStrings(reply, info, { "Platform", "Variant", "SubPlatform", "OSVersion", "OSRelease" });
+        struct utsname un;
+        if (uname(&un) == 0) {
+            info["Kernel"] = un.release;
+        }
+        if (reply["capeInfo"].isObject()) {
+            CopyStrings(reply["capeInfo"], info["capeInfo"], { "id", "name", "version" });
+        }
+
+        std::string msg = SaveJsonToString(info);
+        {
+            std::lock_guard<std::mutex> lock(SYSTEM_INFO_LOCK);
+            SYSTEM_INFO = msg;
+        }
+        Events::Publish("system_info", msg);
+    });
+}
+
 EventHandler::EventHandler() {}
 EventHandler::~EventHandler() {}
 
@@ -158,6 +312,9 @@ void Events::Ready() {
     Events::Publish(MQTT_READY_TOPIC_NAME, 1);
     Events::Publish("version", getFPPVersion());
     Events::Publish("branch", getFPPBranch());
+    if (HasEventHandlers()) {
+        FetchSystemInfo(SYSTEM_INFO_ATTEMPTS);
+    }
 
     int playlistFrequency = getSettingInt("MQTTFrequency");
     int statusFrequency = getSettingInt("MQTTStatusFrequency");
