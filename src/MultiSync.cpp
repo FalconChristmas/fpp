@@ -103,19 +103,19 @@ static constexpr long long REMOTE_LOOKUP_INTERVAL_MS = 10000;
 
 // A command for hosts whose address has to be looked up first.
 struct CommandLookup {
-    std::vector<std::pair<std::string, std::string>> hosts; // name in the packet, and what to look up
-    std::set<std::string> addresses;                        // those that have had the command
+    std::map<std::string, std::string> hosts; // what to look up -> name in the packet
+    std::set<std::string> addresses;          // those that have had the command
     std::string cmd;
     std::vector<std::string> args;
 };
-// Those lookups block for seconds too, and commands run on the main loop: they
-// are made on a thread of their own, one command after the other so that a host
-// gets them in the order they were given.  Defined ahead of INSTANCE, like the
-// above.
+// Those lookups block for seconds too, and commands run on the main loop: each
+// name is looked up on a thread of its own, so that a slow one holds up no
+// other.  The commands given for it in the meantime wait for that one lookup,
+// and are then sent in the order they were given.  Defined ahead of INSTANCE,
+// like the above.
 struct CommandLookups {
     std::mutex lock; // also held for the sending, which `stopped` ends
-    std::deque<CommandLookup> queue;
-    bool running = false;
+    std::map<std::string, std::vector<std::shared_ptr<CommandLookup>>> waiting; // by name, while it is looked up
     bool stopped = false;
     std::set<std::string> failed; // logged when a name's lookup starts to fail, not for every command
 };
@@ -3385,7 +3385,7 @@ void MultiSync::ShutdownSync(void) {
     {
         // A lookup under way can't be waited for; what it finds is dropped.
         std::lock_guard<std::mutex> lock(s_commandLookups->lock);
-        if (s_commandLookups->running && !s_commandLookups->stopped) {
+        if (!s_commandLookups->waiting.empty() && !s_commandLookups->stopped) {
             LogWarn(VB_SYNC, "Stopping: commands for hosts that are still being looked up are not sent\n");
         }
         s_commandLookups->stopped = true;
@@ -5364,7 +5364,7 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
                 std::string address = AddressToReach(k.second);
                 struct in_addr numeric;
                 if (inet_pton(AF_INET, address.c_str(), &numeric) != 1) {
-                    lookup.hosts.emplace_back(name, address);
+                    lookup.hosts.emplace(address, name); // once, if it is listed twice
                 } else if (lookup.addresses.insert(address).second) {
                     targets.emplace_back(name, address);
                 }
@@ -5382,7 +5382,7 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
     }
     for (auto& h : lookup.hosts) {
         // SendCommandsToLookedUpHosts() adds "," and the address, 15 at most
-        longestName = std::max(longestName, h.first.length() + INET_ADDRSTRLEN);
+        longestName = std::max(longestName, h.second.length() + INET_ADDRSTRLEN);
     }
     size_t payloadLen = 1 + longestName + 1 + cmd.length() + 1;
     for (auto& a : args) {
@@ -5408,59 +5408,60 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
     }
 }
 
-// Queues a command for hosts whose address has to be looked up, and has the
-// lookup thread send it.
+// Sends a command to hosts whose address has to be looked up, each as soon as
+// its lookup has ended.
 void MultiSync::SendCommandsToLookedUpHosts(CommandLookup&& lookup) {
     // Detached, and touching this object only while not stopped: a lookup still
     // stalled when fppd stops must not hold it up.
-    auto work = [this, state = s_commandLookups]() {
-        std::unique_lock<std::mutex> l(state->lock);
-        while (!state->queue.empty() && !state->stopped) {
-            CommandLookup c = std::move(state->queue.front());
-            state->queue.pop_front();
-            for (auto& [name, toLookUp] : c.hosts) {
-                l.unlock();
-                std::string address = toLookUp;
-                bool found = GetIPForHost(address);
-                l.lock();
-                if (state->stopped) {
-                    break;
-                }
-                if (!found) {
-                    if (state->failed.insert(toLookUp).second) {
-                        LogWarn(VB_SYNC, "Could not look up the address of %s, commands for it go to the usual MultiSync destinations\n", toLookUp.c_str());
-                    }
-                    // Broadcast or multicast may still reach it.
-                    SendFPPCommandTo(name, "", c.cmd, c.args);
-                    continue;
-                }
-                state->failed.erase(toLookUp);
-                if (c.addresses.insert(address).second) {
-                    // The name need not be the one the host goes by, such as
-                    // porch.local for porch, so name its address too: a host
-                    // that is not named in the packet ignores it.
-                    SendFPPCommandTo(name + "," + address, address, c.cmd, c.args);
-                }
-            }
-        }
-        state->running = false;
-    };
-
-    {
-        std::lock_guard<std::mutex> l(s_commandLookups->lock);
-        s_commandLookups->queue.push_back(std::move(lookup));
-        if (s_commandLookups->running) {
+    auto lookUpAndSend = [this, state = s_commandLookups](const std::string& toLookUp) {
+        std::string address = toLookUp;
+        bool found = GetIPForHost(address);
+        std::lock_guard<std::mutex> l(state->lock);
+        auto waiting = std::move(state->waiting[toLookUp]);
+        state->waiting.erase(toLookUp);
+        if (state->stopped) {
             return;
         }
-        s_commandLookups->running = true;
+        if (found) {
+            state->failed.erase(toLookUp);
+        } else if (state->failed.insert(toLookUp).second) {
+            LogWarn(VB_SYNC, "Could not look up the address of %s, commands for it go to the usual MultiSync destinations\n", toLookUp.c_str());
+        }
+        for (auto& c : waiting) {
+            const std::string& name = c->hosts[toLookUp];
+            if (!found) {
+                // Broadcast or multicast may still reach it.
+                SendFPPCommandTo(name, "", c->cmd, c->args);
+            } else if (c->addresses.insert(address).second) {
+                // The name need not be the one the host goes by, such as
+                // porch.local for porch, so name its address too: a host
+                // that is not named in the packet ignores it.
+                SendFPPCommandTo(name + "," + address, address, c->cmd, c->args);
+            }
+        }
+    };
+
+    auto shared = std::make_shared<CommandLookup>(std::move(lookup));
+    std::vector<std::string> names; // that aren't being looked up yet
+    {
+        std::lock_guard<std::mutex> l(s_commandLookups->lock);
+        for (auto& h : shared->hosts) {
+            auto& waiting = s_commandLookups->waiting[h.first];
+            if (waiting.empty()) {
+                names.push_back(h.first);
+            }
+            waiting.push_back(shared);
+        }
     }
-    try {
-        std::thread([work]() {
-            SetThreadName("FPP-CmdLookup");
-            work();
-        }).detach();
-    } catch (const std::system_error&) {
-        work(); // no thread to be had: wait for the lookups here
+    for (auto& name : names) {
+        try {
+            std::thread([lookUpAndSend, name]() {
+                SetThreadName("FPP-CmdLookup");
+                lookUpAndSend(name);
+            }).detach();
+        } catch (const std::system_error&) {
+            lookUpAndSend(name); // no thread to be had: wait for the lookup here
+        }
     }
 }
 
