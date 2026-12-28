@@ -243,7 +243,7 @@ private:
     static std::map<const void*, std::function<UDPOutputData*()>> externalFactories;
     std::map<const void*, UDPOutputData*> externalOutputs;
     void attachExternalOutput(const void* owner, UDPOutputData* d);
-    static UDPOutputData* createExternalOutput(const std::function<UDPOutputData*()>& create);
+    static UDPOutputData* createExternalOutput(const void* owner, const std::function<UDPOutputData*()>& create);
 
     int networkCallbackId;
 

@@ -116,7 +116,7 @@
         },
         {
             "id": 14,
-            "Title": "Could Not Resolve Host Name",
+            "Title": "Network Output Has No Usable Address",
             "HelpTxt": "",
             "HelpPageType": "md",
             "WarningGroup": "Output_Warnings"
