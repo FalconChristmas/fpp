@@ -593,17 +593,22 @@ function LockPlaylistFile($filename)
         // NFS only locks a file for writing that is open for writing.
         $lock = @fopen($filename, 'r+') ?: @fopen($filename, 'r');
         if ($lock === false) {
-            break;
+            clearstatcache(true, $filename);
+            if (file_exists($filename)) {
+                error_log("LockPlaylistFile: unable to open $filename to lock it");
+            }
+            return false;
         }
         if (!flock($lock, LOCK_EX)) {
             error_log("LockPlaylistFile: unable to lock $filename");
-            break;
+            return $lock;
         }
         clearstatcache(true, $filename);
         if (@fileinode($filename) === fstat($lock)['ino']) {
-            break;
+            return $lock;
         }
     }
+    error_log("LockPlaylistFile: $filename was a new file after each lock");
     return $lock;
 }
 
@@ -630,7 +635,11 @@ function UnlockPlaylistFile($lock)
  */
 function WritePlaylistFile($filename, $json)
 {
-    return $json !== false && WriteFileAtomic($filename, $json);
+    if ($json === false) {
+        error_log("WritePlaylistFile: unable to encode $filename: " . json_last_error_msg());
+        return false;
+    }
+    return WriteFileAtomic($filename, $json);
 }
 
 /**
@@ -687,9 +696,9 @@ function playlist_insert()
         //Trigger a JSON Configuration Backup
         GenerateBackupViaAPI('Playlist ' . $playlistName . ' was created.');
     } else {
+        // Without the playlist: one that can't be encoded would leave no answer.
         http_response_code(500);
-        $playlist['Status'] = 'Error';
-        $playlist['Message'] = 'Could not write the playlist';
+        return json(array('Status' => 'Error', 'Message' => 'Could not write the playlist'));
     }
 
     return json($playlist);
@@ -966,9 +975,9 @@ function playlist_update()
         //Trigger a JSON Configuration Backup
         GenerateBackupViaAPI('Playlist ' . $playlistName . ' was updated.');
     } else {
+        // Without the playlist: one that can't be encoded would leave no answer.
         http_response_code(500);
-        $playlist['Status'] = 'Error';
-        $playlist['Message'] = 'Could not write the playlist';
+        return json(array('Status' => 'Error', 'Message' => 'Could not write the playlist'));
     }
 
     return json($playlist);
