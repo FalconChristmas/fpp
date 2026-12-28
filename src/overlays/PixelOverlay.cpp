@@ -2228,7 +2228,7 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
  *
  * @route PUT /api/overlays/model/{model}/text
  * @response 200 Text effect started.
- * @response 400 The text could not be started: its font is not installed, for example.
+ * @response 400 The text could not be drawn: its font is not installed or can't be read, or it is far too long to scroll.
  */
 
 /**
@@ -2404,7 +2404,7 @@ HttpResponsePtr PixelOverlayManager::render_PUT(const HttpRequestPtr& req) {
                             if (result && result->isError()) {
                                 Json::Value r;
                                 r["Status"] = "Error";
-                                r["Message"] = result->get();
+                                r["Message"] = mapFont(font).empty() ? "Could not find font '" + font + "'" : result->get();
                                 return makeStringResponse(SaveJsonToString(r, ""), 400);
                             }
                             return makeStringResponse("{ \"Status\": \"OK\", \"Message\": \"\"}", 200);

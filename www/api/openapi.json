@@ -5491,7 +5491,7 @@
             "description": "Text effect started."
           },
           "400": {
-            "description": "The text could not be started: its font is not installed, for example."
+            "description": "The text could not be drawn: its font is not installed or can't be read, or it is far too long to scroll."
           }
         }
       }
