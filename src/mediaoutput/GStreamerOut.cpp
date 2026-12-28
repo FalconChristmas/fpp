@@ -6883,7 +6883,8 @@ void GStreamerOutput::SetVolume(int volume) {
 // own gain and Play Media's adjustment.
 double GStreamerOutput::UpdateLevel() {
     double level = m_slotVolume / 100.0 * m_fileGain;
-    if (m_volumeAdjust != 0) {
+    // Not at 0: a command can send any number, and 0 times infinity is no level
+    if (m_volumeAdjust != 0 && level > 0.0) {
         level *= pow(10.0, m_volumeAdjust / 2000.0); // volAdj is in 0.01dB units
     }
     // The volume element rejects anything over 10.0 (+20 dB) and keeps the
