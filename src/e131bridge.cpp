@@ -1239,11 +1239,12 @@ bool Bridge_StoreArtNetData(uint8_t* bridgeBuffer, long long packetTime) {
                 }
             }
 
-            // 0 is a sender that doesn't number its packets: nothing to compare.
-            // (Some also wrap from 255 to 0, and then go on with 1.)
-            if (!sourceJustSwitched && sn != 0 && StatLoad(InputUniverses[universeIndex].packetsReceived) != 0) {
-                int last = StatLoad(InputUniverses[universeIndex].lastSequenceNumber);
-                if (last != 0 && sn != (last == 255 ? 1 : last + 1)) {
+            if (!sourceJustSwitched && StatLoad(InputUniverses[universeIndex].packetsReceived) != 0) {
+                uint32_t last = StatLoad(InputUniverses[universeIndex].lastSequenceNumber);
+                // 0 after 0 is a sender that doesn't number its packets; some
+                // wrap from 255 -> 1 and some from 255 -> 0
+                bool inOrder = sn == last + 1 || (last == 0 && sn == 0) || (last == 255 && sn <= 1);
+                if (!inOrder) {
                     StatAdd(InputUniverses[universeIndex].errorPackets, 1);
                 }
             }
