@@ -7,6 +7,13 @@
 #
 # Please do not log github issues related to docker.
 #
+
+# An earlier FPP image whose compiled files (ccache) the build starts from, so
+# that only what changed since then is compiled (see SD/image-ccache.sh). The
+# default is none: everything is compiled.
+ARG CCACHE_FROM=scratch
+FROM ${CCACHE_FROM} AS ccache
+
 FROM debian:trixie
 
 # if we get a bunch of these installed up front in one shot (assume a desktop so plenty of memory to do all at once)
@@ -84,7 +91,13 @@ ENV FPPBRANCH=${FPPBRANCH}
 
 COPY ./ /opt/fpp/
 COPY SD/FPP_Install.sh /root/FPP_Install.sh
-RUN ( yes | bash /root/FPP_Install.sh $EXTRA_INSTALL_FLAG --branch ${FPPBRANCH:-master} --skip-apt-install )
+RUN --mount=type=bind,from=ccache,target=/mnt/ccache-image \
+    . /opt/fpp/SD/image-ccache.sh; \
+    seed=/mnt/ccache-image/root/.cache/ccache; \
+    [ -d "$seed" ] || seed=; \
+    start_ccache /root/.cache/ccache "$seed"; \
+    ( yes | bash /root/FPP_Install.sh $EXTRA_INSTALL_FLAG --branch ${FPPBRANCH:-master} --skip-apt-install ) && \
+    finish_ccache
 
 # nocc (distributed C++ compiler) is not a Debian package, so it can't live in
 # PACKAGE_LIST. FPP_Install configured FPP's apt repo + keyring above (under
