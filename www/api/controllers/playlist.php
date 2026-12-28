@@ -576,12 +576,13 @@ function cleanMedialNamesInPlaylist(&$playlistObj, $section)
 /**
  * Lock a playlist file for a change to it: taken before reading what is there
  * and held until the new version is written, so that no other request writes
- * in between and has its change overwritten.  Waits for the lock.  Where the
- * file can't be locked, that is logged and the change is made without.
+ * in between and has its change overwritten.  Waits for the lock, so look
+ * whether the file exists after this, not before.  Where a file that exists
+ * can't be locked, that is logged and the change is made without.
  *
  * @param string $filename Path of the playlist file.
  * @return resource|false Open file holding the lock, for UnlockPlaylistFile();
- *                        false if there is no such file yet, or it can't be read.
+ *                        false if there is no such file, or it can't be read.
  */
 function LockPlaylistFile($filename)
 {
@@ -998,9 +999,13 @@ function playlist_delete()
         http_response_code(400);
         return json(array('Status' => 'Error', 'Message' => 'Invalid playlist name.'));
     }
+    // A change that is being written would bring the playlist back.
+    $lock = LockPlaylistFile($filename);
     if (file_exists($filename)) {
         unlink($filename);
-        if (file_exists($filename)) {
+        $deleted = !file_exists($filename);
+        UnlockPlaylistFile($lock);
+        if (!$deleted) {
             http_response_code(500);
             $resp['Status'] = 'Error';
             $resp['Message'] = 'Unable to delete Playlist.';
@@ -1047,8 +1052,8 @@ function PlaylistSectionInsertItem()
         http_response_code(400);
         return json(array('Status' => 'Error', 'Message' => 'Invalid playlist name.'));
     }
+    $lock = LockPlaylistFile($filename);
     if (file_exists($filename)) {
-        $lock = LockPlaylistFile($filename);
         $json = file_get_contents($filename);
         $playlist = json_decode($json, true);
         if (!is_array($playlist)) {
