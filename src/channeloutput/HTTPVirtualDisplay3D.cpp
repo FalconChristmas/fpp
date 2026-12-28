@@ -308,6 +308,8 @@ void HTTPVirtualDisplay3DOutput::ConnectionThread(void) {
 
             std::unique_lock<std::mutex> lock(m_connListLock);
             m_connList.push_back(client);
+            // A page that reconnects still shows the last picture it got.
+            m_viewersLit = true;
 
             write(client, sseResp.c_str(), sseResp.length());
 

@@ -60,7 +60,7 @@ private:
                           Lit,
                           Black };
     SSEFrame m_sseFrame = SSEFrame::Ping;
-    bool m_viewersLit = true;
+    std::atomic<bool> m_viewersLit{ true };
 
     std::atomic<bool> m_running;
     std::atomic<bool> m_connListChanged;
