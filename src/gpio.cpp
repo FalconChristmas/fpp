@@ -725,8 +725,9 @@ void GPIOManager::GPIOState::doAction(int v) {
         pendingTime = 0;
         if (v == 0) {
             // The press is over all the same: cancel its pending hold.
+            // holdFired stays as it is: after a hold, a press that begins in
+            // the lockout and ends after it must not run the falling commands.
             holdStartTime = 0;
-            holdFired = false;
         }
         return;
     }
