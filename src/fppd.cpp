@@ -1633,6 +1633,46 @@ bool checkASan(int argc, char** argv) {
     return true;
 }
 
+static bool RestartResumesPlaylist() {
+    return (Player::INSTANCE.GetStatus() == FPP_STATUS_PLAYLIST_PLAYING) &&
+           (Player::INSTANCE.WasScheduled() || RestartShouldResumePlaylist());
+}
+
+// Whether the restarted fppd takes the show, and with it the remotes, up again.
+// They play through the restart then, and a stop would only make them go dark.
+// In doubt they are told to stop: a dark moment beats a song that plays on.
+// Called with the main loop over and the scheduler still there.
+static bool RemotesKeepShowAfterRestart(const char* argv0) {
+    if (!RestartResumesPlaylist()) {
+        return false;
+    }
+    // From the files, as the new fppd reads them: the restart may be for a
+    // change made just now, which this one had no main loop pass left to see.
+    LoadSettings(argv0, true);
+    if (getFPPmode() == REMOTE_MODE || !getSettingInt("MultiSyncEnabled")) {
+        return false;
+    }
+    const std::string name = Player::INSTANCE.GetPlaylistName();
+    struct stat attr;
+    if ((stat(FPP_DIR_PLAYLIST("/" + name + ".json").c_str(), &attr) == 0) &&
+        ((uint64_t)attr.st_mtime > Player::INSTANCE.GetFileTime())) {
+        // Edited while it plays: the same position may hold something else now.
+        return false;
+    }
+    // A scheduled playlist comes back only if the schedule starts it, and one
+    // started by hand only if the schedule has nothing else to start.  Asked for
+    // the seconds the restart may take too: the schedule moves on meanwhile.
+    scheduler->ReloadScheduleFile();
+    const std::time_t now = time(nullptr);
+    for (std::time_t when : { now, now + 10 }) {
+        std::string due = scheduler->GetPlaylistForStartAt(when);
+        if (due.empty() ? Player::INSTANCE.WasScheduled() : (due != name)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int main(int argc, char* argv[]) {
     auto ensureEnvDefault = [](const char* key, const char* value) {
         if (!getenv(key)) {
@@ -1876,6 +1916,14 @@ int main(int argc, char* argv[]) {
     multiSync->WriteRuntimeInfoFile();
 
     MainLoop();
+
+    // Ahead of the teardown below, which a stuck decoder or output can hold up.
+    // A stop signal ends a restart too, see the end of the teardown, and one that
+    // comes during the teardown is answered ahead of ShutdownSync().
+    if (!restartFPPD || fppdStopSignalled || !RemotesKeepShowAfterRestart(argv[0])) {
+        multiSync->StopRemotes();
+    }
+
     // DISABLED: Stats collected while fppd is shutting down
     // incomplete and cause problems with summary
     // PublishStatsForce("Shutdown"); // not background
@@ -1943,6 +1991,10 @@ int main(int argc, char* argv[]) {
     // bulk delete below doesn't free objects a plugin still references.
     PluginManager::INSTANCE.Cleanup();
     CommandManager::INSTANCE.Cleanup();
+    if (fppdStopSignalled) {
+        // Nothing is left to stop if it was done after the main loop.
+        MultiSync::INSTANCE.StopRemotes();
+    }
     MultiSync::INSTANCE.ShutdownSync();
     // After everything that adds a request: what is still in flight (a probe
     // of an output's host, say) holds a resolver thread nobody would join.
@@ -1997,8 +2049,7 @@ int main(int argc, char* argv[]) {
     std::string resumeRepeat;
     bool resumeUnscheduled = false;
     if (restartFPPD) {
-        if ((Player::INSTANCE.GetStatus() == FPP_STATUS_PLAYLIST_PLAYING) &&
-            (Player::INSTANCE.WasScheduled() || RestartShouldResumePlaylist())) {
+        if (RestartResumesPlaylist()) {
             resumePlaylist = Player::INSTANCE.GetPlaylistName();
             resumePosition = std::to_string(Player::INSTANCE.GetResumePosition());
             resumeRepeat = std::to_string(Player::INSTANCE.GetRepeat());
