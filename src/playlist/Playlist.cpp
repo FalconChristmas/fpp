@@ -639,12 +639,14 @@ int Playlist::Load(Json::Value& config) {
     // Given an end item, only the items up to it were loaded: stop at the last
     // entry.  Not at the item's own number, as a sub-playlist is one item but
     // several entries.  One random item is one entry, also of a sub-playlist.
-    // An end item past the end means all of it, and a Branch there is followed.
-    const int rows = m_leadInRows.size() + m_mainRows.size() + m_leadOutRows.size();
-    if ((m_loadEndPos < 0) || (m_loadEndPos >= rows))
-        m_stopAtPos = -1;
+    // An end item that loaded no entry (past the end, or an empty sub-playlist)
+    // is never played: the range just ends, and a Branch before it is followed.
+    if (randomSingle)
+        m_stopAtPos = 0;
+    else if ((m_loadEndPos >= 0) && (FileRowToPosition(m_loadEndPos) < curPos))
+        m_stopAtPos = curPos - 1;
     else
-        m_stopAtPos = randomSingle ? 0 : curPos - 1;
+        m_stopAtPos = -1;
 
     m_sectionPosition = 0;
     m_currentSection = nullptr;
