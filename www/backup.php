@@ -1422,6 +1422,25 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
 }
 
 /**
+ * Whether the file a restore would write is still the one that was backed up,
+ * and not UTF-8. The backup has U+FFFD for each of its letters that JSON can't
+ * hold, so writing that over it would only damage it.
+ *
+ * @param string $path The file on this player.
+ * @param array $lines Its lines, as the backup has them.
+ * @return bool
+ */
+function IsUnchangedNonUTF8File($path, $lines)
+{
+    $current = is_file($path) ? @file_get_contents($path) : false;
+    if ($current === false || preg_match('//u', $current) === 1) {
+        return false;
+    }
+    //Through JSON as the backup went, so that the letters are replaced the same way
+    return json_decode(json_encode(explode("\n", $current), JSON_INVALID_UTF8_SUBSTITUTE), true) === $lines;
+}
+
+/**
  * Process restore data that exists an array of multiple files (e.g channelOutputs is made yp of multiple files)
  *
  * @param $restore_area_key String The parent restore area e.g channelOutputs
@@ -1581,7 +1600,9 @@ function processRestoreDataArray($restore_area_key, $restore_area_sub_key, $rest
                                         $final_file_restore_data = prettyPrintJSON(json_encode($final_file_restore_data));
                                     }
                                     //Save out the file
-                                    if (file_put_contents($restore_location, $final_file_restore_data) === false) {
+                                    if ($restore_type == "dir" && IsUnchangedNonUTF8File($restore_location, $file_data)) {
+                                        $save_result = true;
+                                    } else if (file_put_contents($restore_location, $final_file_restore_data) === false) {
                                         $save_result = false;
                                         $write_failed = true;
                                     } else {
