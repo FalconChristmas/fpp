@@ -740,7 +740,8 @@ void Sequence::StartSequence(const std::string& filename, int frameNumber) {
     std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
     if ((frameNumber > 0) && (filename == m_endedSeqFilename) && (frameNumber >= m_endedSeqIgnoreFrom) &&
         (m_endedSeqIgnoreUntil == 0 || GetMonotonicTimeMS() < m_endedSeqIgnoreUntil)) {
-        // A sync packet for a sequence that already played to its end here
+        // A sync packet for a sequence that already played to its end here, or
+        // that the master stopped less than STALE_SYNC_WINDOW_MS ago
         // (see m_endedSeqFilename).  A start (frame 0) or an open replays it,
         // and so does a sync packet for a frame before the last two seconds
         // (see m_endedSeqIgnoreFrom).

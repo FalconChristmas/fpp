@@ -195,14 +195,16 @@ private:
 
     int m_blankBetweenSequences;
 
-    // A sequence that played to its end, until the next open.  Guarded by
+    // A sequence that played to its end, until the next open, or that the
+    // master stopped, until m_endedSeqIgnoreUntil.  Guarded by
     // m_sequenceLock.  A remote whose copy is shorter than the master's
     // finishes first, and every later sync packet for it used to reopen the
     // file at a frame past its end -- several reopens a second, each firing
     // SEQUENCE_STARTED/STOPPED, until the master stopped.
     std::string m_endedSeqFilename;
     // Sync packets for the ended sequence are ignored only from this frame
-    // on: the last two seconds of our copy, or past its end.  One asking for
+    // on: the last two seconds of our copy, or past its end; for a stopped
+    // one, from about a second before the stop.  One asking for
     // an earlier frame means we ended early (a stale sync packet from the
     // previous play-through of the same file jumped us to the end), and it
     // reopens the file there, as remotes did before m_endedSeqFilename.

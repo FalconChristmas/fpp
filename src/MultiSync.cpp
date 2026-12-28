@@ -120,7 +120,7 @@ static void QueueHTTPPing(std::deque<std::string>& queue, const std::string& add
 // again, from the main loop, at these times after the first.  A burst of loss (a
 // switch queue full of multicast data) is over in tens of milliseconds, random
 // loss needs several copies, and a link that went away takes seconds to come
-// back; twice the wait each time covers all three with few packets.
+// back; ever longer waits cover all three with few packets.
 static constexpr int STOP_REPEAT_MS[] = { 100, 500, 1000, 2000, 4000, 8000 };
 struct StopRepeat {
     std::string packet;
@@ -130,6 +130,8 @@ struct StopRepeat {
 // The stops still being repeated, by SYNC_FILE_SEQ and SYNC_FILE_MEDIA.  The
 // lock is held while an open, a start, a stop or a repeat is sent, so that no
 // repeat can follow a new open.  Taken ahead of m_socketLock and Timers' lock.
+// Callers may hold the playlist's, media's and sequence's locks: take none of
+// those under it.
 // Static, so MultiSync's layout is unchanged for plugins.
 static std::mutex s_stopRepeatLock;
 static std::vector<StopRepeat> s_stopRepeats[2];
