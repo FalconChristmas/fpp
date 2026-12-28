@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -413,7 +414,20 @@ std::unique_ptr<Command::Result> AdjustVolumeCommand::run(const std::vector<std:
 // from inside Stop(), where a preset running Play Media re-took this lock on
 // the same thread and a plain mutex deadlocked fppd.
 std::recursive_mutex runningMediaLock;
-std::map<std::string, MediaOutputBase*> runningCommandMedia;
+// The file each output was started for.  A list and not a map by name: a file
+// can be in it more than once, playing on two slots, or started again before
+// the main loop has removed the output it was stopped on.
+std::list<std::pair<std::string, MediaOutputBase*>> runningCommandMedia;
+
+static void RegisterRunningMedia(const std::string& file, MediaOutputBase* media) {
+    std::lock_guard<std::recursive_mutex> lock(runningMediaLock);
+    runningCommandMedia.emplace_back(file, media);
+}
+
+static void UnregisterRunningMedia(MediaOutputBase* media) {
+    std::lock_guard<std::recursive_mutex> lock(runningMediaLock);
+    runningCommandMedia.remove_if([media](const auto& item) { return item.second == media; });
+}
 
 // Called from Stopped(), which runs on a GStreamer streaming thread when the
 // media ends by itself, so everything happens on the main loop instead.  The
@@ -426,17 +440,11 @@ static void RemoveRunningMedia(const std::string& filename, MediaOutputBase* sel
     std::string fn = filename;
 
     Timers::INSTANCE.addTimer("RemoveRunningMedia-" + std::to_string(i), GetTimeMS() + 1, [dt, fn]() {
-        // Unregister first: the preset below can start the same file again,
-        // and it should get the name back rather than a "_" suffix.  This
-        // object stays alive until the delete at the end, so a preset that
-        // reaches it through its stream slot still finds a valid output.
-        runningMediaLock.lock();
-        auto it = runningCommandMedia.find(fn);
-        if (it != runningCommandMedia.end() && it->second == dt) {
-            runningCommandMedia.erase(it);
-            LogDebug(VB_COMMAND, "Removed cached PlayData for file: \"%s\"\n", fn.c_str());
-        }
-        runningMediaLock.unlock();
+        // Unregister first, but this object stays alive until the delete at
+        // the end, so a preset that reaches it through its stream slot still
+        // finds a valid output.
+        UnregisterRunningMedia(dt);
+        LogDebug(VB_COMMAND, "Removed cached PlayData for file: \"%s\"\n", fn.c_str());
 
         if (CommandManager::INSTANCE.HasPreset("MEDIA_STOPPED")) {
             std::map<std::string, std::string> keywords;
@@ -445,17 +453,6 @@ static void RemoveRunningMedia(const std::string& filename, MediaOutputBase* sel
         }
         delete dt;
     });
-}
-
-static std::string RegisterRunningMedia(const std::string& file, MediaOutputBase* media) {
-    std::string filename = file;
-    runningMediaLock.lock();
-    while (runningCommandMedia.find(filename) != runningCommandMedia.end()) {
-        filename += "_";
-    }
-    runningCommandMedia[filename] = media;
-    runningMediaLock.unlock();
-    return filename;
 }
 
 #ifdef HAS_GSTREAMER
@@ -501,7 +498,7 @@ GStreamerPlayData::GStreamerPlayData(const std::string& file, int l, int vol, in
     // running sequence (a companion keeps in step through the slot manager's
     // sync instead).
     SetDrivesShowClock(false);
-    filename = RegisterRunningMedia(file, this);
+    RegisterRunningMedia(file, this);
 }
 
 GStreamerPlayData::~GStreamerPlayData() {
@@ -548,8 +545,8 @@ void GStreamerPlayData::Stopped() {
     RemoveRunningMedia(filename, this);
 }
 
-// Stop the command-started media playing on `slot`. Returns the name it is
-// registered under, or "" if there was none.
+// Stop the command-started media playing on `slot`. Returns its file, or "" if
+// there was none.
 //
 // This is the only safe way to stop command media by slot. The slot manager
 // hands out a raw pointer with nothing keeping it alive, and a stopped
@@ -560,7 +557,7 @@ void GStreamerPlayData::Stopped() {
 // before freeing the object, so it stays alive for the whole call, and
 // concurrent requests take turns.
 //
-// Entries already stopped stay in the map until that delete runs; skip them, or
+// Entries already stopped stay in the list until that delete runs; skip them, or
 // a dead entry is "stopped" and the live stream on the slot keeps playing.
 static std::string StopCommandMediaInSlot(int slot) {
     std::lock_guard<std::recursive_mutex> lock(runningMediaLock);
@@ -673,21 +670,14 @@ std::unique_ptr<Command::Result> PlayMediaCommand::run(const std::vector<std::st
         // GStreamerOutput::Start() returns before the GStreamer bus
         // watch/state-change thread is ever installed, so Stopped() (and
         // thus RemoveRunningMedia()) will never be called. Without this,
-        // the object -- and its map entry -- leaks forever. Deregister
+        // the object -- and its list entry -- leaks forever. Deregister
         // directly and delete. Start() can fail with a pipeline already
         // built (gst_parse_launch() returns one alongside a recoverable
         // error), which the destructor's Close() stops; the destructor
         // keeps that stop from scheduling a deferred delete of its own.
         LogErr(VB_COMMAND, "Play Media: could not start media %s\n", args[0].c_str());
         WarningHolder::AddWarningTimeout(60, 30, "Could not start media " + args[0]);
-        runningMediaLock.lock();
-        for (auto it = runningCommandMedia.begin(); it != runningCommandMedia.end(); ++it) {
-            if (it->second == out) {
-                runningCommandMedia.erase(it);
-                break;
-            }
-        }
-        runningMediaLock.unlock();
+        UnregisterRunningMedia(out);
         delete out;
         return std::make_unique<Command::ErrorResult>("Could not start media " + args[0]);
     }
@@ -720,22 +710,24 @@ std::unique_ptr<Command::Result> StopMediaCommand::run(const std::vector<std::st
     if (args.size() == 0) {
         return std::make_unique<Command::Result>("Invalid Number of Arguments");
     }
-    std::string rc = "Media Not Running";
-    runningMediaLock.lock();
-    MediaOutputBase* media_ptr = nullptr;
-    try {
-        media_ptr = runningCommandMedia.at(args[0]);
-    } catch (const std::out_of_range& oor) {
+    // Every play of the file: it can be on more than one slot.  Outputs
+    // already stopped stay registered until the main loop deletes them.
+    bool stopped = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(runningMediaLock);
+        for (const auto& item : runningCommandMedia) {
+            GStreamerPlayData* gpd = item.first == args[0] ? dynamic_cast<GStreamerPlayData*>(item.second) : nullptr;
+            if (gpd && !gpd->m_stoppedOnce.load()) {
+                gpd->Stop();
+                stopped = true;
+            }
+        }
+    }
+    if (!stopped) {
         LogInfo(VB_COMMAND, "Media: \"%s\" is not running so can't stop via command\n", args[0].c_str());
-        media_ptr = nullptr;
+        return std::make_unique<Command::Result>("Media Not Running");
     }
-    if (media_ptr) {
-        media_ptr->Stop();
-        rc = "Stopped";
-    }
-    runningMediaLock.unlock();
-
-    return std::make_unique<Command::Result>(rc);
+    return std::make_unique<Command::Result>("Stopped");
 }
 
 StopAllMediaCommand::StopAllMediaCommand() :
