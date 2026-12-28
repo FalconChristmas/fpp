@@ -850,6 +850,11 @@ function WriteSettingToFile($settingName, $new_setting_value, $plugin = "")
         $filename = $settings['configDirectory'] . "/plugin." . $plugin;
     }
 
+    // A boolean (from a plugin's PHP) is stored like a checkbox; as text, false
+    // would be empty.
+    if (is_bool($new_setting_value)) {
+        $new_setting_value = $new_setting_value ? "1" : "0";
+    }
     // A trailing line break (e.g. from command output) is dropped by the reader
     // anyway; anything else invalid is refused (see IsValidSettingValue()).
     if (is_string($new_setting_value)) {
@@ -870,7 +875,9 @@ function WriteSettingToFile($settingName, $new_setting_value, $plugin = "")
     }
     flock($fd, LOCK_EX);
     $tmpSettings = custom_parse_ini_file($filename);
-    if (!isset($tmpSettings[$settingName]) || $tmpSettings[$settingName] != $new_setting_value) {
+    // Compared as text: to != two strings that are the same number ("0123456"
+    // and "123456", "1e3" and "1000") are equal, and the new one was not saved.
+    if (!isset($tmpSettings[$settingName]) || $tmpSettings[$settingName] !== (string) $new_setting_value) {
         $tmpSettings[$settingName] = $new_setting_value;
         $RevisedSettingsStr = "";
         foreach ($tmpSettings as $key => $value) {
