@@ -2573,12 +2573,20 @@ public:
         return manager->getModelLocked(name);
     }
     // The names in a Model argument: a list, or one model with a comma in its
-    // own name.
+    // own name.  The list first: it stays one when there is a model named like
+    // the whole of it, and one of loaded models needs no look at the xLights
+    // submodels, whose file is not read before something uses one.
     std::vector<std::string> modelNames(const std::string& arg) {
-        if (arg.find(',') != std::string::npos && getModelLocked(arg)) {
-            return { arg };
+        std::vector<std::string> names = split(arg, ',');
+        for (auto& n : names) {
+            if (n != arg && !getModelLocked(n)) {
+                if (getModelLocked(arg)) {
+                    return { arg };
+                }
+                break;
+            }
         }
-        return split(arg, ',');
+        return names;
     }
 
     PixelOverlayManager* manager;
