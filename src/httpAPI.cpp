@@ -1425,7 +1425,11 @@ PlayerResource::~PlayerResource() {
  */
 
 /**
- * Get the configuration of the running playlist.
+ * Get the configuration of the running playlist: its items as loaded, with the
+ * items of sub-playlists in their place, in the order they play in. Each has
+ * the numbers that `Start Playlist At Item` starts it with: `item`, its item
+ * of the playlist, and `subItem`, which entry of that item it is (1, or more
+ * in a sub-playlist).
  *
  * @route GET /api/fppd/playlist/config
  * @response 200 Playlist configuration.

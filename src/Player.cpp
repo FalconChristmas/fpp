@@ -261,6 +261,12 @@ void Player::Init() {
 int Player::StartPlaylist(const std::string& name, const int repeat,
                           const int startPosition, const int endPosition, const int manualPriority,
                           const bool allowScheduleOverride) {
+    return StartPlaylist(name, repeat, startPosition, endPosition, manualPriority, allowScheduleOverride, 0);
+}
+
+int Player::StartPlaylist(const std::string& name, const int repeat,
+                          const int startPosition, const int endPosition, const int manualPriority,
+                          const bool allowScheduleOverride, const int subItem) {
     {
         std::lock_guard<std::mutex> lk(m_stateLock);
         if ((GetStatus() == FPP_STATUS_IDLE) ||
@@ -283,7 +289,7 @@ int Player::StartPlaylist(const std::string& name, const int repeat,
              (repeat == -1 ? pl->GetRepeat() : repeat) ? "" : "non-",
              name.c_str());
 
-    return pl->Play(name, startPosition, repeat, -1, endPosition);
+    return pl->Play(name, startPosition, repeat, -1, endPosition, subItem);
 }
 
 int Player::StartScheduledPlaylist(const std::string& name, const int position,

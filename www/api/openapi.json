@@ -3186,7 +3186,7 @@
           "fppd"
         ],
         "summary": "fppd/playlist/config",
-        "description": "Get the configuration of the running playlist.",
+        "description": "Get the configuration of the running playlist: its items as loaded, with the items of sub-playlists in their place, in the order they play in. Each has the numbers that `Start Playlist At Item` starts it with: `item`, its item of the playlist, and `subItem`, which entry of that item it is (1, or more in a sub-playlist).",
         "responses": {
           "200": {
             "description": "Playlist configuration."
@@ -6691,7 +6691,7 @@
           "playlist"
         ],
         "summary": "Get a playlist",
-        "description": "Get the playlist named `{PlaylistName}` in FPP JSON format. If `?mergeSubs=1` is specified, sub-playlists are recursively merged into the parent sections.",
+        "description": "Get the playlist named `{PlaylistName}` in FPP JSON format. If `?mergeSubs=1` is specified, sub-playlists are recursively merged into the parent sections, and each entry has the numbers that `Start Playlist At Item` starts it with: `item`, its item of the playlist, and `subItem`, which entry of that item it is (1, or more in a sub-playlist).",
         "parameters": [
           {
             "name": "mergeSubs",
@@ -6700,7 +6700,7 @@
             "schema": {
               "type": "integer"
             },
-            "description": "Merge sub-playlsits recursively"
+            "description": "Merge sub-playlists recursively"
           }
         ],
         "responses": {

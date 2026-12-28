@@ -222,6 +222,7 @@ static int s_pendingStartPosition = 0;
 static int s_pendingStartRepeat = 0;
 static int s_pendingStartScheduleEntry = 0;
 static int s_pendingStartEndPosition = 0;
+static int s_pendingStartSubItem = 0;
 
 // Set while a PLAYLIST_STOPPED preset runs for an inserted playlist that has
 // handed the player back to the playlist it interrupted.  That playlist has
@@ -292,7 +293,7 @@ public:
             }
             // Replay a deferred re-entrant start, if one was recorded.
             std::string nm;
-            int pos, rep, sched, endPos;
+            int pos, rep, sched, endPos, subItem;
             {
                 std::lock_guard<std::mutex> l(s_pendingStartMutex);
                 if (s_pendingStartFilename.empty())
@@ -303,12 +304,13 @@ public:
                 rep = s_pendingStartRepeat;
                 sched = s_pendingStartScheduleEntry;
                 endPos = s_pendingStartEndPosition;
+                subItem = s_pendingStartSubItem;
             }
             std::shared_ptr<Playlist> cur = Player::INSTANCE.PlaylistSnapshot();
             if (cur) {
                 // Runs at depth 0 → executes inline; its notifications land
                 // back on this queue and the loop continues.
-                cur->Play(nm, pos, rep, sched, endPos);
+                cur->Play(nm, pos, rep, sched, endPos, subItem);
             }
         }
         tl_drainingNotifications = false;
@@ -407,11 +409,11 @@ const char* Playlist::PlaylistStatusToString(PlaylistStatus status) {
  *
  */
 int Playlist::LoadJSONIntoPlaylist(std::vector<PlaylistEntryBase*>& playlistPart, const Json::Value& entries, int startPos, int& maxEntries) {
-    return LoadSection(playlistPart, entries, startPos, maxEntries, nullptr);
+    return LoadSection(playlistPart, entries, startPos, maxEntries, nullptr, nullptr);
 }
 
 int Playlist::LoadSection(std::vector<PlaylistEntryBase*>& playlistPart, const Json::Value& entries, int startPos,
-                          int& maxEntries, std::vector<int>* rowStart) {
+                          int& maxEntries, std::vector<int>* rowStart, ItemNumbers* numbers) {
     PlaylistEntryBase* plEntry = NULL;
 
     if (rowStart)
@@ -421,6 +423,10 @@ int Playlist::LoadSection(std::vector<PlaylistEntryBase*>& playlistPart, const J
     for (; (c < entries.size()) && (maxEntries > 0); c++) {
         if (rowStart)
             (*rowStart)[c] = playlistPart.size();
+        if (rowStart && numbers) {
+            numbers->item++;
+            numbers->subItem = 0;
+        }
         // Long-term handle sub-playlists on-demand instead of at load time
         if (entries[c]["type"].asString() == "playlist") {
             m_subPlaylistDepth++;
@@ -431,13 +437,13 @@ int Playlist::LoadSection(std::vector<PlaylistEntryBase*>& playlistPart, const J
                 int tmpMax = 999999;
 
                 if (subPlaylist.isMember("leadIn"))
-                    LoadJSONIntoPlaylist(playlistPart, subPlaylist["leadIn"], 0, tmpMax);
+                    LoadSection(playlistPart, subPlaylist["leadIn"], 0, tmpMax, nullptr, numbers);
 
                 if (subPlaylist.isMember("mainPlaylist"))
-                    LoadJSONIntoPlaylist(playlistPart, subPlaylist["mainPlaylist"], 0, tmpMax);
+                    LoadSection(playlistPart, subPlaylist["mainPlaylist"], 0, tmpMax, nullptr, numbers);
 
                 if (subPlaylist.isMember("leadOut"))
-                    LoadJSONIntoPlaylist(playlistPart, subPlaylist["leadOut"], 0, tmpMax);
+                    LoadSection(playlistPart, subPlaylist["leadOut"], 0, tmpMax, nullptr, numbers);
             } else {
                 LogErr(VB_PLAYLIST, "Error, recursive playlist.  Sub-playlist depth exceeded 5 trying to include '%s'\n", entries[c]["name"].asString().c_str());
                 WarningHolder::AddWarningTimeout(60, 24, "Recursive playlist: sub-playlist depth exceeded trying to include '" + entries[c]["name"].asString() + "'");
@@ -445,9 +451,14 @@ int Playlist::LoadSection(std::vector<PlaylistEntryBase*>& playlistPart, const J
 
             m_subPlaylistDepth--;
         } else {
+            // Also counted if it fails to load: the status page lists it.
+            if (numbers)
+                numbers->subItem++;
             plEntry = LoadPlaylistEntry(entries[c]);
             if (plEntry) {
                 playlistPart.push_back(plEntry);
+                if (numbers)
+                    numbers->loaded.emplace_back(numbers->item, numbers->subItem);
             }
         }
         // An end position counts rows of the file: a sub-playlist row used not
@@ -486,6 +497,7 @@ int Playlist::Load(Json::Value& config) {
     std::vector<PlaylistEntryBase*> leadIn;
     std::vector<PlaylistEntryBase*> mainPlaylist;
     std::vector<PlaylistEntryBase*> leadOut;
+    ItemNumbers numbers;
     std::vector<int> leadInRows;
     std::vector<int> mainRows;
     std::vector<int> leadOutRows;
@@ -532,9 +544,10 @@ int Playlist::Load(Json::Value& config) {
             else
                 startPos = 0;
 
+            numbers.item = startPos;
             leadInRows.assign(leadInCfg.size(), -1);
             if (startPos < leadInCfg.size())
-                LoadSection(leadIn, leadInCfg, startPos, maxEntries, &leadInRows);
+                LoadSection(leadIn, leadInCfg, startPos, maxEntries, &leadInRows, &numbers);
 
             origEntryCount += leadInCfg.size();
         }
@@ -556,9 +569,10 @@ int Playlist::Load(Json::Value& config) {
                 startPos = 0;
             }
 
+            numbers.item = (config.isMember("leadIn") ? (int)config["leadIn"].size() : 0) + startPos;
             mainRows.assign(playlist.size(), -1);
             if (startPos < playlist.size()) {
-                LoadSection(mainPlaylist, playlist, startPos, maxEntries, &mainRows);
+                LoadSection(mainPlaylist, playlist, startPos, maxEntries, &mainRows, &numbers);
             }
 
             origEntryCount += playlist.size();
@@ -573,9 +587,10 @@ int Playlist::Load(Json::Value& config) {
             else
                 startPos = 0;
 
+            numbers.item = origEntryCount + startPos;
             leadOutRows.assign(leadOutCfg.size(), -1);
             if (startPos < leadOutCfg.size())
-                LoadSection(leadOut, leadOutCfg, startPos, maxEntries, &leadOutRows);
+                LoadSection(leadOut, leadOutCfg, startPos, maxEntries, &leadOutRows, &numbers);
         }
 
         // Sections skipped above still count their rows.
@@ -620,6 +635,7 @@ int Playlist::Load(Json::Value& config) {
     m_leadInRows.swap(leadInRows);
     m_mainRows.swap(mainRows);
     m_leadOutRows.swap(leadOutRows);
+    m_itemNumbers.swap(numbers.loaded);
 
     // set the positions prior to any randomizations
     int curPos = 0;
@@ -2396,6 +2412,7 @@ int Playlist::Cleanup(void) {
     m_leadInRows.clear();
     m_mainRows.clear();
     m_leadOutRows.clear();
+    m_itemNumbers.clear();
     m_nextShuffle.clear();
     m_preparedAfter = nullptr;
 
@@ -2486,6 +2503,10 @@ void Playlist::InsertPlaylistImmediate(const std::string& filename, const int po
 }
 
 int Playlist::Play(const std::string& filename, const int position, const int repeat, const int scheduleEntry, const int endPosition) {
+    return Play(filename, position, repeat, scheduleEntry, endPosition, 0);
+}
+
+int Playlist::Play(const std::string& filename, const int position, const int repeat, const int scheduleEntry, const int endPosition, const int subItem) {
     if (filename.empty())
         return 0;
 
@@ -2508,6 +2529,7 @@ int Playlist::Play(const std::string& filename, const int position, const int re
         s_pendingStartRepeat = repeat;
         s_pendingStartScheduleEntry = scheduleEntry;
         s_pendingStartEndPosition = endPosition;
+        s_pendingStartSubItem = subItem;
         return 1;
     }
     std::unique_lock<std::recursive_mutex> lck(m_playlistMutex);
@@ -2515,17 +2537,17 @@ int Playlist::Play(const std::string& filename, const int position, const int re
         // An idle, condemned level would otherwise load and start the new
         // playlist itself, where nothing processes it.
         lck.unlock();
-        return cur->Play(filename, position, repeat, scheduleEntry, endPosition);
+        return cur->Play(filename, position, repeat, scheduleEntry, endPosition, subItem);
     }
-    return PlayImpl(filename, position, repeat, scheduleEntry, endPosition);
+    return PlayImpl(filename, position, repeat, scheduleEntry, endPosition, subItem);
 }
 
 // The body of Play().  Called only from Play() (guarded, non-re-entrant) and
 // from SwitchToInsertedPlaylist(), which must start the inserted child
 // playlist inline as part of the parent's own transition.
-int Playlist::PlayImpl(const std::string& filename, const int position, const int repeat, const int scheduleEntry, const int endPosition) {
-    LogDebug(VB_PLAYLIST, "Playlist::Play('%s', %d, %d, %d, %d)\n",
-             filename.c_str(), position, repeat, scheduleEntry, endPosition);
+int Playlist::PlayImpl(const std::string& filename, const int position, const int repeat, const int scheduleEntry, const int endPosition, const int subItem) {
+    LogDebug(VB_PLAYLIST, "Playlist::Play('%s', %d, %d, %d, %d, %d)\n",
+             filename.c_str(), position, repeat, scheduleEntry, endPosition, subItem);
 
     // From before the stop below until the new playlist has started, and no
     // longer: the deferred presets and plugin callbacks run after this.
@@ -2550,7 +2572,7 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
         // is starting is idle and never gets here.
         if (std::shared_ptr<Playlist> cur = CurrentIfNotThis()) {
             lck.unlock();
-            return cur->PlayImpl(filename, position, repeat, scheduleEntry, endPosition);
+            return cur->PlayImpl(filename, position, repeat, scheduleEntry, endPosition, subItem);
         }
         std::string fullfilename = FPP_DIR_PLAYLIST("/" + filename + ".json");
 
@@ -2569,7 +2591,7 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
             m_sectionPosition = 0;
             // position is a row of the playlist file; the loaded copy counts
             // a sub-playlist row's entries separately.
-            int p = FileRowToPosition(position);
+            int p = FileRowToPosition(position, subItem);
             int mainPos = p - (int)m_leadIn.size();
             if ((m_random > 0) && (mainPos >= 0) && (mainPos < (int)m_mainPlaylist.size())) {
                 // The row maps to where the entry was loaded, and the main
@@ -2607,7 +2629,7 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
                 // under our lock: `this` is done with, and holding it while
                 // the next level locks itself would order the two locks.
                 lck.unlock();
-                return cur->PlayImpl(filename, position, repeat, scheduleEntry, endPosition);
+                return cur->PlayImpl(filename, position, repeat, scheduleEntry, endPosition, subItem);
             }
         }
     }
@@ -2629,9 +2651,12 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
     // in.  Trimming those left the status page, and every later reload of the
     // file, showing only the entries from the start point on: a show resumed
     // after a restart came back with part of its playlist missing.
-    int startRow = -1;
-    if ((tmpStartPos > 0) && (tmpEndPos < 0)) {
-        startRow = tmpStartPos;
+    // Starting at the first item is a normal start, unless its entry is given
+    // too (subItem): a shuffled playlist then plays that one first.
+    // startRow counts from 1, 0 is a normal start.
+    int startRow = 0;
+    if ((tmpStartPos > ((subItem > 0) ? -1 : 0)) && (tmpEndPos < 0)) {
+        startRow = tmpStartPos + 1;
         tmpStartPos = -1;
     }
 
@@ -2648,7 +2673,7 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
     int p = tmpStartPos;
     if (startRow > 0) {
         // A row past the end maps to the end, which Start() wraps to the start.
-        p = FileRowToPosition(startRow);
+        p = FileRowToPosition(startRow - 1, subItem);
     }
 
     if (p == -2) {
@@ -2865,8 +2890,12 @@ int Playlist::SectionPositionToRow(const std::vector<int>& rows, int pos) {
 }
 
 // File row counted across the whole playlist (lead-in, then main, then
-// lead-out) to an overall loaded position.
-int Playlist::FileRowToPosition(int row) {
+// lead-out) to an overall loaded position.  With a subItem, to that entry of
+// the row's sub-playlist; one that wasn't loaded maps to the next that was.
+int Playlist::FileRowToPosition(int row, int subItem) {
+    if (subItem > 1) {
+        return std::lower_bound(m_itemNumbers.begin(), m_itemNumbers.end(), std::make_pair(row + 1, subItem)) - m_itemNumbers.begin();
+    }
     int li = m_leadInRows.empty() ? (int)m_leadIn.size() : (int)m_leadInRows.size();
     int mi = m_mainRows.empty() ? (int)m_mainPlaylist.size() : (int)m_mainRows.size();
     if (row < li)
@@ -3677,6 +3706,17 @@ std::string Playlist::GetConfigStr(void) {
     return SaveJsonToString(GetConfig());
 }
 
+// An entry's config with the numbers that start it (Start Playlist At Item):
+// its place in the list is another one after a sub-playlist or a shuffle.
+Json::Value Playlist::GetEntryConfig(PlaylistEntryBase* entry) {
+    Json::Value result = entry->GetConfig();
+    // One for each loaded entry: Load() and Cleanup() change both together.
+    const auto& numbers = m_itemNumbers.at(entry->GetPositionInPlaylist());
+    result["item"] = numbers.first;
+    result["subItem"] = numbers.second;
+    return result;
+}
+
 /*
  *
  */
@@ -3689,7 +3729,7 @@ Json::Value Playlist::GetConfig(void) {
         result["leadIn"] = Json::Value(Json::arrayValue);
         Json::Value& jsonArray = result["leadIn"];
         for (int c = 0; c < m_leadIn.size(); c++) {
-            jsonArray.append(m_leadIn[c]->GetConfig());
+            jsonArray.append(GetEntryConfig(m_leadIn[c]));
         }
     }
 
@@ -3697,7 +3737,7 @@ Json::Value Playlist::GetConfig(void) {
         result["mainPlaylist"] = Json::Value(Json::arrayValue);
         Json::Value& jsonArray = result["mainPlaylist"];
         for (int c = 0; c < m_mainPlaylist.size(); c++) {
-            jsonArray.append(m_mainPlaylist[c]->GetConfig());
+            jsonArray.append(GetEntryConfig(m_mainPlaylist[c]));
         }
     }
 
@@ -3705,7 +3745,7 @@ Json::Value Playlist::GetConfig(void) {
         result["leadOut"] = Json::Value(Json::arrayValue);
         Json::Value& jsonArray = result["leadOut"];
         for (int c = 0; c < m_leadOut.size(); c++) {
-            jsonArray.append(m_leadOut[c]->GetConfig());
+            jsonArray.append(GetEntryConfig(m_leadOut[c]));
         }
     }
 

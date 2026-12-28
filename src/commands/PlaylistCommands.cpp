@@ -198,6 +198,13 @@ StartPlaylistAtCommand::StartPlaylistAtCommand() :
                        .setHelp("Checks to see if this exact item is already running and "
                                 "prevents it from running again."));
     args.push_back(CommandArg("scheduleProtected", "bool", "Protected from Schedule Override", true).setDefaultValue("false"));
+    args.push_back(CommandArg("subItem", "int", "Sub-Playlist Item Index", true)
+                       .setRange(0, 100)
+                       .setDefaultValue("0")
+                       .setHelp("If the item is a playlist, which of its items to start at. The items of "
+                                "playlists inside it are counted one by one, as the status page lists them. "
+                                "With 0, it starts at its first item. With 1 or more, a randomized playlist "
+                                "also starts with this item if it is item 1, and not with a random one."));
 }
 std::unique_ptr<Command::Result> StartPlaylistAtCommand::run(const std::vector<std::string>& args) {
     if (auto missing = MissingPlaylistName(args, name)) {
@@ -219,6 +226,10 @@ std::unique_ptr<Command::Result> StartPlaylistAtCommand::run(const std::vector<s
     }
     if (args.size() > 4) {
         scheduleProtected = args[4] == "true" || args[4] == "1";
+    }
+    int subItem = 0;
+    if (args.size() > 5) {
+        subItem = std::atoi(args[5].c_str());
     }
     if (!iNR || args[0] != Player::INSTANCE.GetPlaylistName()) {
         int scheduledRepeat = 0;
@@ -255,7 +266,7 @@ std::unique_ptr<Command::Result> StartPlaylistAtCommand::run(const std::vector<s
             }
             
             LogInfo(VB_COMMAND, "StartPlaylistAtCommand: Starting playlist '%s'\n", args[0].c_str());
-            Player::INSTANCE.StartPlaylist(args[0], r, idx - 1, -1, -1, !scheduleProtected);
+            Player::INSTANCE.StartPlaylist(args[0], r, idx - 1, -1, -1, !scheduleProtected, subItem);
         }
     }
     return std::make_unique<Command::Result>("Playlist Starting");
