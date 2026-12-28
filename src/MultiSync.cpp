@@ -5333,7 +5333,8 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
         // Each named host gets a packet of its own, sent straight to it: the
         // usual destinations need not include it (a player, or one added by
         // hand).  It names that host alone, so nothing else runs it, and a
-        // system named twice, by name and by address, is sent it once.
+        // system named twice, by name and by the address chosen for that name,
+        // is sent it once.
         for (auto& name : split(host, ',')) {
             TrimWhiteSpace(name);
             if (name.empty()) {
