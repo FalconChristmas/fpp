@@ -557,7 +557,7 @@ void GStreamerPlayData::Stopped() {
 // before freeing the object, so it stays alive for the whole call, and
 // concurrent requests take turns.
 //
-// Entries already stopped stay in the map until that delete runs; skip them, or
+// Entries already stopped stay in the list until that delete runs; skip them, or
 // a dead entry is "stopped" and the live stream on the slot keeps playing.
 static std::string StopCommandMediaInSlot(int slot) {
     std::lock_guard<std::recursive_mutex> lock(runningMediaLock);
@@ -670,7 +670,7 @@ std::unique_ptr<Command::Result> PlayMediaCommand::run(const std::vector<std::st
         // GStreamerOutput::Start() returns before the GStreamer bus
         // watch/state-change thread is ever installed, so Stopped() (and
         // thus RemoveRunningMedia()) will never be called. Without this,
-        // the object -- and its map entry -- leaks forever. Deregister
+        // the object -- and its list entry -- leaks forever. Deregister
         // directly and delete. Start() can fail with a pipeline already
         // built (gst_parse_launch() returns one alongside a recoverable
         // error), which the destructor's Close() stops; the destructor
