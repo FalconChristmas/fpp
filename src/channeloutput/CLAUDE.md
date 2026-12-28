@@ -92,10 +92,13 @@ Some simple effects skip the overlay buffer and write `channelData` directly via
 Phase 1: Flush externally-dirtied overlay buffers
          for each active model: if overlayBufferIsDirty() -> flushOverlayBuffer()
 
-Phase 2: Apply sub-models (type "Sub") to m_seqData
+Phase 2: Draw sub-models (type "Sub") into the channelData of their parents
          sub-models have X/Y offset within a parent
+         only those that changed, or that something new below may cover;
+         which ones, and in which order, is settled before the first is drawn
+         (xLights submodels and groups write straight to m_seqData instead)
 
-Phase 3: Apply non-sub models to m_seqData
+Phase 3: Apply non-sub models, with the sub-models drawn into them, to m_seqData
          copy channelData -> m_seqData based on overlay state:
            Enabled(1)=opaque, Transparent(2)=non-zero only,
            TransparentRGB(3)=all-RGB-non-zero only

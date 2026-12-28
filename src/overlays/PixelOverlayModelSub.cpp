@@ -335,20 +335,6 @@ uint32_t PixelOverlayModelSub::outputChannelForData(uint32_t dataOffset) const {
     return outputMap[slot];
 }
 
-uint64_t PixelOverlayModelSub::drawOrder() {
-    return gridMode || needRefresh() ? UINT64_MAX : lastDrawn;
-}
-bool PixelOverlayModelSub::parentHasChanged() {
-    const bool again = drawAgain;
-    drawAgain = false;
-    std::lock_guard<std::mutex> l(parentLock);
-    return again || (parent && parent->needRefresh());
-}
-void PixelOverlayModelSub::parentDrawn(const PixelOverlayModel* p) {
-    std::lock_guard<std::mutex> l(parentLock);
-    drawAgain |= parent == p;
-}
-
 void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
     if (PixelOverlayModel::overlayBufferIsDirty())
         flushOverlayBuffer();
@@ -358,51 +344,63 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
         return;
     }
     std::lock_guard<std::mutex> use(useLock);
-    if (PixelOverlayModel* p = draw(parentHasChanged())) {
-        p->setBufferIsDirty(true); // or it may not draw
-        p->doOverlay(channels);
-    }
+    PixelOverlayModel* p = drawsInto();
+    if (!p)
+        return;
+    const bool parentIsNew = p->needRefresh();
+    if (!dirtyBuffer && !parentIsNew)
+        return;
+    const PixelOverlayState st = getState();
+    dirtyBuffer = false;
+    draw(p, st);
+    p->setBufferIsDirty(true); // or it may not draw
+    p->doOverlay(channels);
 }
-PixelOverlayModel* PixelOverlayModelSub::drawIntoParent(uint8_t* channels, bool parentChanged) {
+
+bool PixelOverlayModelSub::drawIntoParent(PixelOverlayModel* p, bool wasDirty, bool active) {
     if (PixelOverlayModel::overlayBufferIsDirty())
         flushOverlayBuffer();
 
-    if (gridMode) {
-        doGridOverlay(channels);
-        return nullptr;
-    }
     std::lock_guard<std::mutex> use(useLock);
-    return draw(parentChanged);
+    if (drawsInto() != p)
+        return false; // it has let go of the parent meanwhile
+    // Before it is marked clean: setState() may go on once it is.
+    const PixelOverlayState st = getState();
+    if (active && !st.getState() && !hasChildren())
+        return false; // turned off meanwhile, and about to leave the active list
+    // Before the copy: what changes during it goes out with the next frame.
+    // One that was still clean when doOverlays() put the submodels in order
+    // stays dirty, so that it gets its place on top in the next frame.
+    if (wasDirty)
+        dirtyBuffer = false;
+    draw(p, st);
+    return true;
 }
 
-// The caller holds useLock.
-PixelOverlayModel* PixelOverlayModelSub::draw(bool parentChanged) {
+PixelOverlayModel* PixelOverlayModelSub::drawsInto() {
     // The parent already resolved, NOT foundParent(): this runs on the channel
     // output thread, where the lookup inverts the locks (see foundParent()),
     // and retrying every frame would spam the log. None means it does not
     // exist (yet); setState() or the VirtualMatrix reports that once.
-    PixelOverlayModel* p;
-    {
-        std::lock_guard<std::mutex> l(parentLock);
-        p = parent;
-    }
-    if (!p)
+    std::lock_guard<std::mutex> l(parentLock);
+    if (!parent)
         return nullptr;
     // A submodel that no longer fits its parent (the parent's geometry changed
     // after the submodel was saved) can't be drawn: setChildState() warned
     // about it once.  Asking the parent anyway logged "region is out of
     // bounds" on every frame an effect touched it.
     if (xOffset < 0 || yOffset < 0 ||
-        (int64_t)xOffset + width > p->getWidth() ||
-        (int64_t)yOffset + height > p->getHeight()) {
+        (int64_t)xOffset + width > parent->getWidth() ||
+        (int64_t)yOffset + height > parent->getHeight()) {
         dirtyBuffer = false;
         return nullptr;
     }
+    return parent;
+}
 
-    if (!dirtyBuffer && !parentChanged)
-        return nullptr;
-    dirtyBuffer = false; // before the copy, as PixelOverlayModel::doOverlay()
-    lastDrawn = ++draws;
+// The caller holds useLock.
+void PixelOverlayModelSub::draw(PixelOverlayModel* p, const PixelOverlayState& st) {
+    drawn = ++draws;
 
     // channelData is packed at this model's node width, but the parent reads
     // the region at its own bytes per pixel. A UI-made submodel is 3 channels
@@ -421,8 +419,7 @@ PixelOverlayModel* PixelOverlayModelSub::draw(bool parentChanged) {
         }
         data = repacked.data();
     }
-    p->drawRect(data, xOffset, yOffset, width, height, state);
-    return p;
+    p->drawRect(data, xOffset, yOffset, width, height, st);
 }
 
 // Scatter each populated grid cell's color from channelData (dense, indexed by

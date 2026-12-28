@@ -699,6 +699,158 @@ void PixelOverlayManager::modelStateChanged(PixelOverlayModel* m, const PixelOve
     }
 }
 
+// For doOverlays(), which holds activeModelsLock.
+//
+// The sub-models come first.  Which ones is settled before the first one is
+// drawn, as drawing changes what the others would find:
+// - One with something new, its own or from a submodel of its own, is drawn on
+//   top of the others.  Several are drawn in the order they were enabled.
+// - If its parent has something new, that may cover all submodels there, so all
+//   are drawn again.
+// - One with a submodel that is drawn again covers those that were drawn after
+//   it, so they are drawn again too.
+// The ones drawn again come before the new ones, in the order they were last
+// drawn, so where submodels overlap the same one stays on top.
+static void drawActiveModels(const std::list<PixelOverlayModel*>& activeModels, uint8_t* channels) {
+    struct Parent {
+        PixelOverlayModel* model;
+        uint64_t redraw; // its submodels last drawn at this number or later
+        int sub = -1; // where it is in subs, if it is a submodel itself
+        bool drawnInto = false;
+    };
+    struct Sub {
+        PixelOverlayModelSub* model;
+        bool active;
+        bool dirty; // it has something new of its own
+        bool hasNew;
+        int parent = -1; // the model it draws into, in parents
+        int self = -1;   // where it is in parents, if it has submodels
+        int depth = 0;   // how many submodels there are below it
+    };
+    constexpr uint64_t NONE = UINT64_MAX;
+    // Kept to save the allocations; all under activeModelsLock.
+    static std::vector<Parent> parents;
+    static std::vector<Sub> subs;
+    static std::vector<int> toDraw;
+    // Models change on other threads too.  A change that comes after the
+    // submodels were drawn covers them, and nothing tells it from one before.
+    // So the submodels of a model that was dirty when it was drawn are drawn
+    // once more in the next frame.  (These are compared only: a model may be
+    // gone by then.)
+    static std::vector<const PixelOverlayModel*> drawnDirty;
+    static std::vector<const PixelOverlayModel*> drawnDirtyBefore;
+    parents.clear();
+    subs.clear();
+    toDraw.clear();
+    drawnDirtyBefore.swap(drawnDirty);
+    drawnDirty.clear();
+    auto addSub = [](PixelOverlayModel* m, bool active) {
+        const bool dirty = m->needRefresh();
+        subs.push_back({ static_cast<PixelOverlayModelSub*>(m), active, dirty, dirty });
+    };
+    for (auto m : activeModels) {
+        if (m->getType() == "Sub") {
+            addSub(m, true);
+        }
+    }
+    for (int i = 0; i < (int)subs.size(); i++) { // it grows
+        PixelOverlayModel* m = subs[i].model->isGridMode() ? nullptr : subs[i].model->drawsInto();
+        if (!m) {
+            continue;
+        }
+        auto it = std::find_if(parents.begin(), parents.end(), [m](const Parent& p) { return p.model == m; });
+        subs[i].parent = it - parents.begin();
+        if (it != parents.end()) {
+            continue;
+        }
+        const bool before = std::find(drawnDirtyBefore.begin(), drawnDirtyBefore.end(), m) != drawnDirtyBefore.end();
+        parents.push_back({ m, before || m->needRefresh() ? 0 : NONE });
+        if (m->getType() == "Sub") {
+            // One that was added after its submodel was enabled does not know of
+            // it, and may not be active.
+            auto s = std::find_if(subs.begin(), subs.end(), [m](const Sub& o) { return o.model == m; });
+            const int at = s - subs.begin();
+            if (s == subs.end()) {
+                addSub(m, false);
+            }
+            parents.back().sub = at;
+            subs[at].self = parents.size() - 1;
+        }
+    }
+    int depths = 0;
+    for (auto& s : subs) {
+        for (int p = s.parent; p >= 0 && parents[p].sub >= 0; p = subs[parents[p].sub].parent) {
+            s.depth++;
+        }
+        depths = std::max(depths, s.depth);
+    }
+    for (int depth = depths; depths && depth >= 0; depth--) { // the topmost ones first
+        for (auto& s : subs) {
+            if (s.depth != depth || s.parent < 0) {
+                continue;
+            }
+            Parent& p = parents[s.parent];
+            if (s.hasNew) {
+                if (p.sub >= 0) {
+                    subs[p.sub].hasNew = true;
+                }
+            } else if (s.self >= 0 && parents[s.self].redraw != NONE) {
+                p.redraw = std::min(p.redraw, s.model->lastDrawn());
+            }
+        }
+    }
+    for (int i = 0; i < (int)subs.size(); i++) {
+        const Sub& s = subs[i];
+        if (s.model->isGridMode() || (s.parent >= 0 && (s.hasNew || s.model->lastDrawn() >= parents[s.parent].redraw))) {
+            toDraw.push_back(i);
+        }
+    }
+    std::stable_sort(toDraw.begin(), toDraw.end(), [](int a, int b) {
+        auto order = [](const Sub& s) { return s.hasNew || s.model->isGridMode() ? UINT64_MAX : s.model->lastDrawn(); };
+        return subs[a].depth != subs[b].depth ? subs[a].depth > subs[b].depth : order(subs[a]) < order(subs[b]);
+    });
+    auto noteDirty = [](PixelOverlayModel* m) {
+        if (m->needRefresh()) {
+            drawnDirty.push_back(m);
+        }
+    };
+    for (int i : toDraw) {
+        const Sub& s = subs[i];
+        if (s.self >= 0) {
+            noteDirty(s.model);
+        }
+        if (s.model->isGridMode()) {
+            s.model->doOverlay(channels);
+        } else if (s.model->drawIntoParent(parents[s.parent].model, s.dirty, s.active)) {
+            parents[s.parent].drawnInto = true;
+        }
+    }
+    // Then do any non-subs, each once for all that was drawn into it.  One that
+    // is not active is drawn here too, see above.  (It is not freed meanwhile,
+    // that takes the lock.)
+    auto drawModel = [&](PixelOverlayModel* m) {
+        auto p = std::find_if(parents.begin(), parents.end(), [m](const Parent& o) { return o.model == m; });
+        if (p != parents.end()) {
+            noteDirty(m);
+            if (p->drawnInto) {
+                m->setBufferIsDirty(true); // or a framebuffer may not draw it
+                p->drawnInto = false;
+            }
+        }
+        m->doOverlay(channels);
+    };
+    for (auto m : activeModels) {
+        if (m->getType() != "Sub") {
+            drawModel(m);
+        }
+    }
+    for (auto& p : parents) {
+        if (p.sub < 0 && p.drawnInto) {
+            drawModel(p.model);
+        }
+    }
+}
+
 // Runs on the channel output thread, once per frame.
 //
 // LOCK ORDER: nothing reached from here may take modelsLock. This function
@@ -724,72 +876,8 @@ void PixelOverlayManager::doOverlays(uint8_t* channels) {
             m->flushOverlayBuffer();
         }
     }
-    // Second, do any sub-models, if they changed or their parent did.  Which ones
-    // is settled before the first one is drawn.  Those with
-    // something new come last, in the order they were enabled; the others before
-    // them in the order they were last drawn.  So where they overlap, what was
-    // drawn last stays on top.
-    struct SubToDraw {
-        uint64_t order;
-        PixelOverlayModelSub* sub;
-        bool parentChanged;
-    };
-    static std::vector<SubToDraw> subs; // under activeModelsLock, as `parents`
-    static std::vector<PixelOverlayModel*> parents;
-    subs.clear();
-    parents.clear();
-    for (auto m : activeModels) {
-        if (m->getType() == "Sub") {
-            PixelOverlayModelSub* sub = static_cast<PixelOverlayModelSub*>(m);
-            subs.push_back({ sub->drawOrder(), sub, sub->parentHasChanged() });
-        }
-    }
-    std::stable_sort(subs.begin(), subs.end(), [](const auto& a, const auto& b) { return a.order < b.order; });
-    // Models change on other threads too.  A change that comes after its
-    // submodels were looked at would cover them for good, as the model is
-    // clean once it is drawn.  So whenever one is drawn dirty, they are drawn
-    // again in the next frame.
-    auto tellSubs = [](PixelOverlayModel* m) {
-        if (m->needRefresh()) {
-            for (auto& s : subs) {
-                s.sub->parentDrawn(m);
-            }
-        }
-    };
-    for (auto& s : subs) {
-        PixelOverlayModel* p = s.sub;
-        bool draw = s.parentChanged;
-        while (p && p->getType() == "Sub") {
-            PixelOverlayModelSub* sub = static_cast<PixelOverlayModelSub*>(p);
-            if (sub->hasSubmodels()) {
-                tellSubs(sub);
-            }
-            p = sub->drawIntoParent(channels, draw);
-            draw = true;
-        }
-        if (p && std::find(parents.begin(), parents.end(), p) == parents.end()) {
-            parents.push_back(p);
-        }
-    }
-    // Then do any non-subs
-    for (auto m : activeModels) {
-        if (m->getType() != "Sub") {
-            tellSubs(m);
-            auto drawnInto = std::find(parents.begin(), parents.end(), m);
-            if (drawnInto != parents.end()) {
-                m->setBufferIsDirty(true); // or a framebuffer may not draw it
-                parents.erase(drawnInto);
-            }
-            m->doOverlay(channels);
-        }
-    }
-    // One that was added after its submodel was enabled does not know of it, and
-    // may not be active.  (It is not freed meanwhile, that takes the lock.)
-    for (auto p : parents) {
-        tellSubs(p);
-        p->setBufferIsDirty(true);
-        p->doOverlay(channels);
-    }
+    // Second, do any sub-models, then any non-subs
+    drawActiveModels(activeModels, channels);
 
     for (auto& m : activeRanges) {
         for (int s = m.start; s <= m.end; s++) {

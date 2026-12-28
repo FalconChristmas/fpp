@@ -42,20 +42,15 @@ public:
     // SendData(): drawsToFramebuffer(), saying once why not when it is not.
     bool readyForPassThrough();
 
-    // For PixelOverlayManager::doOverlays(), on the channel output thread.
-    // Where this one comes among the submodels: the highest number if it has
-    // something new to draw, otherwise when it was last drawn.
-    uint64_t drawOrder();
-    bool hasSubmodels() const { return hasChildren(); }
-    // Whether the parent has something new, or had when it was last drawn.
-    bool parentHasChanged();
-    // The model was drawn with something new in it.  If it is the parent, this
-    // is drawn again in the next frame: it may have come too late for this one.
-    void parentDrawn(const PixelOverlayModel* p);
-    // doOverlay() without its last step: the parent is returned, for the caller
-    // to draw, or nullptr if this did not draw into it.  The parent is not made
-    // dirty, so if it is, that is a change of its own.
-    PixelOverlayModel* drawIntoParent(uint8_t* channels, bool parentChanged);
+    // For PixelOverlayManager::doOverlays().
+    // The parent, or nullptr if this one can't be drawn into it.
+    PixelOverlayModel* drawsInto();
+    // A number that is higher the later it was drawn, among all submodels.
+    uint64_t lastDrawn() const { return drawn; }
+    // Draws this into its parent p, which is left to the caller to draw.  p is
+    // not made dirty, so if it is, that is a change of its own.  False if this
+    // was not drawn.
+    bool drawIntoParent(PixelOverlayModel* p, bool wasDirty, bool active);
 
 protected:
     // Grid submodels and groups SCATTER: a buffer cell lands on an arbitrary
@@ -66,7 +61,7 @@ protected:
 
 private:
     bool foundParent();
-    PixelOverlayModel* draw(bool parentChanged);
+    void draw(PixelOverlayModel* p, const PixelOverlayState& st);
 
     // `parent` is what doOverlay() draws through; `parentRef` owns a share
     // of the same model, so setState() can call into it from any thread
@@ -88,9 +83,8 @@ private:
     int xOffset = 0;
     int yOffset = 0;
 
-    // Channel output thread only.
-    bool drawAgain = false; // see parentDrawn()
-    uint64_t lastDrawn = 0; // the value of `draws` at the last draw
+    // Only for the thread that prepares and sends the frames.
+    uint64_t drawn = 0; // the value of `draws` at the last draw
     static inline uint64_t draws = 0; // of all submodels
 
     // Grid-mode (xLights submodel) support.  When set, the submodel is a sparse
