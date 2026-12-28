@@ -4278,6 +4278,23 @@ function pw_store_preset_video_routing($videoGroupsFile, $videoRouting, $onlyCha
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Switch the video groups to a routing preset's sources, for
+// LiveApplyRoutingPreset(): stored, and written to the consumer list, which is
+// what fppd reads.  Returns the number of groups that had another source.
+function pw_apply_preset_video_routing($preset)
+{
+    global $settings;
+    $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
+    if (!isset($preset['videoRouting']) || !is_array($preset['videoRouting']) || !file_exists($videoGroupsFile))
+        return 0;
+
+    $changed = pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting'], true);
+    if ($changed > 0)
+        ApplyPipeWireVideoGroups();
+    return $changed;
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // Store a routing preset's outputs, routing and effects into the input groups
 // it names, for LiveApplyRoutingPreset().  Re-read rather than its own copy:
 // the live apply spends seconds in pw-cli between reading and saving.
@@ -4569,20 +4586,10 @@ function LiveApplyRoutingPreset()
         // Persist config
         pw_store_routing_preset($configFile, $preset);
 
-        // Apply video routing from preset if present (video changes always
-        // need a consumer restart, so we save + apply separately)
-        $videoMsg = '';
-        if (isset($preset['videoRouting']) && is_array($preset['videoRouting'])) {
-            $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
-            if (file_exists($videoGroupsFile)) {
-                $vChanged = pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting'], true);
-                if ($vChanged > 0) {
-                    // Re-apply video groups to update consumers
-                    ApplyPipeWireVideoGroups();
-                    $videoMsg = ", $vChanged video source change(s) applied";
-                }
-            }
-        }
+        // Video changes always need a consumer restart, so they are saved and
+        // applied separately
+        $vChanged = pw_apply_preset_video_routing($preset);
+        $videoMsg = $vChanged > 0 ? ", $vChanged video source change(s) applied" : '';
 
         return json(array(
             "status" => "OK",
@@ -4601,13 +4608,8 @@ function LiveApplyRoutingPreset()
     // First update the config with the preset data
     pw_store_routing_preset($configFile, $preset);
 
-    // Also apply video routing from preset if present
-    if (isset($preset['videoRouting']) && is_array($preset['videoRouting'])) {
-        $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
-        if (file_exists($videoGroupsFile)) {
-            pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting']);
-        }
-    }
+    // Before the restart below, so that the restarted fppd reads the new sources
+    pw_apply_preset_video_routing($preset);
 
     // Delegate to the full apply mechanism (handles PipeWire restart +
     // playback stop/resume internally)
