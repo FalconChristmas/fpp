@@ -802,36 +802,26 @@ bool ScheduleEntry::DateRangeIncludes(time_t when) {
         return DateInRange(when, dates.sDate, dates.eDate);
     }
 
-    // The last time up to 'day', and the first time from it on, that the start
-    // or end date comes round
+    // The last time up to 'day' that the start or end date came round.
+    //
+    // The Islamic year is 11 days shorter, so now and then Ramadan or Eid
+    // al-Fitr comes twice in a year and the tables have only the first.  Two
+    // dates with room for two Islamic years between them have that one missing.
+    static constexpr long ISLAMIC_YEAR = 354;
     auto lastUpTo = [this](long day, int offsetDays, long YearDates::*which) {
         int y, m, d;
         CivilFromDays(day - offsetDays, y, m, d);
-        long found = DatesForYear(y).*which;
-        return (found <= day) ? found : DatesForYear(y - 1).*which;
-    };
-    auto firstFrom = [this](long day, int offsetDays, long YearDates::*which) {
-        int y, m, d;
-        CivilFromDays(day - offsetDays, y, m, d);
-        long found = DatesForYear(y).*which;
-        return (found >= day) ? found : DatesForYear(y + 1).*which;
+        if (DatesForYear(y).*which > day)
+            y--;
+        const long found = DatesForYear(y).*which;
+        const long missing = found + ISLAMIC_YEAR;
+        if ((missing <= day) && (DatesForYear(y + 1).*which - missing >= ISLAMIC_YEAR))
+            return missing;
+        return found;
     };
     const long today = DaysFromCivil(year, local.tm_mon + 1, local.tm_mday);
-    const long started = lastUpTo(today, startOffset, &YearDates::startDay);
-    const long ended = lastUpTo(today - 1, endOffset, &YearDates::endDay);
-    const bool running = started > ended;
-
-    // The Islamic year is 11 days shorter, so now and then Ramadan or Eid al-Fitr
-    // comes twice in a year and the table has only the first.  With one missing
-    // the range would go on, or stay away, until the one after it: go by this
-    // year's month and day then.  Any other holiday comes round within the 385
-    // days there can be between two Easters.
-    const long gap = running ? firstFrom(today, endOffset, &YearDates::endDay) - ended
-                             : firstFrom(today + 1, startOffset, &YearDates::startDay) - started;
-    if (gap > 385) {
-        return DateInRange(when, dates.sDate, dates.eDate);
-    }
-    return running;
+    return lastUpTo(today, startOffset, &YearDates::startDay) >
+           lastUpTo(today - 1, endOffset, &YearDates::endDay);
 }
 
 int ScheduleEntry::DayIndexToMask(int dayIndex) {
