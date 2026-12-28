@@ -253,18 +253,25 @@ char* ProcessCommand(char* command, char* response) {
     } else if (!strcmp(CommandStr, "StartSequence")) {
         if ((Player::INSTANCE.GetStatus() == FPP_STATUS_IDLE) &&
             (!sequence->IsSequenceRunning())) {
-            s = strtok_r(NULL, ",", &saveptr);
-            s2 = strtok_r(NULL, ",", &saveptr);
-            if (s && s2) {
-                i = atoi(s2);
+            // "<name>,<second>": the name can hold commas itself, so the
+            // second is what follows the last one.  (saveptr can be NULL, see
+            // SetSetting; commas at the very end, a line end after them too,
+            // and several in front of the second are empty fields.)
+            std::string name(saveptr ? saveptr : "");
+            name.resize(name.find_last_not_of(", \t\r\n") + 1);
+            size_t comma = name.rfind(',');
+            size_t nameLen = comma == std::string::npos ? 0 : name.find_last_not_of(',', comma) + 1;
+            if (nameLen > 0) {
+                i = atoi(name.c_str() + comma + 1);
+                name.resize(nameLen);
                 // Start only what this request opened.  A refused name leaves
                 // any sequence already open but not started (a remote's,
                 // waiting for its master) in place, and StartSequence() would
                 // start that one instead.
-                if (sequence->OpenSequenceFile(s, 0, i) > 0) {
+                if (sequence->OpenSequenceFile(name, 0, i) > 0) {
                     sequence->StartSequence();
                 } else {
-                    LogWarn(VB_COMMAND, "Not starting sequence %s: it could not be opened\n", s);
+                    LogWarn(VB_COMMAND, "Not starting sequence %s: it could not be opened\n", name.c_str());
                 }
             } else {
                 LogDebug(VB_COMMAND, "Invalid command: %s\n", command);
