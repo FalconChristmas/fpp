@@ -7570,9 +7570,11 @@ function parseStatus (jsonStatus) {
 			$('#txtTimePlayed').html(jsonStatus.time_elapsed);
 			$('#txtTimeRemaining').html(jsonStatus.time_remaining);
 			// How far a script is isn't known, as its length isn't: 0%.  Not by its
-			// 0 s remaining, which every item has in its last second.
+			// 0 s remaining, which every item has in its last second.  In a global
+			// pause the times are the pause's, and the type is the next item's.
+			var inGlobalPause = jsonStatus.global_pause && jsonStatus.global_pause.active;
 			jsonStatus.percentage_played = (
-				currentPlaylist.type == 'script' ?
+				currentPlaylist.type == 'script' && !inGlobalPause ?
 					0
 				:	(parseInt(jsonStatus.seconds_elapsed) /
 						(parseInt(jsonStatus.seconds_elapsed) +
