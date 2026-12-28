@@ -1,5 +1,6 @@
 <h3>FPP Backups</h3>
 <p>This page creates, downloads and restores backups of the FPP configuration, and can also copy raw files or OS images to other FPPs. Backups are JSON snapshots stored in two places at once: <code>config/backups → /home/fpp/media/config/backups</code> (on the media/flash drive that travels with your sequences) and, optionally, a second copy on an additional USB device you nominate. <b>What a backup contains:</b> everything needed to restore this player, including passwords, the WiFi passphrase and access tokens, in plain text. That is what makes it able to bring a box back. Treat the file as you would the passwords themselves: do not attach it to a forum post or a bug report.</p>
+<p><b>What a JSON backup can't keep exactly:</b> letters and files that are not UTF-8 text (the Virtual EEPROM is kept exactly). An accented letter in a script saved in an old Windows encoding, or in a file's name, becomes &#xFFFD; in the backup, and in what a restore writes from it. A file in the scripts folder that is not text, such as a compiled program, can't be used after a restore, and the restore replaces a working one that is still there. Use <b>File Copy</b> for those, and restore <b>Everything</b> from it.</p>
 
 <h4>Backup Configuration</h4>
 <ul>

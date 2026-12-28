@@ -5338,7 +5338,7 @@ function ExtractBackupBlobs($node, $blob_dir, &$written, $depth = 0)
         return $node;
     }
 
-    $encoded = json_encode($node);
+    $encoded = json_encode($node, JSON_INVALID_UTF8_SUBSTITUTE);
     if ($encoded === false || strlen($encoded) < FPP_BACKUP_BLOB_MIN_BYTES) {
         return $node;
     }
@@ -5743,7 +5743,7 @@ function SaveBackupMetadataCache($cache)
         return false;
     }
 
-    return WriteFileAtomic($path, json_encode($cache));
+    return WriteFileAtomic($path, json_encode($cache, JSON_INVALID_UTF8_SUBSTITUTE));
 }
 
 /**
@@ -5792,7 +5792,7 @@ function GenerateBackupViaAPI($backup_comment = "Created via API", $trigger_sour
     $data = $backup_comment;
 
     if (!is_null($trigger_source)) {
-        $data = json_encode(array('backup_comment' => $backup_comment, 'trigger_source' => $trigger_source));
+        $data = json_encode(array('backup_comment' => $backup_comment, 'trigger_source' => $trigger_source), JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     //https://stackoverflow.com/questions/5647461/how-do-i-send-a-post-request-with-php
