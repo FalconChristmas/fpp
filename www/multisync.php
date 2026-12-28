@@ -391,6 +391,26 @@
             $('#' + rowID + ' > td:nth-child(1)').attr('rowspan', rowSpan);
         }
 
+        /**
+         * Puts a system's own warnings under its row, in place of the ones it had.
+         * The page's own (.multisync-warning, see validateMultiSyncSettings())
+         * stay below them; with neither, the warning row is hidden.
+         */
+        function setRowWarnings(rowID, html) {
+            var $cell = $('#' + rowID + '_warningCell');
+            var $pageWarnings = $cell.children('.multisync-warning').detach();
+            $cell.html(html).append($pageWarnings);
+            var $row = $('#' + rowID + '_warnings');
+            if (html === '' && $pageWarnings.length == 0) {
+                $row.hide();
+                return;
+            }
+            $row.removeAttr('style');
+            // Ensure child rows match parent striping color
+            if ($('#' + rowID).hasClass('odd'))
+                $row.addClass('odd');
+        }
+
         function isProxied(ip) {
             return proxies.includes(ip);
         }
@@ -1870,18 +1890,16 @@
                         // time_elapsed is the remote's own string; nothing above escapes it.
                         item.elapsed = msEscape(elapsed);
 
-                        if (data.warnings != null && data.warnings.length > 0) {
-                            $('#' + rowID + '_warnings').removeAttr('style');
-
-                            // Ensure child rows match parent striping color
-                            if ($('#' + rowID).hasClass('odd'))
-                                $('#' + rowID + '_warnings').addClass('odd');
-
+                        // A remote that can't be reached, or answers with an error,
+                        // has not said that its warnings are over: it keeps them.
+                        if (data.status_name != 'unreachable' && data.status_name != 'unknown') {
                             var wHTML = "";
-                            for (var i = 0; i < data.warnings.length; i++) {
-                                wHTML += "<span class='warning-text'>" + msRemoteWarningHtml(ip, data.warnings[i]) + "</span><br>";
+                            if (data.warnings != null) {
+                                for (var i = 0; i < data.warnings.length; i++) {
+                                    wHTML += "<span class='warning-text'>" + msRemoteWarningHtml(ip, data.warnings[i]) + "</span><br>";
+                                }
                             }
-                            $('#' + rowID + '_warningCell').html(wHTML);
+                            setRowWarnings(rowID, wHTML);
                         }
                         rowSpanSet(rowID);
 
@@ -2955,6 +2973,34 @@
         // SECTION: Falcon polling
         // ============================================================
 
+        /**
+         * Shows in its row that the player got no status from a controller, and
+         * returns true.  The player's answer for one is a status_name and none of
+         * the device's own fields (SystemGetStatus() in api/controllers/system.php),
+         * so what those fields showed before is taken out of the row.
+         */
+        function showNoStatus(ip, data) {
+            var status;
+            if (data.status_name == 'unreachable') {
+                status = '<span class="warning-text">Unreachable</span>';
+            } else if (data.status_name == 'password') {
+                status = '<span class="text-danger">Protected</span>';
+            } else if (data.status_name == 'unknown') {
+                status = '-';
+            } else {
+                return false;
+            }
+            var rowId = hostRows[ip.replace(/\./g, '_')];
+            var item = $('#fppSystemsTable').bootstrapTable('getRowByUniqueId', rowId);
+            if (item) {
+                item.status = status;
+                item.utilization = '';
+                item.ipaddress = (item._baseIpHtml || '') + (item._extraIpHtml || '');
+                setRowWarnings(rowId, '');
+            }
+            return true;
+        }
+
         async function getFalconControllerStatus(fv3ips, fv4ips, refreshing = false) {
             falconPoller.cancel();
 
@@ -2984,9 +3030,17 @@
                     var $tbl = $('#fppSystemsTable');
                     Object.entries(alldata).forEach(function (entry) {
                         var ip = entry[0], data = entry[1];
+                        if (data == null || showNoStatus(ip, data)) {
+                            return;
+                        }
                         var rowId = hostRows[ip.replace(/\./g, '_')];
                         var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
                         if (!item) return;
+                        // An answer that is not its status page has none of these
+                        if (data.u == null && data.v1 == null && data.v2 == null) {
+                            item.status = msEscape(data.status_name || '-');
+                            return;
+                        }
 
                         var u = "<table class='multiSyncVerboseTable'>";
                         u += "<tr><td>Uptime:</td><td>" + msEscape(data['u']) + "</td></tr>";
@@ -3007,6 +3061,16 @@
                     var $tbl = $('#fppSystemsTable');
                     Object.entries(alldata).forEach(function (entry) {
                         var ip = entry[0], s = entry[1];
+                        // Nothing here may throw: that would leave out every
+                        // controller after this one, and the redraw below.
+                        if (s == null || showNoStatus(ip, s)) {
+                            return;
+                        }
+                        var rowId = hostRows[ip.replace(/\./g, '_')];
+                        var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
+                        if (!item) return;
+                        item.status = (s.status_name == null) ? s.status_name : msEscape(s.status_name);
+                        if (s.P == null) return;
 
                         var tempthreshold = s.P.BS;
                         var t1temp = s.P.T1 / 10;
@@ -3037,24 +3101,12 @@
                         u += "<tr><td><small class='text-muted'>TEMP:</small></td><td> " + t1tempLabel + "</td></tr>";
                         u += "</table>";
 
-                        var rowId = hostRows[ip.replace(/\./g, '_')];
-                        var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
-                        if (!item) return;
-
                         item.utilization = u;
-                        item.status = (s.status_name == null) ? s.status_name : msEscape(s.status_name);
 
-                        if (testmode == true || overtemp == true) {
-                            $('#' + rowId + '_warnings').removeAttr('style');
-                            if ($('#' + rowId).hasClass('odd'))
-                                $('#' + rowId + '_warnings').addClass('odd');
-
-                            var wHTML = "";
-                            if (testmode == true) wHTML += "<span class='warning-text'>Controller Test mode is active</span><br>";
-                            if (overtemp == true) wHTML += "<span class='warning-text'>Pixel brightness reduced due to high temperatures</span><br>";
-
-                            $('#' + rowId + '_warningCell').html(wHTML);
-                        }
+                        var wHTML = "";
+                        if (testmode == true) wHTML += "<span class='warning-text'>Controller Test mode is active</span><br>";
+                        if (overtemp == true) wHTML += "<span class='warning-text'>Pixel brightness reduced due to high temperatures</span><br>";
+                        setRowWarnings(rowId, wHTML);
                     });
                     safeInitBody($tbl);
                 })());
@@ -3088,13 +3140,16 @@
                 var $tbl = $('#fppSystemsTable');
                 Object.entries(alldata).forEach(function (entry) {
                     var ip = entry[0], data = entry[1];
-                    if (data == null || data == "" || data == "null") {
+                    if (data == null || data == "" || data == "null" || showNoStatus(ip, data)) {
                         return;
                     }
-                    var rssi = data.wifi.rssi;
-                    var quality = data.wifi.signal;
-                    var wifiDesc = quality < 25 ? 'weak' : quality < 50 ? 'fair' : quality < 75 ? 'good' : 'excellent';
-                    var wifiIcon = '<span title="' + msEscape(quality) + '% ' + msEscape(rssi) + 'dBm" class="wifi-icon wifi-' + wifiDesc + '"></span>';
+                    var wifiIcon = '';
+                    if (data.wifi && data.wifi.signal != null) {
+                        var rssi = data.wifi.rssi;
+                        var quality = data.wifi.signal;
+                        var wifiDesc = quality < 25 ? 'weak' : quality < 50 ? 'fair' : quality < 75 ? 'good' : 'excellent';
+                        wifiIcon = '<span title="' + msEscape(quality) + '% ' + msEscape(rssi) + 'dBm" class="wifi-icon wifi-' + wifiDesc + '"></span>';
+                    }
 
                     var uf = formatUptime(parseInt(data.uptime));
 
@@ -3165,20 +3220,22 @@
                     // A controller can answer without a "system" block; reading
                     // through it unguarded threw and abandoned every device left
                     // in this response, including the safeInitBody() below.
-                    if (data == null || data == "" || data == "null" || data.system == null) {
+                    if (data == null || data == "" || data == "null" || showNoStatus(ip, data)) {
                         return;
                     }
+                    var rowId = hostRows[ip.replace(/\./g, '_')];
+                    var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
+                    if (!item) return;
+                    item.status = (data.status_name == null) ? data.status_name : msEscape(data.status_name);
+                    if (data.system == null) return;
+
                     var uf = formatUptime(data.system.uptime_seconds);
 
                     var u = "<table class='multiSyncVerboseTable'>";
                     u += '<tr><td><small class="text-muted">UP:</small></td><td><span title="since ' + uf.since + '">' + uf.short + '</span></td></tr>';
                     u += "</table>";
 
-                    var rowId = hostRows[ip.replace(/\./g, '_')];
-                    var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
-                    if (!item) return;
                     item.utilization = u;
-                    item.status = (data.status_name == null) ? data.status_name : msEscape(data.status_name);
                     var friendlyName = data.system.friendly_name ? data.system.friendly_name : "";
                     if (friendlyName != "" && item.hostname.indexOf("class='hostDescriptionSM'></small>") >= 0) {
                         item.hostname = item.hostname.replace(
@@ -3218,7 +3275,7 @@
                 var $tbl = $('#fppSystemsTable');
                 Object.entries(alldata).forEach(function (entry) {
                     var ip = entry[0], data = entry[1];
-                    if (data == null || data == "" || data == "null") {
+                    if (data == null || data == "" || data == "null" || showNoStatus(ip, data)) {
                         return;
                     }
                     var uf = formatUptime(data.uptime);
@@ -4373,12 +4430,9 @@
             for (const [ip, data] of Object.entries(finalData)) {
                 let row = [];
                 row.push(ip);
-                let value = "";
                 for (const key of sortedKeys) {
-                    if (key in data) {
-                        value = data[key];
-                    }
-                    row.push(value);
+                    // null leaves the cell empty
+                    row.push(key in data ? data[key] : null);
                 }
                 allRows.push(row);
             }
