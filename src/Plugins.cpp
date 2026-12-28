@@ -462,9 +462,11 @@ static void LoadPluginCommands(const std::string& dir) {
 
 // The "Could not load plugin" warnings that are up, by plugin directory. They
 // have no timeout, so this is how they come down: when the plugin loads, before
-// a new attempt (which raises its own if it fails too), and when the plugin is
-// unloaded for an uninstall. Stored as they were raised, since RemoveWarning()
-// matches on the text. Touched only where plugins are loaded and unloaded.
+// a new attempt, and when the plugin is unloaded for an uninstall. An attempt
+// that fails raises its own, except for a callbacks script that names nothing to
+// load and for a failed pipe() or fork(), which raise none. Stored as they were
+// raised, since RemoveWarning() matches on the text. Touched only where plugins
+// are loaded and unloaded.
 static constexpr int PLUGIN_LOAD_WARNING_ID = 5;
 static std::map<std::string, std::set<std::string>> loadWarnings;
 
@@ -1252,14 +1254,14 @@ void PluginManager::withdrawCommands(const std::string& name) {
             } else {
                 CommandManager::INSTANCE.removeCommand(c.first); // unregisters only
                 delete c.second;
+                leftBehind.push_back(c.first);
             }
-            leftBehind.push_back(c.first);
         }
         // Say so rather than quietly covering for it: a C++ plugin reaching this
         // has a shutdown() that does not withdraw what it registered, and the
-        // net only reaches the commands added while it was loading. (Script
-        // plugins are expected here - FPP registered those from their
-        // descriptions.json and owns them.)
+        // net only reaches the commands added while it was loading. (Not the
+        // ScriptCommands: FPP registered those from a descriptions.json, which a
+        // C++ plugin may have too, and owns them.)
         if (!leftBehind.empty() && mPluginLibraries.find(name) != mPluginLibraries.end()) {
             std::string list;
             for (const auto& n : leftBehind) {
