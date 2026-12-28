@@ -372,6 +372,7 @@ int StopEffect(const std::string& effectName) {
     // a file: a file name can have a comma in it.
     if (names.size() > 1 &&
         (FileExists(FPP_DIR_EFFECT("/" + effectName + ".eseq")) || FileExists(FPP_DIR_SEQUENCE("/" + effectName + ".fseq")))) {
+        LogDebug(VB_EFFECT, "There is a file \"%s\", so that is one effect and not a list\n", effectName.c_str());
         names = { effectName };
     }
 
