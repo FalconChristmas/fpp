@@ -213,7 +213,7 @@ int PlaylistEntryMedia::PreparePlay() {
             }
         }
     }
-    if (!m_resuming) {
+    if (m_fileMode != "single" && !m_resuming) {
         // This pass's file may be another one, and the length only ever grows
         // from here: a longer file of an earlier pass kept its length.
         m_duration = 0;
@@ -819,11 +819,13 @@ void PlaylistEntryMedia::Resume(bool pastOffset) {
         if (multiSync->isMultiSyncEnabled() && !startOver)
             multiSync->SendMediaSyncStartPacket(m_mediaFilename);
         m_syncStartSent = !startOver; // else sent by Process()
+
+        bool didStart = m_mediaOutput->Start(resumeMS);
         if (startOver) {
+            // After Start(), as in StartPlaying(): it takes a while itself
             m_startTime = GetMonotonicTimeMS();
         }
-
-        if (!m_mediaOutput->Start(resumeMS)) {
+        if (!didStart) {
             LogErr(VB_MEDIAOUT, "Could not start media %s\n", m_mediaOutput->m_mediaFilename.c_str());
             WarningHolder::AddWarningTimeout(60, 30, "Could not start media " + m_mediaOutput->m_mediaFilename);
             failed = m_mediaOutput;
