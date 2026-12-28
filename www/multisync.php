@@ -392,14 +392,16 @@
         }
 
         /**
-         * Puts a system's own warnings under its row, in place of the ones it had;
-         * with none, the warning row is hidden.  For an FPP system
-         * validateMultiSyncSettings() then adds the page's own warnings again.
+         * Puts a system's own warnings under its row, in place of the ones it had.
+         * The page's own (.multisync-warning, see validateMultiSyncSettings())
+         * stay below them; with neither, the warning row is hidden.
          */
         function setRowWarnings(rowID, html) {
-            $('#' + rowID + '_warningCell').html(html);
+            var $cell = $('#' + rowID + '_warningCell');
+            var $pageWarnings = $cell.children('.multisync-warning').detach();
+            $cell.html(html).append($pageWarnings);
             var $row = $('#' + rowID + '_warnings');
-            if (html === '') {
+            if (html === '' && $pageWarnings.length == 0) {
                 $row.hide();
                 return;
             }
@@ -1888,9 +1890,9 @@
                         // time_elapsed is the remote's own string; nothing above escapes it.
                         item.elapsed = msEscape(elapsed);
 
-                        // A remote that can't be reached keeps the warnings it had,
-                        // as it keeps the rest of its row.
-                        if (data.status_name != 'unreachable') {
+                        // A remote that can't be reached, or answers with an error,
+                        // has not said that its warnings are over: it keeps them.
+                        if (data.status_name != 'unreachable' && data.status_name != 'unknown') {
                             var wHTML = "";
                             if (data.warnings != null) {
                                 for (var i = 0; i < data.warnings.length; i++) {
@@ -3034,6 +3036,11 @@
                         var rowId = hostRows[ip.replace(/\./g, '_')];
                         var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
                         if (!item) return;
+                        // An answer that is not its status page has none of these
+                        if (data.u == null && data.v1 == null && data.v2 == null) {
+                            item.status = msEscape(data.status_name || '-');
+                            return;
+                        }
 
                         var u = "<table class='multiSyncVerboseTable'>";
                         u += "<tr><td>Uptime:</td><td>" + msEscape(data['u']) + "</td></tr>";
@@ -3056,9 +3063,14 @@
                         var ip = entry[0], s = entry[1];
                         // Nothing here may throw: that would leave out every
                         // controller after this one, and the redraw below.
-                        if (s == null || showNoStatus(ip, s) || s.P == null) {
+                        if (s == null || showNoStatus(ip, s)) {
                             return;
                         }
+                        var rowId = hostRows[ip.replace(/\./g, '_')];
+                        var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
+                        if (!item) return;
+                        item.status = (s.status_name == null) ? s.status_name : msEscape(s.status_name);
+                        if (s.P == null) return;
 
                         var tempthreshold = s.P.BS;
                         var t1temp = s.P.T1 / 10;
@@ -3089,12 +3101,7 @@
                         u += "<tr><td><small class='text-muted'>TEMP:</small></td><td> " + t1tempLabel + "</td></tr>";
                         u += "</table>";
 
-                        var rowId = hostRows[ip.replace(/\./g, '_')];
-                        var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
-                        if (!item) return;
-
                         item.utilization = u;
-                        item.status = (s.status_name == null) ? s.status_name : msEscape(s.status_name);
 
                         var wHTML = "";
                         if (testmode == true) wHTML += "<span class='warning-text'>Controller Test mode is active</span><br>";
@@ -3213,20 +3220,22 @@
                     // A controller can answer without a "system" block; reading
                     // through it unguarded threw and abandoned every device left
                     // in this response, including the safeInitBody() below.
-                    if (data == null || data == "" || data == "null" || showNoStatus(ip, data) || data.system == null) {
+                    if (data == null || data == "" || data == "null" || showNoStatus(ip, data)) {
                         return;
                     }
+                    var rowId = hostRows[ip.replace(/\./g, '_')];
+                    var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
+                    if (!item) return;
+                    item.status = (data.status_name == null) ? data.status_name : msEscape(data.status_name);
+                    if (data.system == null) return;
+
                     var uf = formatUptime(data.system.uptime_seconds);
 
                     var u = "<table class='multiSyncVerboseTable'>";
                     u += '<tr><td><small class="text-muted">UP:</small></td><td><span title="since ' + uf.since + '">' + uf.short + '</span></td></tr>';
                     u += "</table>";
 
-                    var rowId = hostRows[ip.replace(/\./g, '_')];
-                    var item = $tbl.bootstrapTable('getRowByUniqueId', rowId);
-                    if (!item) return;
                     item.utilization = u;
-                    item.status = (data.status_name == null) ? data.status_name : msEscape(data.status_name);
                     var friendlyName = data.system.friendly_name ? data.system.friendly_name : "";
                     if (friendlyName != "" && item.hostname.indexOf("class='hostDescriptionSM'></small>") >= 0) {
                         item.hostname = item.hostname.replace(
