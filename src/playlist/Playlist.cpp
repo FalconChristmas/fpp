@@ -1590,7 +1590,9 @@ int Playlist::Process(void) {
 
     // Stop Gracefully lets the item that is playing finish.  In the global pause,
     // and while an instant-only playlist holds its next pass, none is: the current
-    // one hasn't started, so skip it, and the graceful stop below ends the playlist.
+    // one hasn't started, so skip it, and the graceful stop below goes to the
+    // LeadOut or, without one, ends the playlist.  Not in the LeadOut itself: a
+    // graceful stop plays all of that.
     if ((m_isInGlobalPause || m_loopHoldUntilMS) && (m_status == FPP_STATUS_STOPPING_GRACEFULLY) &&
         (m_currentSectionStr != "LeadOut")) {
         m_shouldStartGlobalPause = false;
