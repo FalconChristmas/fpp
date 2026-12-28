@@ -51,9 +51,9 @@ necessarily a JPEG — so sniffing is only ever consulted once the body has
 already failed to match the raw geometry.
 
 **JSON** — `Content-Type: application/json`, or a body whose first non-space
-character is `{`. That is the pixel value 123 too, so a body of exactly the raw
-length is raw pixels, unless it was not sent as `application/octet-stream` and
-is JSON with a `Data` member:
+character is `{`. That character is also the pixel value 123. So a body that is
+exactly as long as the raw pixels, or is sent as `application/octet-stream`, is
+JSON only if it parses and has a `Data` member. Otherwise it is raw pixels:
 
 ```json
 {"X": 0, "Y": 0, "W": 32, "H": 32, "Format": "rgb", "Data": "<base64>"}

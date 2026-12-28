@@ -1359,9 +1359,9 @@ static bool looksLikeEncodedImage(std::string_view b) {
             memcmp(b.data() + 8, "WEBP", 4) == 0);
 }
 
-// Is this body the JSON form? Asked only of one that is also exactly as long as
-// the raw pixels would be. Not LoadJsonFromString(): pixels that aren't JSON
-// are no error, and would be logged as one at the frame rate.
+// Is this body the JSON form? Asked of one that may as well be raw pixels. Not
+// LoadJsonFromString(): pixels that aren't JSON are no error, and would be
+// logged as one at the frame rate.
 static bool isJsonPixelBody(std::string_view b) {
     Json::CharReaderBuilder builder;
     std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
@@ -1459,12 +1459,13 @@ static HttpResponsePtr bulkPixelDataPut(const HttpRequestPtr& req, PixelOverlayM
             i++;
         }
         if (i < body.size() && body[i] == '{') {
-            // '{' is also a pixel value (123), so length first here too.
+            // '{' is also a pixel value (123). With the length or the type of
+            // raw pixels it is JSON only if it reads as such.
             uint64_t rawLen = (uint64_t)std::max(0, wExplicit ? w : modelW - std::max(0, x)) *
                               (uint64_t)std::max(0, hExplicit ? h : modelH - std::max(0, y)) *
                               (uint64_t)bytesForPixelFormat(fmtArg);
-            if (rawLen != body.size() ||
-                (!startsWith(ctype, "application/octet-stream") && isJsonPixelBody(body))) {
+            bool maybeRaw = rawLen == body.size() || startsWith(ctype, "application/octet-stream");
+            if (!maybeRaw || isJsonPixelBody(body)) {
                 kind = BodyKind::Json;
             }
         }
