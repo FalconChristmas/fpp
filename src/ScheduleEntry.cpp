@@ -878,8 +878,8 @@ bool ScheduleEntry::OccursOnDate(int year, int month, int mday) {
  * This mirrors pushStartEndTimes() but is anchored to a real date instead of an
  * offset from the current week, and keeps occurrences that are already in the
  * past, so the calendar view can show any range the user navigates to.  The
- * scheduler's time delta is deliberately not applied - it is a transient
- * adjustment to the running schedule, not part of the configured schedule.
+ * extensions of Extend Schedule are deliberately not applied - they are a
+ * transient adjustment to the running schedule, not part of the configured one.
  *
  * The entry's enabled flag is not consulted here so callers can choose to show
  * disabled entries; filter on it yourself if you only want live occurrences.
