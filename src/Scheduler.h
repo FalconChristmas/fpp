@@ -37,6 +37,9 @@ public:
     bool ran;
     time_t const startTime;
     time_t endTime;
+    // What a playlist that ran is recognised by after a reload, with its start:
+    // when only an extension moved its end, it isn't played again.
+    time_t configuredEnd;
     std::string command;
     Json::Value args;
     // A playlist entry's start (as opposed to an FPP command entry).  The
@@ -54,7 +57,9 @@ public:
     void ScheduleProc(void);
     void CheckIfShouldBePlayingNow(int ignoreRepeat = 0, int forceStopped = -1);
     void ReloadScheduleFile(void);
-    void SetTimeDelta(int delta, int timeLimit);
+    // Moves the stop time of the playlist the player is playing, and what comes
+    // up within timeLimit seconds; false if no scheduled playlist is playing.
+    bool Extend(int delta, int timeLimit);
     bool StartNextScheduledItemNow();
 
     // Scheduled FPP commands run on their own detached threads.  At shutdown,
@@ -152,7 +157,7 @@ private:
                              std::vector<PlayerAction>& actions);
 
     bool m_schedulerDisabled;
-    // Set lock-free from ScheduleProc, ReloadScheduleFile and SetTimeDelta on
+    // Set lock-free from ScheduleProc, ReloadScheduleFile and Extend on
     // different threads; atomic so those unsynchronized writes/reads are defined.
     std::atomic<bool> m_loadSchedule;
     std::atomic<bool> m_hasEnabledEntries; // read lock-free by fppd's main loop

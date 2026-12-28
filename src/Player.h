@@ -92,6 +92,8 @@ public:
     void ClearForceStopped();
     bool GetForceStopped();
     std::string GetForceStoppedPlaylist();
+    // Also while another playlist is inserted into it, unlike GetPlaylistName()
+    std::string GetScheduledPlaylistName();
     int GetPriority();
     bool GetAllowScheduleOverride();
     int GetScheduleEntry();

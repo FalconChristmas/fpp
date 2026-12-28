@@ -421,8 +421,8 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
     time_t startTime = 0;
     time_t endTime = 0;
     for (auto& startEnd : entry->startEndTimes) {
-        startTime = startEnd.first;
-        endTime = startEnd.second;
+        startTime = startEnd.start;
+        endTime = startEnd.end;
 
         // Check to see if this occurrence is within the date range
         struct tm later;
@@ -443,7 +443,8 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
                         .entryIndex = index,
                         .ran = false,
                         .startTime = startTime,
-                        .endTime = startTime });
+                        .endTime = startTime,
+                        .configuredEnd = startEnd.configuredEnd });
         ScheduledItem& newItem = vec.back();
 
         if (!entry->playlist.empty()) {
@@ -464,7 +465,7 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
                     if ((newItem.command == item.command) &&
                         (newItem.isPlaylist == item.isPlaylist) &&
                         (newItem.startTime == item.startTime) &&
-                        (newItem.endTime == item.endTime) &&
+                        (newItem.configuredEnd == item.configuredEnd) &&
                         (newItem.args.size() == item.args.size()) &&
                         SameFirstScheduleArg(newItem.args, item.args)) {
                         LogDebug(VB_SCHEDULE, "Marking playlist item as already ran:\n");
@@ -645,7 +646,9 @@ bool Scheduler::doScheduledPlaylist(const std::time_t now, const std::time_t ite
     DumpScheduledItem(itemTime, item);
 
     if (item.endTime <= now) {
-        SetItemRan(item, true);
+        // Not SetItemRan(): it may never have started, and can be put back when
+        // an extension ended it.
+        item.ran = true;
 
         // don't try to start if scheduled end has passed
         return false;
@@ -964,8 +967,11 @@ void Scheduler::CheckScheduledItems(bool restarted) {
                 ~InFlightGuard() {
                     std::unique_lock<std::recursive_mutex> lock(s->m_scheduleLock);
                     for (const auto& action : actions) {
-                        if (action.type == PlayerAction::Type::StartPlaylist)
+                        if (action.type == PlayerAction::Type::StartPlaylist) {
                             s->m_startsInFlight.erase({ action.startTime, action.entryIndex });
+                            if (!s->m_extensions.empty())
+                                s->m_extensions.back().startedSince.insert({ action.playlist, action.startTime });
+                        }
                     }
                 }
             } inFlightGuard{ this, actions };
@@ -1002,7 +1008,7 @@ void Scheduler::SetItemRan(ScheduledItem& item, bool ran) {
         return item.command == ranItem.command &&
                item.isPlaylist == ranItem.isPlaylist &&
                item.startTime == ranItem.startTime &&
-               item.endTime == ranItem.endTime &&
+               item.configuredEnd == ranItem.configuredEnd &&
                item.args.size() == ranItem.args.size() &&
                SameFirstScheduleArg(item.args, ranItem.args);
     });
@@ -1017,6 +1023,7 @@ void Scheduler::SetItemRan(ScheduledItem& item, bool ran) {
                         .ran = ran,
                         .startTime = item.startTime,
                         .endTime = item.endTime,
+                        .configuredEnd = item.configuredEnd,
                         .command = item.command,
                         .args = item.args,
                         .isPlaylist = item.isPlaylist });
@@ -1726,22 +1733,27 @@ Json::Value Scheduler::GetScheduleRange(time_t rangeStart, time_t rangeEnd,
     return result;
 }
 
-void Scheduler::SetTimeDelta(int delta, int timeLimit) {
+bool Scheduler::Extend(int delta, int timeLimit) {
     // Under the schedule lock: the load path reads and prunes m_extensions
     // there, and this runs on the command's thread.
     std::unique_lock<std::recursive_mutex> lock(m_scheduleLock);
     time_t now = time(NULL);
-    // The entry by its index: while a playlist is inserted into the scheduled
-    // one, the player's playlist name is the inserted one's.
-    size_t index = Player::INSTANCE.GetPriority();
-    m_extensions.push_back({ .madeAt = now,
-                             .until = timeLimit > 0 ? now + timeLimit : 0,
-                             .delta = delta,
-                             .playlist = index < m_Schedule.size() ? m_Schedule[index].playlist : "",
-                             .playlistStart = Player::INSTANCE.GetOrigStartTime(),
-                             .runStart = Player::INSTANCE.GetStartTime() });
+    ScheduleExtension e{ .madeAt = now,
+                         .until = timeLimit > 0 ? now + timeLimit : 0,
+                         .delta = delta };
+    // Read before the stop time changes, as a shorter one can end the playlist
+    // right away.  One that is stopping already ends whatever its stop time.
+    if (Player::INSTANCE.GetStatus() == FPP_STATUS_PLAYLIST_PLAYING) {
+        e.playlist = Player::INSTANCE.GetScheduledPlaylistName();
+        e.playlistStart = Player::INSTANCE.GetOrigStartTime();
+    }
+    if (!Player::INSTANCE.AdjustPlaylistStopTime(delta))
+        return false;
+
+    m_extensions.push_back(std::move(e));
     // Trigger a reload the next time Scheduler::ScheduleProc() is called
     m_loadSchedule = true;
+    return true;
 }
 
 bool Scheduler::StartNextScheduledItemNow() {
@@ -1863,8 +1875,7 @@ public:
             return std::make_unique<Command::ErrorResult>("Limit argument '" + args[1] + "' is not a number");
         }
 
-        if (Player::INSTANCE.AdjustPlaylistStopTime(seconds)) {
-            scheduler->SetTimeDelta(seconds, limit);
+        if (scheduler->Extend(seconds, limit)) {
             return std::make_unique<Command::Result>("Schedule Updated");
         }
         return std::make_unique<Command::ErrorResult>("Error extending Schedule");

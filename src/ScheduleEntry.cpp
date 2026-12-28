@@ -636,6 +636,65 @@ static void mapTimeString(const std::string& tm, int& h, int& m, int& s) {
     }
 }
 
+/*
+ * Move the start and end of an occurrence as the extensions did, one after the
+ * other.  Returns when one put the start at a time that had already passed, if
+ * it hasn't begun since; otherwise 0.
+ */
+time_t ScheduleEntry::ApplyExtensions(const std::vector<ScheduleExtension>& extensions, bool repeating,
+                                      time_t& start, time_t& end) const {
+    const time_t configuredStart = start;
+    const time_t configuredEnd = end;
+    // A time that an extension moved into the past hasn't happened.  Those
+    // after that still move it, as they can undo that one.
+    time_t startSkipped = 0;
+    time_t endSkipped = 0;
+
+    // Whether a playlist that started at 'when' is this one, or one of the runs
+    // of an entry that repeats at an interval.
+    auto isThis = [&](const std::string& name, time_t when) {
+        return (name == playlist) && (when >= start) && (repeating ? (when < end) : (when == start));
+    };
+
+    for (const auto& e : extensions) {
+        if (startSkipped && repeating && playlist.empty()) {
+            // A command has begun once the time of a later run has come
+            time_t next = startSkipped + repeatInterval - ((startSkipped - start) % repeatInterval);
+            if ((next <= e.madeAt) && (next < end))
+                startSkipped = 0;
+        }
+
+        // Moves what is still to come.  What the limit reaches goes by the
+        // configured time, so that extending twice, or taking an extension
+        // back, moves the entries after the show as often as the show.
+        auto move = [&e](time_t configured, time_t& moved, time_t& skipped) {
+            if ((skipped || (moved > e.madeAt)) && (configured < e.until)) {
+                moved += e.delta;
+                skipped = (moved <= e.madeAt) ? e.madeAt : 0;
+            }
+        };
+
+        const bool playing = isThis(e.playlist, e.playlistStart);
+        if (playing && !repeating) {
+            // The end is the player's stop time, which it has moved.  With any
+            // other end the playlist could be played again once it stops.
+            end += e.delta;
+        } else {
+            move(configuredStart, start, startSkipped);
+            move(configuredEnd, end, endSkipped);
+        }
+
+        if (playing) {
+            startSkipped = endSkipped = 0;
+        } else if (startSkipped) {
+            auto it = e.startedSince.lower_bound({ playlist, start });
+            if ((it != e.startedSince.end()) && isThis(it->first, it->second))
+                startSkipped = 0;
+        }
+    }
+    return startSkipped;
+}
+
 void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtension>& extensions, time_t now) {
     // Local copies, as in GetOccurrencesOnDate(): GetTimeFromSun() writes the
     // day's resolved time into them, and writing it into the entry's own
@@ -674,43 +733,10 @@ void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtensi
 
     // Worked out before the check for what is over: an occurrence whose own time
     // has passed can have been moved to a time still to come.
+    const bool repeating = (repeatInterval > 0) && (startTime != endTime);
     time_t movedStart = startTime;
     time_t movedEnd = endTime;
-    time_t pending = 0;
-    time_t runStart = 0;
-    bool reached = false;
-    for (const auto& e : extensions) {
-        if ((e.playlistStart == movedStart) && (e.playlist == playlist)) {
-            // The player was playing this one and moved its stop time.  Follow
-            // that if the limit reaches the end here or the player now stops
-            // before it, and from then on for all of the run: a playlist whose
-            // end here changes to one that isn't the player's is played again.
-            if (runStart != e.runStart) {
-                runStart = e.runStart;
-                pending = 0;
-                reached = false;
-            }
-            pending += e.delta;
-            reached = reached || (pending < 0) || (endTime < e.until);
-            if (reached) {
-                movedEnd += pending;
-                pending = 0;
-            }
-            continue;
-        }
-
-        // Which times a limit reaches goes by the configured ones, so that
-        // extending twice, or taking an extension back, moves the entries after
-        // the show as often as the show.
-        const bool startToCome = movedStart > e.madeAt;
-        const bool endToCome = movedEnd > e.madeAt;
-        if (startToCome && (startTime < e.until)) {
-            movedStart += e.delta;
-        }
-        if (endToCome && (endTime < e.until)) {
-            movedEnd += e.delta;
-        }
-    }
+    const time_t skippedAt = ApplyExtensions(extensions, repeating, movedStart, movedEnd);
 
     // A command occurrence has no duration (the UI saves endTime = startTime),
     // so once its second passed it used to be dropped here -- by any reload in
@@ -726,17 +752,22 @@ void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtensi
         return;
     }
 
+    const time_t configuredEnd = endTime;
     startTime = movedStart;
     endTime = movedEnd;
 
+    // The catch-up must not run a skipped command, as undoing the move would
+    // then run it a second time.
+    auto skipped = [&](time_t start) { return playlist.empty() && (start <= skippedAt); };
+
     // Occurrences end where the next one starts, half-open like every endTime
     // check.  Ending a second early let a lower entry start in the gap (#3141).
-    if ((repeatInterval > 0) && (startTime != endTime)) {
+    if (repeating) {
         time_t horizon = now + SCHEDULE_REPEAT_HORIZON_S;
         time_t newEnd = std::min(startTime + repeatInterval, endTime);
         while ((startTime < endTime) && (startTime < horizon)) {
-            if (newEnd >= cutoff) {
-                startEndTimes.emplace_back(startTime, newEnd);
+            if ((newEnd >= cutoff) && !skipped(startTime)) {
+                startEndTimes.push_back({ startTime, newEnd, std::min(startTime + repeatInterval, configuredEnd) });
             }
             newEnd += repeatInterval;
             if (newEnd > endTime) {
@@ -744,8 +775,8 @@ void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtensi
             }
             startTime += repeatInterval;
         }
-    } else {
-        startEndTimes.emplace_back(startTime, endTime);
+    } else if (!skipped(startTime)) {
+        startEndTimes.push_back({ startTime, endTime, configuredEnd });
     }
 }
 

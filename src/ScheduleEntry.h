@@ -11,6 +11,7 @@
  * included LICENSE.LGPL file.
  */
 
+#include <set>
 #include <string>
 #include "fpp-json.h"
 #include <time.h>
@@ -98,15 +99,22 @@ private:
 };
 
 // One Extend Schedule: what starts or ends before 'until' and was still to come
-// at 'madeAt' is 'delta' seconds later (or earlier).  The player has moved the
-// stop time of what it was playing by itself; the last three say what that was.
+// at 'madeAt' is 'delta' seconds later (or earlier).
 struct ScheduleExtension {
     time_t madeAt;
     time_t until; // 0 without a Limit
     int delta;
+    // What the player was playing and moved the stop time of, if anything
     std::string playlist;
-    time_t playlistStart; // the occurrence's
-    time_t runStart;      // later if it was interrupted and started again
+    time_t playlistStart;
+    // The scheduled playlists started since, until the next extension
+    std::set<std::pair<std::string, time_t>> startedSince;
+};
+
+struct ScheduleOccurrence {
+    time_t start;
+    time_t end;
+    time_t configuredEnd; // the end that no extension moved
 };
 
 class ScheduleEntry {
@@ -143,6 +151,7 @@ public:
     // 'now' is taken once per schedule load and passed to every call, so
     // that every occurrence of the load is anchored to the same week.
     void pushStartEndTimes(int day, const std::vector<ScheduleExtension>& extensions, time_t now);
+    time_t ApplyExtensions(const std::vector<ScheduleExtension>& extensions, bool repeating, time_t& start, time_t& end) const;
 
     // Occurrence expansion anchored to an absolute calendar date rather than to
     // an offset from today.  pushStartEndTimes() can only ever describe the
@@ -177,7 +186,7 @@ public:
     int repeatInterval;
 
     std::vector<std::pair<int, int>> startEndSeconds;
-    std::vector<std::pair<time_t, time_t>> startEndTimes;
+    std::vector<ScheduleOccurrence> startEndTimes;
 
     int startDate; // YYYYMMDD format as an integer
     int endDate;   // YYYYMMDD format as an integer
