@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fnmatch.h>
 #include <functional>
 #include <list>
@@ -99,8 +100,9 @@ int InitEffects(void) {
 
     if ((getFPPmode() == REMOTE_MODE) &&
         CheckForHostSpecificFile(getSetting("HostName").c_str(), localFilename)) {
-        localFilename = "background_";
-        localFilename += getSetting("HostName");
+        // The name of the file that was found: background-<HostName>.eseq and
+        // background_<HostName>.eseq are both accepted.
+        localFilename = std::filesystem::path(localFilename).stem().string();
 
         LogInfo(VB_EFFECT, "Automatically starting background effect "
                            "sequence %s\n",

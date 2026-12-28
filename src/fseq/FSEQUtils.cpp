@@ -216,6 +216,50 @@ int parseArguments(int argc, char** argv) {
     return this_option_optind;
 }
 
+// Text that can go into the JSON as it is: UTF-8, as the name of a song may
+// hold any letter, without the control characters below 32, which JSON doesn't
+// allow in a string.  Anything else is binary data.
+static bool isText(const std::string& data) {
+    for (size_t i = 0; i < data.size();) {
+        unsigned char c = data[i];
+        if (c < 32) {
+            return false;
+        }
+        int more = 0; // bytes that follow this one in the same character
+        uint32_t cp = c;
+        if (c >= 0xF0 && c <= 0xF4) {
+            more = 3;
+            cp = c & 0x07;
+        } else if (c >= 0xE0 && c < 0xF0) {
+            more = 2;
+            cp = c & 0x0F;
+        } else if (c >= 0xC2 && c < 0xE0) {
+            more = 1;
+            cp = c & 0x1F;
+        } else if (c >= 0x80) {
+            return false;
+        }
+        if (data.size() - i <= (size_t)more) {
+            return false;
+        }
+        for (int j = 1; j <= more; j++) {
+            unsigned char next = data[i + j];
+            if ((next & 0xC0) != 0x80) {
+                return false;
+            }
+            cp = (cp << 6) | (next & 0x3F);
+        }
+        // Longer than it needs to be, half of a UTF-16 pair, or past the last
+        // character there is.
+        if ((more == 2 && cp < 0x800) || (more == 3 && cp < 0x10000) ||
+            (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) {
+            return false;
+        }
+        i += more + 1;
+    }
+    return true;
+}
+
 static std::string escape(const std::string& data) {
     std::string out;
     out.reserve(data.size() + 16);
@@ -307,15 +351,8 @@ int main(int argc, char* argv[]) {
                         std::string vs(raw, vlen);
                         // Gate on the truncated view that is actually emitted:
                         // bytes past the first NUL are never printed, so they
-                        // must not flip a truncated-ASCII value to binary.
-                        bool allAscii = true;
-                        for (unsigned char b : vs) {
-                            if (b < 32 || b > 127) {
-                                allAscii = false;
-                                break;
-                            }
-                        }
-                        if (allAscii) {
+                        // must not flip a truncated text value to binary.
+                        if (isText(vs)) {
                             if (!first) {
                                 printf(", ");
                             } else {
