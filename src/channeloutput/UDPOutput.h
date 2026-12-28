@@ -128,6 +128,11 @@ public:
     // started; UDPOutput pairs the two calls through this instead.
     bool started = false;
 
+    // Cleared by SaveFrame() and set, before FrameSent(), as the frame goes
+    // out.  While it is false the saved frame is not what the controller
+    // shows, so NeedToOutputFrame() can't leave out what matches it.
+    bool savedFrameSent = true;
+
     UDPOutputData(UDPOutputData const&) = delete;
     void operator=(UDPOutputData const& x) = delete;
 

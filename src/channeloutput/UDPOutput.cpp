@@ -514,6 +514,7 @@ in_addr_t UDPOutputData::toInetAddr(const std::string& ipAddress, bool& valid) {
 
 void UDPOutputData::SaveFrame(unsigned char* channelData, int len) {
     if (deDuplicate && len >= 0) {
+        savedFrameSent = false;
         if (lastData == nullptr || len > lastDataSize) {
             // Frame length is constant for a given output object today; this
             // path is defensive, for a subclass or future caller that passes a
@@ -546,7 +547,10 @@ void UDPOutputData::SaveFrame(unsigned char* channelData, int len) {
 }
 
 bool UDPOutputData::NeedToOutputFrame(unsigned char* channelData, int startChannel, int savedIdx, int count) {
-    if (deDuplicate && skippedFrames < 10) {
+    // A frame can be prepared, and saved, without being sent: the data changed
+    // first, as a stop's blanking does.  The controller doesn't show that one,
+    // so nothing may be left out for matching it.
+    if (deDuplicate && savedFrameSent && skippedFrames < 10) {
         // Not saved yet, or (defensively) the caller wants a range the saved
         // frame does not cover.  Report it as changed so it is sent and
         // SaveFrame() can grow the buffer; never compare against bytes outside
@@ -1571,6 +1575,7 @@ int UDPOutput::SendData(unsigned char* channelData) {
     for (auto a : outputs) {
         // A skipped output prepared nothing, so it has nothing to commit.
         if (!skippedOutputs.count(a)) {
+            a->savedFrameSent = true;
             a->FrameSent();
         } else {
             auto k = outputKeys.find(a);
