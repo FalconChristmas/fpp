@@ -1673,12 +1673,13 @@ int32_t PixelOverlayModel::updateRunningEffects() {
 
 void PixelOverlayModel::setRunningEffect(RunningEffect* ef, int32_t firstUpdateMS) {
     std::unique_lock<std::recursive_mutex> l(effectLock);
-    if (runningEffect) {
-        if (runningEffect != ef) {
-            delete runningEffect;
-        }
-        PixelOverlayManager::INSTANCE.removePeriodicUpdate(this);
+    if (runningEffect && runningEffect != ef) {
+        delete runningEffect;
     }
+    // Also with no effect running: setRunningEffect(nullptr, ..) leaves the
+    // model scheduled, and an effect set on a model that is in the schedule
+    // twice runs early and too fast.
+    PixelOverlayManager::INSTANCE.removePeriodicUpdate(this);
     runningEffect = ef;
     PixelOverlayManager::INSTANCE.addPeriodicUpdate(firstUpdateMS, this);
 }
