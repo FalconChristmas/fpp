@@ -37,7 +37,7 @@
             <li><b>Play</b> (green, <code>StartPlaylistNow()</code>) — Starts the selected playlist from the beginning.</li>
             <li><b>Previous</b> (<code>PreviousPlaylistEntry()</code> via <code>POST api/command</code> “Prev Playlist Item”) — Jumps to previous entry.</li>
             <li><b>Next</b> (<code>NextPlaylistEntry()</code> via <code>Next Playlist Item</code>) — Jumps to next entry.</li>
-            <li><b>Stop Gracefully</b> (<code>StopGracefully()</code>) — Lets the current sequence finish, then stops.</li>
+            <li><b>Stop Gracefully</b> (<code>StopGracefully()</code>) — Lets the current sequence finish, then stops. During the pause between two items it doesn’t play the next one: it goes straight to the Lead Out, or stops if there is none.</li>
             <li><b>Stop After Loop</b> (<code>StopGracefullyAfterLoop()</code>) — Finishes the current Main Playlist loop, then stops (honors Lead Out).</li>
             <li>While a playlist is stopping (either of the two buttons above), <b>Next</b> still works: with <b>Stop Gracefully</b> it ends the current entry and goes on to the Lead Out; with <b>Stop After Loop</b> it steps through the loop as usual, then to the Lead Out. In the Lead Out, <b>Previous</b> and <b>Next</b> step through it and stay within it.</li>
             <li><b>Stop Now</b> (red, <code>StopNow()</code>) — Stops immediately.</li>
