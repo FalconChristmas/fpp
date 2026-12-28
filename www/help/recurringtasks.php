@@ -24,7 +24,7 @@
     <li><b>Status + View</b> — Status text plus an eye button:
         <ul>
             <li><code>never run</code> (muted) when the task has not yet run.</li>
-            <li><code>OK @ {local time}</code> (green) or <code>Error @ {local time}</code> (red, hover shows <code>lastError</code>) after at least one run, sourced from <code>api/fppd/recurringtasks</code> mapped by task name.</li>
+            <li><code>OK @ {local time}</code> (green) or <code>Error @ {local time}</code> (red, hover shows <code>lastError</code>, for example that the task’s Command Preset no longer exists) after at least one run, sourced from <code>api/fppd/recurringtasks</code> mapped by task name.</li>
             <li><b>View eye</b> (hidden until the row targets a Result Variable) — Opens the current value of that Variable with staleness context. It reads from <code>GET api/variables</code> (the listing with <code>lastUpdated</code>) rather than the plain-text value, so the popup can show <b>Last updated: 8s ago — this is the Variable’s current value, which may predate the most recent Test Run if that run errored</b> plus the value itself with Copy to Clipboard. The eye is shown whenever the task has a <code>resultVariable</code>, even before the first run, so you can see what another writer has left there.</li>
         </ul>
     </li>
