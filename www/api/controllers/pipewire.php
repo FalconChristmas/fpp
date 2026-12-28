@@ -139,6 +139,19 @@ function pw_not_saved_warning($path, $answer, $applied)
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Helper: whether a node, by its name, is the stream that a combine-stream
+// makes for a target.
+// KEEP IN SYNC with isCombineStream() in src/boot/FPPINIT_Audio.cpp.
+function pw_is_combine_stream($nodeName, $combineNodeName, $targetNodeName)
+{
+    // The whole name: "output.fpp_input_mix_..." is also how the streams of an
+    // input group "Mix 2" begin.  A dot is in no combine-stream's own name.
+    return $nodeName === $combineNodeName
+        || strpos($nodeName, $combineNodeName . '.') === 0
+        || $nodeName === 'output.' . $combineNodeName . '_' . $targetNodeName;
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // Helper: the internal streams a combine-stream creates for its targets.
 //
 // A routing path (input group -> output group) has no node of its own: it is
@@ -163,10 +176,7 @@ function pw_find_combine_streams($objects, $combineNodeName, $targetNodeName)
         $target = isset($props['node.target']) ? $props['node.target'] : '';
         $targetObj = isset($props['target.object']) ? $props['target.object'] : '';
 
-        $nameMatches = ($nm === $combineNodeName)
-            || strpos($nm, $combineNodeName . '.') === 0
-            || strpos($nm, 'output.' . $combineNodeName . '_') === 0;
-        if (!$nameMatches)
+        if (!pw_is_combine_stream($nm, $combineNodeName, $targetNodeName))
             continue;
         if ($target !== $targetNodeName && $targetObj !== $targetNodeName)
             continue;
@@ -3335,14 +3345,14 @@ function PipeWireEntityStates($nodes, $targets)
         }
 
         // Routing paths: the combine-stream's internal output for a given
-        // destination is identified by node.target, the same test
-        // SetRoutingPathVolume() uses to find the node it writes.
+        // destination, by the same test SetRoutingPathVolume() uses to find
+        // the node it writes.
         foreach ($ogNodeById as $ogId => $ogNode) {
             $state = 'unknown';
             foreach ($nodes as $nm => $st) {
                 if (!isset($targets[$nm]) || $targets[$nm] !== $ogNode)
                     continue;
-                if (strpos($nm, $busNode) === false)
+                if (!pw_is_combine_stream($nm, $busNode, $ogNode))
                     continue;
                 $state = $st;
                 break;
