@@ -217,7 +217,8 @@ int parseArguments(int argc, char** argv) {
 }
 
 // Text that can go into the JSON as it is: UTF-8, as the name of a song may
-// hold any letter, without control characters.  Anything else is binary data.
+// hold any letter, without the control characters below 32, which JSON doesn't
+// allow in a string.  Anything else is binary data.
 static bool isText(const std::string& data) {
     for (size_t i = 0; i < data.size();) {
         unsigned char c = data[i];
