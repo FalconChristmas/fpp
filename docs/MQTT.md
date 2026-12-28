@@ -69,8 +69,8 @@ Message Example for system_info
 Message Example for fppd_status
 -------------------------------
 
-`disk` is in bytes. `Media` is the storage holding FPP's media directory and `Root` the one holding
-the OS; they are often the same. It is only in the MQTT message, not in `api/fppd/status`.
+`disk` has the size and free space, in bytes, of each local storage filesystem by mountpoint.
+Memory filesystems (tmpfs) and network shares are left out. It is only in the MQTT message, not in `api/fppd/status`.
 
 ```json
 {
@@ -91,13 +91,13 @@ the OS; they are often the same. It is only in the MQTT message, not in `api/fpp
     "current_song": "",
     "dateStr": "Fri Jan 26",
     "disk": {
-        "Media": {
+        "/": {
             "Free": 21474836480,
             "Total": 31268536320
         },
-        "Root": {
-            "Free": 21474836480,
-            "Total": 31268536320
+        "/home/fpp/media": {
+            "Free": 107374182400,
+            "Total": 125829120000
         }
     },
     "fppd": "running",

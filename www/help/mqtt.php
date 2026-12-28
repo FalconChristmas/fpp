@@ -121,7 +121,7 @@ require_once '../config.php';
 </thead>
 <tbody>
 <tr><td>playlist_details</td><td>Full playlist status as JSON. Set frequency with "MQTT Playlist Publish Frequency"</td></tr>
-<tr><td>fppd_status</td><td>Complete FPPD status as JSON, including storage size and free space in bytes (<code>disk</code>). Set frequency with "MQTT Status Publish Frequency"</td></tr>
+<tr><td>fppd_status</td><td>Complete FPPD status as JSON, including size and free space in bytes of each storage mountpoint (<code>disk</code>). Set frequency with "MQTT Status Publish Frequency"</td></tr>
 <tr><td>port_status</td><td>Output port sensor data as JSON. Set frequency with "MQTT Port Status Publish Frequency"</td></tr>
 </tbody>
 </table>

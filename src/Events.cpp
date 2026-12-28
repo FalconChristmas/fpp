@@ -18,19 +18,30 @@
 #include <chrono>
 #include <climits>
 #include <condition_variable>
+#include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <list>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <poll.h>
 #include <semaphore>
 #include <string>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <thread>
 #include <unistd.h>
 #include <utility>
 #include <vector>
+
+#ifdef PLATFORM_OSX
+#include <sys/mount.h>
+#include <sys/param.h>
+#else
+#include <mntent.h>
+#endif
 
 #include "CurlManager.h"
 #include "OutputMonitor.h"
@@ -98,14 +109,81 @@ public:
 
 extern void GetCurrentFPPDStatus(Json::Value& result);
 
-// Size and free space, in bytes, of the filesystem holding path.  Named and
-// computed as api/system/info does (free is what a non-root user can use).
-static void AddDiskSpace(Json::Value& disk, const char* name, const std::string& path) {
-    struct statvfs fs;
-    if (statvfs(path.c_str(), &fs) == 0) {
-        disk[name]["Free"] = (Json::UInt64)fs.f_bavail * fs.f_frsize;
-        disk[name]["Total"] = (Json::UInt64)fs.f_blocks * fs.f_frsize;
+// Where local storage is mounted.  Only block devices, plus "/" whatever it is
+// (an overlay in Docker): that leaves out tmpfs, proc and the like, and network
+// shares, where asking for the free space can block for as long as the server
+// is away.
+static std::vector<std::string> ReadStorageMounts() {
+    std::vector<std::string> mounts;
+#ifdef PLATFORM_OSX
+    struct statfs* fs = nullptr;
+    int count = getmntinfo_r_np(&fs, MNT_NOWAIT);
+    for (int x = 0; x < count; x++) {
+        // MNT_DONTBROWSE is macOS's own volumes, which share the space of "/"
+        if ((fs[x].f_flags & MNT_LOCAL) && !(fs[x].f_flags & MNT_DONTBROWSE)) {
+            mounts.push_back(fs[x].f_mntonname);
+        }
     }
+    free(fs);
+#else
+    FILE* f = setmntent("/proc/self/mounts", "re");
+    if (!f) {
+        return mounts;
+    }
+    struct mntent ent;
+    char buf[4096];
+    while (getmntent_r(f, &ent, buf, sizeof(buf))) {
+        std::string device = ent.mnt_fsname;
+        std::string dir = ent.mnt_dir;
+        bool isBlockDevice = startsWith(device, "/dev/") && strcmp(ent.mnt_type, "squashfs");
+        // Docker binds single files, such as /etc/hosts, from the host's disk
+        struct stat st;
+        if ((dir == "/" || isBlockDevice) && stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+            mounts.push_back(dir);
+        }
+    }
+    endmntent(f);
+#endif
+    return mounts;
+}
+
+// The list above, read again only when something is mounted or unmounted: a
+// path nothing is mounted on any more would report its parent's space.  For
+// the publish thread only.
+static const std::vector<std::string>& GetStorageMounts() {
+    static std::vector<std::string> mounts;
+#ifdef PLATFORM_OSX
+    mounts = ReadStorageMounts();
+#else
+    // The kernel flags POLLERR | POLLPRI on this file after a mount change
+    static int fd = -1;
+    bool changed = false;
+    if (fd < 0) {
+        fd = open("/proc/self/mounts", O_RDONLY | O_CLOEXEC);
+        changed = true;
+    } else {
+        struct pollfd pfd = { fd, POLLPRI, 0 };
+        changed = poll(&pfd, 1, 0) > 0;
+    }
+    if (changed) {
+        mounts = ReadStorageMounts();
+    }
+#endif
+    return mounts;
+}
+
+// Size and free space, in bytes, by mountpoint.  Free is what a non-root user
+// can use, as in api/system/info.
+static Json::Value GetDiskSpace() {
+    Json::Value disk(Json::objectValue);
+    for (auto& dir : GetStorageMounts()) {
+        struct statvfs fs;
+        if (statvfs(dir.c_str(), &fs) == 0) {
+            disk[dir]["Free"] = (Json::UInt64)fs.f_bavail * fs.f_frsize;
+            disk[dir]["Total"] = (Json::UInt64)fs.f_blocks * fs.f_frsize;
+        }
+    }
+    return disk;
 }
 
 class PublishFPPDStatus : public EventNotifier {
@@ -119,8 +197,7 @@ public:
         GetCurrentFPPDStatus(json);
         // Added here rather than in GetCurrentFPPDStatus(), which also feeds
         // the status API and the web UI's WebSocket.
-        AddDiskSpace(json["disk"], "Media", FPP_DIR_MEDIA("/upload"));
-        AddDiskSpace(json["disk"], "Root", "/");
+        json["disk"] = GetDiskSpace();
 
         std::stringstream buffer;
         buffer << json << std::endl;
