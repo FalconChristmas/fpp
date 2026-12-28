@@ -850,6 +850,11 @@ function WriteSettingToFile($settingName, $new_setting_value, $plugin = "")
         $filename = $settings['configDirectory'] . "/plugin." . $plugin;
     }
 
+    // A boolean (from a plugin's PHP) is stored like a checkbox; as text, false
+    // would be empty.
+    if (is_bool($new_setting_value)) {
+        $new_setting_value = $new_setting_value ? "1" : "0";
+    }
     // A trailing line break (e.g. from command output) is dropped by the reader
     // anyway; anything else invalid is refused (see IsValidSettingValue()).
     if (is_string($new_setting_value)) {
