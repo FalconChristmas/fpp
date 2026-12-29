@@ -3613,6 +3613,7 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
         result["current_sequence"] = "";
         result["current_song"] = "";
         result["seconds_played"] = "0";
+        result["seconds_elapsed"] = "0"; // the status page works out the progress from it
         result["seconds_remaining"] = "0";
         result["time_elapsed"] = "00:00";
         result["time_remaining"] = "00:00";
