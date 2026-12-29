@@ -3609,11 +3609,12 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
     } else {
         // No current entry (between items, or a dynamic entry with nothing
         // resolved).  Emit the same placeholders the idle branch above uses so
-        // the status JSON keeps a stable shape for API consumers.
+        // the status JSON keeps a stable shape for API consumers, and
+        // seconds_elapsed, as the status page works out the progress from it.
         result["current_sequence"] = "";
         result["current_song"] = "";
         result["seconds_played"] = "0";
-        result["seconds_elapsed"] = "0"; // the status page works out the progress from it
+        result["seconds_elapsed"] = "0";
         result["seconds_remaining"] = "0";
         result["time_elapsed"] = "00:00";
         result["time_remaining"] = "00:00";
