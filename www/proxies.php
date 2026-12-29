@@ -150,13 +150,40 @@
                 "<tr class=''>" +
                 "<td>" + (currentRows + 1) + "</td>" +
                 "<td>&nbsp;&nbsp;&nbsp;" + host + "</td>" +
-                "<td id='" + descCellId + "'>&nbsp;&nbsp;&nbsp;" + description + "</td>" +
+                "<td id='" + descCellId + "'>&nbsp;&nbsp;&nbsp;" + EscapeHtml(description) + "</td>" +
                 "<td>" +
                 <? if (!$settings['hideExternalURLs']) { ?>
                     "<a target='_blank' href='proxy/" + host + "/'>" + host + "</a>" +
                 <? } ?>
                 "</td></tr>"
             );
+        }
+
+        // Name a DHCP client that didn't answer as an FPP: the type and name
+        // MultiSync has for it, else the description saved for it, if any.
+        function DescribeDHCPClient(proxy, multiSyncRequest) {
+            multiSyncRequest.always(function (data, status) {
+                // fppd may be stopped: carry on without its list
+                var systems = (status === 'success' && data && data.systems) || [];
+                // An address that changed hands or name is listed once for each,
+                // until the old one times out: the newest is the best guess.
+                var newest = null;
+                systems.forEach(function (s) {
+                    if (s.address === proxy.host && (!newest || s.lastSeen >= newest.lastSeen)) {
+                        newest = s;
+                    }
+                });
+
+                var cell = $("#dhcpDesc_" + proxy.host.replace(/\./g, "_"));
+                // typeId 0 is a device MultiSync could not identify
+                if (newest && newest.typeId > 0) {
+                    var name = newest.hostname;
+                    cell.text("DHCP (" + newest.type +
+                        (name && name !== proxy.host ? ": " + name : "") + ")");
+                } else if (!(proxy.description || '').trim()) {
+                    cell.text("DHCP - not identified");
+                }
+            });
         }
 
         function RenumberColumns(tableName) {
@@ -283,9 +310,12 @@
                         }
                     }
 
+                    var multiSyncRequest = null;
                     for (var i = 0; i < proxyInfos.length; i++) {
                         if (proxyInfos[i].dhcp) {
-                            (function (ip) {
+                            multiSyncRequest = multiSyncRequest || $.getJSON('api/fppd/multiSyncSystems');
+                            (function (proxy) {
+                                let ip = proxy.host;
                                 let descCellId = "dhcpDesc_" + ip.replace(/\./g, "_");
                                 $.ajax({
                                     url: "proxy/" + ip + "/api/system/info",
@@ -296,15 +326,16 @@
                                             let cell = $("#" + descCellId);
                                             // Set Description for DHCP
                                             cell.text("DHCP (FPP Instance: " + data.HostName + ")");
+                                        } else {
+                                            DescribeDHCPClient(proxy, multiSyncRequest);
                                         }
                                     },
                                     error: function () {
                                         // Set Description when not FPP
-                                        let cell = $("#" + descCellId);
-                                        cell.text("DHCP - System Type not recognised");
+                                        DescribeDHCPClient(proxy, multiSyncRequest);
                                     }
                                 });
-                            })(proxyInfos[i].host);
+                            })(proxyInfos[i]);
                         }
                     }
                     initialProxiesState = getCurrentProxiesState();

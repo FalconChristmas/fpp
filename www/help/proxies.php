@@ -11,7 +11,7 @@
 
 <h4>DHCP Proxied Hosts (Auto Populated)</h4>
 <ul>
-    <li><b>Table</b> — Auto-discovered hosts learned from DHCP leases on this FPP’s own DHCP server (the “Tethering” / “DHCP Server” interface in Network Settings). Each row shows the lease hostname and the leased IP, refreshed from the lease file. This is read-only; you cannot Add/Edit here — entries appear and disappear as devices obtain and release leases.</li>
+    <li><b>Table</b> — Auto-discovered hosts learned from DHCP leases on this FPP’s own DHCP server (the “Tethering” / “DHCP Server” interface in Network Settings). Each row shows the leased IP and the name of the FPP or controller there, if FPP can tell. “Not identified” only means it can’t; the device is still proxied. To rename a controller, change the name on the controller itself; it can take over an hour, or an FPPD restart, to show here. This list is read-only: entries come and go with their leases.</li>
     <li><b>When it appears</b> — Only when this FPP is acting as the network’s DHCP server (e.g. show-LAN master). If you are not serving DHCP, this table stays empty, which is normal.</li>
 </ul>
 
