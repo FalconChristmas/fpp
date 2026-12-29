@@ -1662,7 +1662,6 @@ static bool RemotesKeepShowAfterRestart(const char* argv0) {
     // A scheduled playlist comes back only if the schedule starts it, and one
     // started by hand only if the schedule has nothing else to start.  Asked for
     // the seconds the restart may take too: the schedule moves on meanwhile.
-    scheduler->ReloadScheduleFile();
     const std::time_t now = time(nullptr);
     for (std::time_t when : { now, now + 10 }) {
         std::string due = scheduler->GetPlaylistForStartAt(when);

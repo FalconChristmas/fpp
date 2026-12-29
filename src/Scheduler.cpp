@@ -294,10 +294,10 @@ std::string Scheduler::GetPlaylistForStartAt(std::time_t when) {
 
     std::unique_lock<std::recursive_mutex> lock(m_scheduleLock);
     // Extend Schedule is not in the file, so an fppd that starts knows nothing of
-    // it.  Dropped for good, as this fppd is ending.
+    // it.  Dropped for good, as this fppd is ending.  Loaded in any case: another
+    // thread may have done the load that was asked for, with the extension.
     m_timeDelta = 0;
-    if (m_loadSchedule)
-        LoadScheduleFromFile();
+    LoadScheduleFromFile();
 
     const ScheduledItem* best = nullptr;
     for (const auto& itemTime : m_scheduledItems) {
