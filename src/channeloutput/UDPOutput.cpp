@@ -24,6 +24,8 @@
 #include <sys/socket.h>
 #include <ifaddrs.h>
 #include <netdb.h>
+#include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
 
 #include <curl/curl.h>
@@ -1612,6 +1614,13 @@ int UDPOutput::SendData(unsigned char* channelData) {
             // a copy: the list itself can grow under socketMutex while the
             // stats thread runs; the entries live as long as this instance
             std::thread([this, dests = std::move(dests), outs = outputs]() {
+#ifndef PLATFORM_OSX
+                // A new thread inherits its creator's scheduling policy: here
+                // the output thread's SCHED_FIFO, which the tc children would
+                // inherit in turn.  Not for a diagnostic.
+                struct sched_param param = {};
+                pthread_setschedparam(pthread_self(), SCHED_OTHER, &param);
+#endif
                 SetThreadName("FPP-UDPStats");
                 try {
                     CheckLocalDrops();
