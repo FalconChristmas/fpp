@@ -73,7 +73,8 @@ public:
     std::string GetPlaylistThatShouldBePlaying(int& repeat);
     Json::Value GetInfo(void);
     Json::Value GetSchedule(void);
-    // What an fppd that starts at that time will play, "" for nothing.
+    // What an fppd that starts at that time will play, "" for nothing.  Only for
+    // an fppd that is ending: it forgets what Extend Schedule moved.
     std::string GetPlaylistForStartAt(std::time_t when);
 
     // One expanded occurrence of a schedule entry, used while building the
