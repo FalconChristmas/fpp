@@ -1615,9 +1615,9 @@ int UDPOutput::SendData(unsigned char* channelData) {
             // stats thread runs; the entries live as long as this instance
             std::thread([this, dests = std::move(dests), outs = outputs]() {
 #ifndef PLATFORM_OSX
-                // A new thread inherits its creator's scheduling policy: here
-                // the output thread's SCHED_FIFO, which the tc children would
-                // inherit in turn.  Not for a diagnostic.
+                // A new thread inherits its creator's scheduling policy: here the
+                // output thread's SCHED_FIFO, which the tc children would inherit in
+                // turn.  This is only a diagnostic, so run it at normal priority.
                 struct sched_param param = {};
                 pthread_setschedparam(pthread_self(), SCHED_OTHER, &param);
 #endif
