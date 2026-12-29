@@ -30,8 +30,8 @@ function showMqttHelpTable() {
 <td>Turns repeat on if payload is <code>1</code>, otherwise turns repeat off.</td>
 </tr>
 <tr>
-<td><code><?= $base ?>/set/playlist/${PLAYLISTNAME}/sectionPosition</code></td>
-<td>Payload contains an integer position within the playlist (0-based).</td>
+<td><code><?= $base ?>/set/playlist/${PLAYLISTNAME}/startPosition</code></td>
+<td>Sets the item in the playlist (zero based) to play next, once the current item ends. Items are counted across the lead-in, main playlist and lead-out.</td>
 </tr>
 <tr>
 <td><code><?= $base ?>/set/playlist/${PLAYLISTNAME}/stop/now</code></td>

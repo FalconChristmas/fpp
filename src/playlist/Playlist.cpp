@@ -2751,12 +2751,13 @@ void Playlist::SetNextItem(const std::string& item) {
     const char* refused = nullptr;
     char* end = nullptr;
     long row = strtol(item.c_str(), &end, 10);
+    bool isNumber = (end != item.c_str()) && (item.find_first_not_of(" \t\r\n", end - item.c_str()) == std::string::npos);
     if (!IsPlaying()) {
         refused = "nothing is playing";
     } else if ((running == FPP_STATUS_STOPPING_GRACEFULLY) ||
                ((running == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP) && (m_currentSectionStr == "LeadOut"))) {
         refused = "the playlist is stopping";
-    } else if ((end == item.c_str()) || !IsLoadedRow(row)) {
+    } else if (!isNumber || !IsLoadedRow(row)) {
         refused = "the playlist that is playing has no such item";
     }
     if (refused) {
