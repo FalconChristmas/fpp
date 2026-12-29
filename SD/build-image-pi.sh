@@ -51,7 +51,9 @@ SKIP_FPPOS="${SKIP_FPPOS:-0}"                # 1 => skip squashfs generation
 SKIP_ZIP="${SKIP_ZIP:-0}"                    # 1 => leave raw .img only, no zip
 USE_LOCAL_SRC="${USE_LOCAL_SRC:-0}"          # 1 => seed /opt/fpp from local tree
 CCACHE_SEED="${CCACHE_SEED:-}"                # start from this ccache-*.tar.gz
-FPP_SRC_DIR="${FPP_SRC_DIR:-$(readlink -f "$(dirname "$(readlink -f "$0")")/..")}"
+# Looked up here, as a relative $0 can no longer be found after the cd below.
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+FPP_SRC_DIR="${FPP_SRC_DIR:-$(readlink -f "$SCRIPT_DIR/..")}"
 # Default OFF (don't skip) - need the latest fixes for various GPU/media issues
 SKIP_KERNEL_UPDATE="${SKIP_KERNEL_UPDATE:-0}"    # 1 => skip rpi-update next
 
@@ -714,7 +716,7 @@ echo "uninitialized" > /etc/machine-id
 CHROOT_EOF
 chmod +x "$ROOT_MNT/tmp/fpp-chroot-install.sh"
 
-. "$(dirname "$(readlink -f "$0")")/image-ccache.sh"
+. "$SCRIPT_DIR/image-ccache.sh"
 start_ccache "$ROOT_MNT/root/.cache/ccache" "$CCACHE_SEED"
 
 chroot "$ROOT_MNT" /tmp/fpp-chroot-install.sh

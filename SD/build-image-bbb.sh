@@ -74,7 +74,9 @@ SKIP_FPPOS="${SKIP_FPPOS:-0}"
 SKIP_ZIP="${SKIP_ZIP:-0}"
 USE_LOCAL_SRC="${USE_LOCAL_SRC:-0}"
 CCACHE_SEED="${CCACHE_SEED:-}"
-FPP_SRC_DIR="${FPP_SRC_DIR:-$(readlink -f "$(dirname "$(readlink -f "$0")")/..")}"
+# Looked up here, as a relative $0 can no longer be found after the cd below.
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+FPP_SRC_DIR="${FPP_SRC_DIR:-$(readlink -f "$SCRIPT_DIR/..")}"
 # Resolve the base image URL, print it on stdout, and exit. Used by CI to key
 # the base-image download cache on the discovered filename (no root / build).
 PRINT_BASE_IMAGE_URL="${PRINT_BASE_IMAGE_URL:-0}"
@@ -773,7 +775,7 @@ echo "uninitialized" > /etc/machine-id
 CHROOT_EOF
 chmod +x "$ROOT_MNT/tmp/fpp-chroot-install.sh"
 
-. "$(dirname "$(readlink -f "$0")")/image-ccache.sh"
+. "$SCRIPT_DIR/image-ccache.sh"
 start_ccache "$ROOT_MNT/root/.cache/ccache" "$CCACHE_SEED"
 
 chroot "$ROOT_MNT" /tmp/fpp-chroot-install.sh
