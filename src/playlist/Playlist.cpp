@@ -1367,6 +1367,7 @@ int Playlist::StopGracefullyImpl(int forceStop, int afterCurrentLoop) {
         m_status = FPP_STATUS_STOPPING_GRACEFULLY;
     }
     m_forceStop = forceStop;
+    m_requestedItem = -1;
     if (std::shared_ptr<Playlist> par = m_parent.load()) {
         par->StopGracefullyImpl(forceStop, afterCurrentLoop);
     }
@@ -1614,6 +1615,11 @@ int Playlist::Process(void) {
         StopOrSkipEntry(m_currentSection->at(m_sectionPosition));
     }
 
+    // An item asked for with SetNextItem() while none was playing, in the hold or
+    // the global pause below, plays instead of the one that waits there.  That
+    // one is only ended, and the item asked for follows without another pause.
+    bool skippedWaiting = false;
+
     // Holding off the next pass of an instant-only repeating playlist.
     if (m_loopHoldUntilMS) {
         if (GetMonotonicTimeMS() < m_loopHoldUntilMS) {
@@ -1621,10 +1627,15 @@ int Playlist::Process(void) {
         }
         m_loopHoldUntilMS = 0;
         m_loopStartMS = GetMonotonicTimeMS();
-        if (m_currentSection && m_sectionPosition < m_currentSection->size()) {
+        if (m_requestedItem != -1) {
+            skippedWaiting = true;
+            StopOrSkipEntry(CurrentEntry());
+        } else if (m_currentSection && m_sectionPosition < m_currentSection->size()) {
             StartPlayingWithGlobalPause(m_currentSection->at(m_sectionPosition));
         }
-        return 1;
+        if (!skippedWaiting) {
+            return 1;
+        }
     }
 
     // Handle global pause between sequences
@@ -1634,7 +1645,10 @@ int Playlist::Process(void) {
             LogDebug(VB_PLAYLIST, "Global pause between sequences completed, starting next item\n");
             m_isInGlobalPause = false;
             // Start the current item (which was delayed by the pause)
-            if (m_currentSection && m_sectionPosition < m_currentSection->size()) {
+            if (m_requestedItem != -1) {
+                skippedWaiting = true;
+                StopOrSkipEntry(CurrentEntry());
+            } else if (m_currentSection && m_sectionPosition < m_currentSection->size()) {
                 m_currentSection->at(m_sectionPosition)->StartPlayingOrFinish();
             }
         } else {
@@ -1678,7 +1692,7 @@ int Playlist::Process(void) {
         LogDebug(VB_PLAYLIST, "============================================================================\n");
 
         // Check if we should start a global pause before the next item
-        if (m_globalPauseBetweenSequencesMS > 0) {
+        if (m_globalPauseBetweenSequencesMS > 0 && !skippedWaiting) {
             bool isStoppingGracefully = (m_status == FPP_STATUS_STOPPING_GRACEFULLY || 
                                        m_status == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP);
             
@@ -1710,7 +1724,7 @@ int Playlist::Process(void) {
                 return 1;
             }
         }
-        if (m_stopAtPos != -1 && m_stopAtPos <= (GetPosition() - 1)) {
+        if (m_stopAtPos != -1 && m_stopAtPos <= (GetPosition() - 1) && m_requestedItem == -1) {
             if ((pl = SwitchToInsertedPlaylist(true)) != nullptr) {
                 return 1; // next tick processes pl; see the paused case above
             }
@@ -1731,7 +1745,9 @@ int Playlist::Process(void) {
         }
 
         auto currentEntry = m_currentSection->at(m_sectionPosition);
-        if (currentEntry->GetNextBranchType() == PlaylistEntryBase::PlaylistBranchType::Index) {
+        if (m_requestedItem != -1) {
+            GoToRequestedItem();
+        } else if (currentEntry->GetNextBranchType() == PlaylistEntryBase::PlaylistBranchType::Index) {
             if (currentEntry->GetNextSection() != "") {
                 LogDebug(VB_PLAYLIST, "Attempting Switch to %s section.\n",
                          currentEntry->GetNextSection().c_str());
@@ -2031,7 +2047,7 @@ PlaylistEntryBase* Playlist::PeekNextEntry(bool* ends) {
     }
     *ends = false;
     if (!m_immediatePlaylist.empty() || !m_insertedPlaylist.empty() || m_globalPauseBetweenSequencesMS > 0 ||
-        m_status == FPP_STATUS_STOPPING_GRACEFULLY || m_status == FPP_STATUS_STOPPING_NOW) {
+        m_requestedItem != -1 || m_status == FPP_STATUS_STOPPING_GRACEFULLY || m_status == FPP_STATUS_STOPPING_NOW) {
         return nullptr;
     }
     PlaylistEntryBase* cur = m_currentSection->at(m_sectionPosition);
@@ -2090,6 +2106,9 @@ static constexpr int MAX_INSERTED_PLAYLIST_DEPTH = 10;
 // insert one level deeper every time -- without bound for a playlist that
 // branches back to itself.
 bool Playlist::WillStopAfterCurrent() {
+    if (m_requestedItem != -1) {
+        return false;
+    }
     if ((m_sectionPosition + 1) < m_currentSection->size()) {
         return false;
     }
@@ -2381,6 +2400,7 @@ int Playlist::Cleanup(void) {
     m_currentSectionStr = "New";
     m_currentSection = nullptr;
     m_startPosition = 0;
+    m_requestedItem = -1;
     m_sectionPosition = 0;
     m_repeat = 0;
     m_loopCount = 0;
@@ -2578,6 +2598,7 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
                 p = ShuffleMainPlaylistFrom(p);
             }
             SetPosition(p);
+            m_requestedItem = -1;
             // Deliberate here, unlike the call at the end of this function:
             // this branch is a jump inside a playlist that is already running
             // (possibly stopping gracefully), so normalising to PLAYING is what
@@ -2708,12 +2729,87 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
  *
  */
 void Playlist::SetPosition(int position) {
-    // The MQTT position topics call this from the MQTT thread, while the
-    // playlist thread reads m_startPosition in Start() under the lock.
     std::unique_lock<std::recursive_mutex> lck(m_playlistMutex);
     m_startPosition = position;
 
     Events::Publish("playlist/position/status", position);
+}
+
+// The item to play once the current one ends (the MQTT startPosition topic): a
+// row of the playlist file, from 0 across the lead-in, main playlist and
+// lead-out.  Used once.  A stop, Next, Prev and another start forget it.
+void Playlist::SetNextItem(const std::string& item) {
+    // Called on the MQTT thread.
+    std::unique_lock<std::recursive_mutex> lck(m_playlistMutex);
+    if (std::shared_ptr<Playlist> cur = CurrentIfNotThis()) {
+        lck.unlock();
+        return cur->SetNextItem(item);
+    }
+
+    // A paused playlist goes back to the status it had.
+    PlaylistStatus running = (m_status == FPP_STATUS_PLAYLIST_PAUSED) ? m_statusBeforePause : m_status.load();
+    const char* refused = nullptr;
+    char* end = nullptr;
+    long row = strtol(item.c_str(), &end, 10);
+    if (!IsPlaying()) {
+        refused = "nothing is playing";
+    } else if ((running == FPP_STATUS_STOPPING_GRACEFULLY) ||
+               ((running == FPP_STATUS_STOPPING_GRACEFULLY_AFTER_LOOP) && (m_currentSectionStr == "LeadOut"))) {
+        refused = "the playlist is stopping";
+    } else if ((end == item.c_str()) || !IsLoadedRow(row)) {
+        refused = "the playlist that is playing has no such item";
+    }
+    if (refused) {
+        LogWarn(VB_PLAYLIST, "Ignoring '%s' as the next item of playlist '%s': %s\n",
+                item.c_str(), GetPlaylistName().c_str(), refused);
+        return;
+    }
+    m_requestedItem = row;
+
+    Events::Publish("playlist/position/status", m_requestedItem);
+}
+
+// Whether there is an entry to play at a file row counted as in
+// FileRowToPosition().  The rows outside an inserted range aren't loaded.
+bool Playlist::IsLoadedRow(long row) {
+    if (row < 0)
+        return false;
+    size_t r = row;
+    for (const auto* rows : { &m_leadInRows, &m_mainRows, &m_leadOutRows }) {
+        if (r < rows->size()) {
+            // The position check is for an empty sub-playlist at the very end.
+            return ((*rows)[r] >= 0) && (FileRowToPosition(row) < GetSize());
+        }
+        r -= rows->size();
+    }
+    return false;
+}
+
+void Playlist::GoToRequestedItem() {
+    int p = FileRowToPosition(m_requestedItem);
+    m_requestedItem = -1;
+
+    int mainPos = p - (int)m_leadIn.size();
+    if ((m_random > 0) && (mainPos >= 0) && (mainPos < (int)m_mainPlaylist.size())) {
+        // As Start Playlist At Item: that entry, then the rest in a fresh shuffle.
+        p = ShuffleMainPlaylistFrom(p);
+        mainPos = p - (int)m_leadIn.size();
+    }
+
+    if (mainPos < 0) {
+        m_currentSectionStr = "LeadIn";
+        m_currentSection = &m_leadIn;
+        m_sectionPosition = p;
+    } else if (mainPos < (int)m_mainPlaylist.size()) {
+        m_currentSectionStr = "MainPlaylist";
+        m_currentSection = &m_mainPlaylist;
+        m_sectionPosition = mainPos;
+    } else {
+        m_currentSectionStr = "LeadOut";
+        m_currentSection = &m_leadOut;
+        m_sectionPosition = mainPos - (int)m_mainPlaylist.size();
+    }
+    LogDebug(VB_PLAYLIST, "Going to the requested item, %s position %d\n", m_currentSectionStr.c_str(), m_sectionPosition);
 }
 
 /*
@@ -2987,6 +3083,7 @@ void Playlist::NextItem(void) {
     m_shouldStartGlobalPause = false;
     m_isInGlobalPause = false;
     m_loopHoldUntilMS = 0;
+    m_requestedItem = -1;
 
     if ((stoppingInLeadIn || stoppingInMain) && (m_status == FPP_STATUS_STOPPING_GRACEFULLY)) {
         // Stop Gracefully skips the rest of the lead-in and the main playlist
@@ -3081,6 +3178,7 @@ void Playlist::PrevItem(void) {
     m_shouldStartGlobalPause = false;
     m_isInGlobalPause = false;
     m_loopHoldUntilMS = 0;
+    m_requestedItem = -1;
     
     int pos = GetPosition();
     if ((m_currentSectionStr == "LeadIn") ||
@@ -3768,7 +3866,7 @@ int Playlist::MQTTHandler(std::string topic, std::string msg) {
         SetRepeat(atoi(msg.c_str()));
 
     } else if (topicEnd == "/startPosition") {
-        SetPosition(atoi(msg.c_str()));
+        SetNextItem(msg);
 
     } else if (topicEnd == "/stop/now") {
         Player::INSTANCE.StopNow(1);
@@ -3800,7 +3898,7 @@ int Playlist::MQTTHandler(std::string topic, std::string msg) {
     } else if (topic == "sectionPosition/set") {
         LogInfo(VB_PLAYLIST, "playlist/%s is deprecated and will be removed in a future release\n",
                 topic.c_str());
-        SetPosition(atoi(msg.c_str()));
+        SetNextItem(msg);
 
     } else {
         LogWarn(VB_PLAYLIST, "Ignoring Invalid playlist topic: playlist/%s\n", topic.c_str());
