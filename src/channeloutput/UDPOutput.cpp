@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include <curl/curl.h>
+#include <cstring> // memcmp, memcpy (needed directly for NOPCH builds)
 #include <cmath> // ceil -- pacing-budget warning rate (needed directly for NOPCH builds)
 #include <algorithm> // find_if -- one pending work item per destination (needed directly for NOPCH builds)
 #include <filesystem>
@@ -559,23 +560,7 @@ bool UDPOutputData::NeedToOutputFrame(unsigned char* channelData, int startChann
             savedIdx > lastDataLen || count > lastDataLen - savedIdx) {
             return true;
         }
-        for (int x = 0; x < count; x++) {
-            if (channelData[x + savedIdx + startChannel] != lastData[x + savedIdx]) {
-                /*
-                printf("ND: %d   %2X%2X%2X %2X%2X%2X %2X%2X%2X %2X%2X%2X\n", x,
-                       lastData[0], lastData[1], lastData[2], lastData[3], lastData[4], lastData[5],
-                       lastData[6], lastData[7], lastData[8], lastData[9], lastData[10], lastData[11]);
-                printf("%d %d    %2X%2X%2X %2X%2X%2X %2X%2X%2X %2X%2X%2X\n", start, startChannel, x,
-                       channelData[start + startChannel + 0], channelData[start + startChannel + 1], channelData[start + startChannel + 2],
-                       channelData[start + startChannel + 3], channelData[start + startChannel + 4], channelData[start + startChannel + 5],
-                       channelData[start + startChannel + 6], channelData[start + startChannel + 7], channelData[start + startChannel + 8],
-                       channelData[start + startChannel + 9], channelData[start + startChannel + 10], channelData[start + startChannel + 11]);
-                 printf("New data %d  %d  %d      %X %X\n", x, startChannel, savedIdx, channelData[x + savedIdx + startChannel], lastData[x + savedIdx]);
-                 */
-                return true;
-            }
-        }
-        return false;
+        return memcmp(channelData + startChannel + savedIdx, lastData + savedIdx, count) != 0;
     }
     return true;
 }
