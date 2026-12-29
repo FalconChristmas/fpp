@@ -18,10 +18,11 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include <unordered_map>
 
+#include <charconv>
 #include <ctime>
 #include <iomanip>
 
@@ -34,6 +35,10 @@
 
 #include "Plugin.h"
 #include "../SysSocket.h"
+
+// RGB666 components travel as these characters, since SSE carries text.  The
+// page decodes with the same table.
+static const char SSE_BASE64[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/";
 
 class HTTPVirtualDisplay3DPlugin : public FPPPlugins::Plugin, public FPPPlugins::ChannelOutputPlugin {
 public:
@@ -412,26 +417,35 @@ static constexpr uint64_t SSE_FRAME_BUDGET_MS = 20;
 static constexpr int SSE_MAX_DROPPED_FRAMES = 200;
 
 int HTTPVirtualDisplay3DOutput::WriteSSEPacket(int fd, const std::string& data, uint64_t deadlineMS) {
-    int len = data.size();
-    std::string sendData;
+    // One HTTP chunk: hex length, payload, CRLF.  Gathered by writev() so the
+    // payload, the same for every client, isn't copied for each of them.
+    char header[20];
+    const size_t headerLen = snprintf(header, sizeof(header), "%x\r\n", (unsigned int)data.size());
+    const struct iovec chunk[3] = {
+        { header, headerLen },
+        { const_cast<char*>(data.data()), data.size() },
+        { const_cast<char*>("\r\n"), 2 }
+    };
 
-    // Pre-allocate to avoid reallocations
-    sendData.reserve(20 + len); // hex length + delimiters + data
-
-    // Convert length to hex directly into string
-    char hexBuf[16];
-    snprintf(hexBuf, sizeof(hexBuf), "%x", len);
-
-    sendData = hexBuf;
-    sendData += "\r\n";
-    sendData += data;
-    sendData += "\r\n";
-
-    size_t total = sendData.size();
+    size_t total = headerLen + data.size() + 2;
     size_t sent = 0;
 
     while (sent < total) {
-        ssize_t written = write(fd, sendData.c_str() + sent, total - sent);
+        // What is left of the chunk after the bytes already sent
+        struct iovec iov[3];
+        int iovCount = 0;
+        size_t skip = sent;
+        for (const auto& part : chunk) {
+            if (skip >= part.iov_len) {
+                skip -= part.iov_len;
+                continue;
+            }
+            iov[iovCount].iov_base = (char*)part.iov_base + skip;
+            iov[iovCount].iov_len = part.iov_len - skip;
+            iovCount++;
+            skip = 0;
+        }
+        ssize_t written = writev(fd, iov, iovCount);
 
         if (written > 0) {
             sent += written;
@@ -550,35 +564,13 @@ void HTTPVirtualDisplay3DOutput::PrepData(unsigned char* channelData) {
         lastFrameWasBlack = allBlack;
     }
 
-    int pixelsChanged = 0;
+    // Collect the lit pixels, then group them by colour by sorting: the payload
+    // is "RGB:index;index|RGB:index..." and the page does not care in which
+    // order the colours come.  This runs on the channel output thread for every
+    // lit pixel, so nothing here allocates per pixel or per colour.
+    m_litColor.clear();
+    m_litIndex.clear();
     unsigned char r, g, b;
-    
-    // Use unordered_map for O(1) lookup instead of std::map O(log n)
-    // Key is 24-bit color packed into uint32_t for fast hashing
-    static std::unordered_map<uint32_t, std::string> colors;
-    colors.clear();
-    
-    char pixelIdx[16];
-    static const char* const base64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/";
-    
-    // Pre-build color string lookup for all 64x64x64 = 262144 possible RGB666 values
-    // This avoids snprintf in the hot loop
-    static bool colorLookupInitialized = false;
-    static char colorLookup[64][64][64][4];
-    if (!colorLookupInitialized) {
-        for (int ri = 0; ri < 64; ri++) {
-            for (int gi = 0; gi < 64; gi++) {
-                for (int bi = 0; bi < 64; bi++) {
-                    colorLookup[ri][gi][bi][0] = base64[ri];
-                    colorLookup[ri][gi][bi][1] = base64[gi];
-                    colorLookup[ri][gi][bi][2] = base64[bi];
-                    colorLookup[ri][gi][bi][3] = '\0';
-                }
-            }
-        }
-        colorLookupInitialized = true;
-    }
-
     for (int i = 0; i < m_pixels.size(); i++) {
         GetPixelRGB(m_pixels[i], channelData, r, g, b);
 
@@ -591,74 +583,79 @@ void HTTPVirtualDisplay3DOutput::PrepData(unsigned char* channelData) {
         // 3D sends pixel indexes, not buffer positions, and never reads
         // m_virtualDisplay back, so there is nothing to cache here.
         if (r != 0 || g != 0 || b != 0 || forceBlackUpdate) {
-            // Pack RGB into 32-bit key for fast hash lookup
-            uint32_t colorKey = (r << 16) | (g << 8) | b;
-            
-            // Use integer to string conversion (faster than snprintf)
-            int len = 0;
-            int temp = i;
-            do {
-                pixelIdx[len++] = '0' + (temp % 10);
-                temp /= 10;
-            } while (temp > 0);
-            // Reverse the digits
-            for (int j = 0; j < len / 2; j++) {
-                char t = pixelIdx[j];
-                pixelIdx[j] = pixelIdx[len - 1 - j];
-                pixelIdx[len - 1 - j] = t;
-            }
-            pixelIdx[len] = '\0';
-
-            auto colorIt = colors.find(colorKey);
-            if (colorIt != colors.end()) {
-                colorIt->second += ';';
-                colorIt->second += pixelIdx;
-            } else {
-                // First pixel with this color - create entry with "RGB:index"
-                std::string entry;
-                entry.reserve(24);
-                entry = colorLookup[r][g][b];
-                entry += ':';
-                entry += pixelIdx;
-                colors[colorKey] = std::move(entry);
-            }
-
-            pixelsChanged++;
+            m_litColor.push_back(((uint32_t)r << 12) | ((uint32_t)g << 6) | b);
+            m_litIndex.push_back((uint32_t)i);
         }
     }
 
-    if (colors.size()) {
-        // Pre-allocate to avoid reallocations during string building
-        m_sseData.clear();
-        m_sseData.reserve(128 + colors.size() * 16);
-        
-        m_sseData = "id: ";
-        m_sseData += std::to_string(id) + "\r\n";
-        m_sseData += "event: message\r\n";
-        m_sseData += "data: ";
-
-        std::string data2;
-        data2.reserve(colors.size() * 16);
-        
-        bool first = true;
-        for (const auto& pair : colors) {
-            if (!first)
-                data2 += "|";
-            else
-                first = false;
-
-            data2 += pair.second;
+    m_sseData.clear();
+    m_sseData += "id: ";
+    m_sseData += std::to_string(id);
+    m_sseData += "\r\n";
+    const size_t lit = m_litColor.size();
+    if (lit) {
+        // LSD radix sort on the 18-bit colour, two 9-bit digits.  Stable, so
+        // each colour's pixels stay in index order.
+        m_sortColor.resize(lit);
+        m_sortIndex.resize(lit);
+        for (int shift = 0; shift < 18; shift += 9) {
+            uint32_t start[513] = { 0 };
+            for (uint32_t c : m_litColor) {
+                start[((c >> shift) & 511) + 1]++;
+            }
+            for (int d = 0; d < 512; d++) {
+                start[d + 1] += start[d];
+            }
+            for (size_t k = 0; k < lit; k++) {
+                uint32_t at = start[(m_litColor[k] >> shift) & 511]++;
+                m_sortColor[at] = m_litColor[k];
+                m_sortIndex[at] = m_litIndex[k];
+            }
+            m_litColor.swap(m_sortColor);
+            m_litIndex.swap(m_sortIndex);
         }
-        m_sseData += data2 + "\r\n\r\n";
+
+        static const char header[] = "event: message\r\ndata: ";
+        // Worst case: every pixel a new colour ("|RGB:", 5) and as many digits
+        // as the highest index, plus the closing "\r\n\r\n".  Written through
+        // a pointer and trimmed after.
+        size_t maxDigits = 1;
+        for (size_t n = m_pixels.size() - 1; n >= 10; n /= 10) {
+            maxDigits++;
+        }
+        const size_t prefix = m_sseData.size();
+        m_sseData.resize(prefix + sizeof(header) - 1 + lit * (5 + maxDigits) + 4);
+        char* out = m_sseData.data() + prefix;
+        memcpy(out, header, sizeof(header) - 1);
+        out += sizeof(header) - 1;
+
+        uint32_t lastColor = UINT32_MAX;
+        int colorCount = 0;
+        for (size_t k = 0; k < lit; k++) {
+            uint32_t color = m_litColor[k];
+            if (color != lastColor) {
+                if (colorCount++)
+                    *out++ = '|';
+                out[0] = SSE_BASE64[(color >> 12) & 0x3f];
+                out[1] = SSE_BASE64[(color >> 6) & 0x3f];
+                out[2] = SSE_BASE64[color & 0x3f];
+                out[3] = ':';
+                out += 4;
+                lastColor = color;
+            } else {
+                *out++ = ';';
+            }
+            out = std::to_chars(out, out + maxDigits, m_litIndex[k]).ptr;
+        }
+        memcpy(out, "\r\n\r\n", 4);
+        out += 4;
+        m_sseData.resize(out - m_sseData.data());
 
         LogExcess(VB_CHANNELOUT, "3D PixelsChanged: %d, Colors: %d, Data Size: %d\n",
-                  pixelsChanged, colors.size(), m_sseData.size());
+                  (int)lit, colorCount, (int)m_sseData.size());
     } else {
         // Send empty update to keep connection alive
-        m_sseData = "id: ";
-        m_sseData += std::to_string(id) + "\r\n";
-        m_sseData += "event: ping\r\n";
-        m_sseData += "data: \r\n\r\n";
+        m_sseData += "event: ping\r\ndata: \r\n\r\n";
     }
 
     id++;

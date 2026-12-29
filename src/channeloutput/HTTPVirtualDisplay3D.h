@@ -55,6 +55,14 @@ private:
 
     std::string m_sseData;
 
+    // Lit pixels of the frame being encoded: their RGB666 colour and pixel
+    // index, radix sorted by colour to group them (the sort pair is the sort's
+    // other buffer).  Reused so a frame allocates nothing.
+    std::vector<uint32_t> m_litColor;
+    std::vector<uint32_t> m_litIndex;
+    std::vector<uint32_t> m_sortColor;
+    std::vector<uint32_t> m_sortIndex;
+
     std::atomic<bool> m_running;
     std::atomic<bool> m_connListChanged;
     std::thread* m_connThread;
