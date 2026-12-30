@@ -347,17 +347,16 @@ void IOCTLFrameBuffer::DestroyFrameBuffer(void) {
 void IOCTLFrameBuffer::FBCopyData(const uint8_t* buffer, int draw) {
     if (m_bpp == 16) {
         int sBpp = 3;
-        uint8_t* d;
 
         const uint8_t* sR = buffer + 0; // Input always RGB
         const uint8_t* sG = buffer + 1;
         const uint8_t* sB = buffer + 2;
-        uint8_t* ob = m_stagingBuffer;
-        int drow = 0;
 
         // Only a direct draw may write the page.  Otherwise the frame goes to
         // m_stagingBuffer, which DrawLoop() then draws (see FrameBuffer.h).
+        // Read under the lock: DrawLoop() swaps the staging and output buffers.
         std::unique_lock<std::mutex> lock(draw ? m_bufferLock : m_stagingLock);
+        uint8_t* ob = m_stagingBuffer;
         if (draw) {
             ob = (m_pixelSize == 1) ? m_pageBuffers[m_cPage] : m_outputBuffer;
         }
@@ -365,11 +364,12 @@ void IOCTLFrameBuffer::FBCopyData(const uint8_t* buffer, int draw) {
         // Clipped to the page - see FrameBuffer::ClipToPage().
         int skip = (m_pixelsWide - m_drawCols) * sBpp;
         for (int y = 0; y < m_drawRows; y++) {
-            d = ob + (drow * m_pixelSize * m_rowStride);
+            uint8_t* row = ob + (y * m_pixelSize * m_rowStride);
+            uint16_t* d = (uint16_t*)row;
             for (int x = 0; x < m_drawCols; x++) {
+                const uint16_t rgb565 = m_rgb565map[*sR >> 3][*sG >> 2][*sB >> 3];
                 for (int sc = 0; sc < m_pixelSize; sc++) {
-                    *((uint16_t*)d) = m_rgb565map[*sR >> 3][*sG >> 2][*sB >> 3];
-                    d += 2;
+                    *d++ = rgb565;
                 }
 
                 sG += sBpp;
@@ -380,16 +380,13 @@ void IOCTLFrameBuffer::FBCopyData(const uint8_t* buffer, int draw) {
             sB += skip;
             sR += skip;
 
-            d = ob + (drow * m_pixelSize * m_rowStride);
             for (int sc = 1; sc < m_pixelSize; sc++) {
-                memcpy(d + (sc * m_rowStride), d, m_rowStride);
+                memcpy(row + (sc * m_rowStride), row, m_rowStride);
             }
-
-            drow++;
         }
 
-        lock.unlock();
         if (!draw) {
+            // Still under m_stagingLock, see m_imageReady.
             m_imageReady = true;
         }
     } else {
