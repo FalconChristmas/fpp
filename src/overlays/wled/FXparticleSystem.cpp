@@ -393,6 +393,8 @@ void ParticleSystem2D::bounce(int8_t &incomingspeed, int8_t &parallelspeed, int3
     position = particleHardRadius; // fast particles will never reach the edge if position is inverted, this looks better
   else
     position = maxposition - particleHardRadius;
+  if (particleHardRadius > maxposition) // FPP: bigger than the matrix, so neither of those is on it
+    position = maxposition >> 1;
   if (wallRoughness) {
     int32_t incomingspeed_abs = abs((int32_t)incomingspeed);
     int32_t totalspeed = incomingspeed_abs + abs((int32_t)parallelspeed);
@@ -630,6 +632,14 @@ void ParticleSystem2D::render() {
   }
 }
 
+// FPP: wrap a pixel position to 0..size-1. It can be off either end (a negative one
+// held in the uint32_t) by more than size: a big particle is up to 10 pixels
+// wide, wider than a narrow model.
+static inline uint32_t wrapPixel(uint32_t pos, int32_t size) {
+  int32_t p = (int32_t)pos % size;
+  return p < 0 ? p + size : p;
+}
+
 // calculate pixel positions and brightness distribution and render the particle to local buffer or global buffer
 __attribute__((optimize("O2"))) void ParticleSystem2D::renderParticle(const uint32_t particleindex, const uint8_t brightness, const CRGB& color, const bool wrapX, const bool wrapY) {
   uint32_t size = particlesize;
@@ -721,10 +731,7 @@ __attribute__((optimize("O2"))) void ParticleSystem2D::renderParticle(const uint
       xfb = xfb_orig + xrb;
       if (xfb > (uint32_t)maxXpixel) {
       if (wrapX) { // wrap x to the other side if required
-        if (xfb > (uint32_t)maxXpixel << 1) // xfb is "negative", handle it
-          xfb = (maxXpixel + 1) + (int32_t)xfb; // this always overflows to within bounds
-        else
-          xfb = xfb % (maxXpixel + 1); // note: without the above "negative" check, this works only for powers of 2
+        xfb = wrapPixel(xfb, maxXpixel + 1);
       }
       else
         continue;
@@ -734,10 +741,7 @@ __attribute__((optimize("O2"))) void ParticleSystem2D::renderParticle(const uint
         yfb = yfb_orig + yrb;
         if (yfb > (uint32_t)maxYpixel) {
           if (wrapY) {// wrap y to the other side if required
-            if (yfb > (uint32_t)maxYpixel << 1) // yfb is "negative", handle it
-              yfb = (maxYpixel + 1) + (int32_t)yfb; // this always overflows to within bounds
-            else
-              yfb = yfb % (maxYpixel + 1); // note: without the above "negative" check, this works only for powers of 2
+            yfb = wrapPixel(yfb, maxYpixel + 1);
           }
           else
           continue;
@@ -777,7 +781,9 @@ __attribute__((optimize("O2"))) void ParticleSystem2D::renderParticle(const uint
       }
     }
     for (uint32_t i = 0; i < 4; i++) {
-      if (pixelvalid[i])
+      // FPP: the checks above take a particle to be at most a pixel off the matrix. A big one
+      // bounced off the wall of a narrow matrix, or any past column 511 (x is 16 bits), is further off.
+      if (pixelvalid[i] && (uint32_t)pixco[i].x <= (uint32_t)maxXpixel && (uint32_t)pixco[i].y <= (uint32_t)maxYpixel)
         fast_color_add(framebuffer[pixco[i].x + (maxYpixel - pixco[i].y) * (maxXpixel + 1)], color, pxlbrightness[i]); // order is: bottom left, bottom right, top right, top left
     }
   }
@@ -1567,10 +1573,7 @@ __attribute__((optimize("O2"))) void ParticleSystem1D::renderParticle(const uint
       xfb = xfb_orig + xrb;
       if (xfb > (uint32_t)maxXpixel) {
         if (wrap) { // wrap x to the other side if required
-          if (xfb > (uint32_t)maxXpixel << 1) // xfb is "negative"
-            xfb = (maxXpixel + 1) + (int32_t)xfb; // this always overflows to within bounds
-          else
-            xfb = xfb % (maxXpixel + 1); // note: without the above "negative" check, this works only for powers of 2
+          xfb = wrapPixel(xfb, maxXpixel + 1);
         }
         else
           continue;
