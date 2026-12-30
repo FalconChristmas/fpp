@@ -585,7 +585,6 @@ bool UDPOutputData::NeedToOutputFrame(unsigned char* channelData, int startChann
 UDPOutput::UDPOutput(unsigned int startChannel, unsigned int channelCount) :
     networkCallbackId(-1),
     doneWorkCount(0),
-    numWorkThreads(0),
     workGeneration(0),
     runWorkThreads(true),
     useThreadedOutput(true),
@@ -597,7 +596,7 @@ UDPOutput::~UDPOutput() {
     {
         // under workMutex: a worker between its runWorkThreads check and its
         // wait() would otherwise miss this notify and sleep forever, and the
-        // loop below would then spin with outputThreadLock held
+        // join below would then wait for it with outputThreadLock held
         std::lock_guard<std::mutex> lk(workMutex);
         runWorkThreads = false;
     }
@@ -608,11 +607,15 @@ UDPOutput::~UDPOutput() {
         INSTANCE = nullptr;
     }
     NetworkMonitor::INSTANCE.removeCallback(networkCallbackId);
-    while (numWorkThreads) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // Joined, not counted out: a thread still has code of this library to
+    // return through after the last thing it can do to say it is done, and at
+    // shutdown the library is dlclose()d a few milliseconds from here.  Each
+    // finishes at most one more send (or its check) first.
+    for (auto& t : workThreads) {
+        t.join();
     }
-    while (statCheckRunning) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (statCheckThread.joinable()) {
+        statCheckThread.join();
     }
     // Requests in flight capture this (the HEAD probe) or an output deleted
     // below (Twinkly, which cancels its own).  Cancel ours rather than
@@ -1564,8 +1567,6 @@ void UDPOutput::BackgroundOutputWork() {
             }
         }
     }
-
-    --numWorkThreads;
 }
 
 int UDPOutput::SendData(unsigned char* channelData) {
@@ -1611,9 +1612,14 @@ int UDPOutput::SendData(unsigned char* channelData) {
                 if (si.second && si.first > ARTNET_MESSAGES_KEY && si.first < LATE_MESSAGES_START)
                     dests.push_back({ si.first, HexToIP(si.first), si.second });
             }
+            // the previous check is done (statCheckRunning was false), so this
+            // only reaps its thread
+            if (statCheckThread.joinable()) {
+                statCheckThread.join();
+            }
             // a copy: the list itself can grow under socketMutex while the
             // stats thread runs; the entries live as long as this instance
-            std::thread([this, dests = std::move(dests), outs = outputs]() {
+            statCheckThread = std::thread([this, dests = std::move(dests), outs = outputs]() {
 #ifndef PLATFORM_OSX
                 // A new thread inherits its creator's scheduling policy: here the
                 // output thread's SCHED_FIFO, which the tc children would inherit in
@@ -1626,11 +1632,11 @@ int UDPOutput::SendData(unsigned char* channelData) {
                     CheckLocalDrops();
                     CheckPacingBudget(dests, outs);
                 } catch (...) {
-                    // an escaped exception on a detached thread would call
+                    // an escaped exception on a thread would call
                     // std::terminate and take down the show over a diagnostic
                 }
                 statCheckRunning = false;
-            }).detach();
+            });
         }
     }
     std::chrono::high_resolution_clock clock;
@@ -1684,9 +1690,8 @@ int UDPOutput::SendData(unsigned char* channelData) {
             }
         }
         std::unique_lock<std::mutex> lock(workMutex);
-        while (numWorkThreads < workQueue.size()) {
-            std::thread(DoWorkThread, this).detach();
-            numWorkThreads++;
+        while (workThreads.size() < workQueue.size()) {
+            workThreads.emplace_back(DoWorkThread, this);
         }
         if (workQueue.size()) {
             workSignal.notify_all();
@@ -1918,8 +1923,8 @@ void UDPOutput::CheckLocalDrops() {
             } else {
                 for (size_t x = 1; x < headers.size() && x < tokens.size(); x++) {
                     if (headers[x] == "SndbufErrors") {
-                        // strtoull rather than stoull: this runs on a detached
-                        // thread where an unexpected exception is fatal
+                        // strtoull rather than stoull: one that can't be read counts
+                        // as 0 instead of throwing out of the check
                         sndbufErrors = strtoull(tokens[x].c_str(), nullptr, 10);
                     }
                 }
