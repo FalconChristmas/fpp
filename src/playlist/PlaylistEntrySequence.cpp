@@ -169,6 +169,7 @@ int PlaylistEntrySequence::Stop(void) {
 
     sequence->CloseSequenceFile();
     m_prepared = false;
+    m_pausedFrame = -1;
     Events::Publish("playlist/sequence/status", "");
     Events::Publish("playlist/sequence/secondsTotal", "");
 
