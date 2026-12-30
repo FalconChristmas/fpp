@@ -223,15 +223,16 @@ public:
             if (t->hostname == target && t->period) {
                 t->timeoutMS = timeout;
                 t->period = period;
-                // One ping in flight per target.  Callers re-request on every
-                // send error (UDPOutput, ~13/s against a saturated controller,
-                // once per universe), and each re-push used to add another copy
-                // to targets, every one of which fired the callback on timeout
-                // -- hundreds per second, each failure able to start an HTTP
-                // HEAD probe, until fppd ran out of file descriptors.  The
-                // pending ping answers this request too.  A name that hasn't
-                // resolved yet is left to the ping thread, which retries it
-                // once a period.
+                // One ping in flight per target.  Callers can re-request faster
+                // than a ping times out (UDPOutput did on every third failed
+                // frame, ~13/s against a saturated controller, before it limited
+                // itself to one round a second), and each re-push used to add
+                // another copy to targets, every one of which fired the
+                // callback on timeout -- hundreds per second, each failure able
+                // to start an HTTP HEAD probe, until fppd ran out of file
+                // descriptors.  The pending ping answers this request too.  A
+                // name that hasn't resolved yet is left to the ping thread,
+                // which retries it once a period.
                 if (!t->pending && t->valid) {
                     // a fresh deadline; the stale one timed the ping out at
                     // the next poll, before the host could possibly answer
