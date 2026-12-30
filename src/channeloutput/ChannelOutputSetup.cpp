@@ -660,6 +660,10 @@ int InitializeChannelOutputs(void) {
     LogDebug(VB_CHANNELOUT, "%d Channel Outputs configured\n", count);
     std::string opfilename = FPP_DIR_CONFIG("/outputprocessors.json");
     FileMonitor::INSTANCE.AddFile("outputprocessors.json", opfilename, [opfilename]() {
+                             for (auto& warning : outputLoadWarnings[opfilename]) {
+                                 WarningHolder::RemoveWarning(26, warning);
+                             }
+                             outputLoadWarnings.erase(opfilename);
                              Json::Value newRoot;
                              if (FileExists(opfilename) && !LoadJsonFromFile(opfilename, newRoot, JsonRoot::Object)) {
                                  // probably caught part way through being
@@ -669,6 +673,12 @@ int InitializeChannelOutputs(void) {
                                  std::this_thread::sleep_for(std::chrono::milliseconds(5));
                                  if (!LoadJsonFromFile(opfilename, newRoot, JsonRoot::Object)) {
                                      LogErr(VB_CHANNELOUT, "Could not parse %s, keeping the current output processors\n", opfilename.c_str());
+                                     std::string warning = "Could not parse " + opfilename + ". Some output processors may not work.";
+                                     WarningHolder::AddWarning(26, warning);
+                                     outputLoadWarnings[opfilename].insert(warning);
+                                     // At startup the outputs left their ranges for
+                                     // here; without them almost nothing is sent
+                                     ComputeOutputRanges();
                                      return;
                                  }
                              }
