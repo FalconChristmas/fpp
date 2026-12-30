@@ -39,13 +39,21 @@ static std::unique_ptr<Command::Result> MissingPlaylistName(const std::vector<st
     return nullptr;
 }
 
-// For "If Not Running": whether the playlist waits under one that was inserted
-// into it.  It is running too, though its name isn't the current one: it goes
-// on when the inserted one ends.
-static bool IsInterruptedPlaylist(const std::string& name) {
-    std::list<std::string> interrupted;
-    Player::INSTANCE.PlaylistSnapshot()->GetParentPlaylistNames(interrupted);
-    return std::find(interrupted.begin(), interrupted.end(), name) != interrupted.end();
+// For "If Not Running": whether the playlist is the current one, or waits under
+// one that was inserted into it.  A waiting one is running too: it goes on when
+// the inserted one ends.
+static bool IsRunningPlaylist(const std::string& name) {
+    std::shared_ptr<Playlist> current;
+    std::list<std::string> running;
+    do {
+        // Read again if the player switched meanwhile: a playlist that has
+        // just ended no longer knows the ones it was inserted into.
+        current = Player::INSTANCE.PlaylistSnapshot();
+        running.clear();
+        current->GetParentPlaylistNames(running);
+        running.push_back(current->GetPlaylistName());
+    } while (current != Player::INSTANCE.PlaylistSnapshot());
+    return std::find(running.begin(), running.end(), name) != running.end();
 }
 
 StopPlaylistCommand::StopPlaylistCommand() :
@@ -121,7 +129,7 @@ std::unique_ptr<Command::Result> StartPlaylistCommand::run(const std::vector<std
     if (args.size() > 2) {
         iNR = args[2] == "true" || args[2] == "1";
     }
-    if (iNR && IsInterruptedPlaylist(args[0])) {
+    if (iNR && IsRunningPlaylist(args[0])) {
         return std::make_unique<Command::Result>("Playlist Starting");
     }
     if (args.size() > 3) {
@@ -230,7 +238,7 @@ std::unique_ptr<Command::Result> StartPlaylistAtCommand::run(const std::vector<s
     if (args.size() > 3) {
         iNR = args[3] == "true" || args[3] == "1";
     }
-    if (iNR && IsInterruptedPlaylist(args[0])) {
+    if (iNR && IsRunningPlaylist(args[0])) {
         return std::make_unique<Command::Result>("Playlist Starting");
     }
     if (args.size() > 4) {
@@ -299,7 +307,7 @@ std::unique_ptr<Command::Result> StartPlaylistAtRandomCommand::run(const std::ve
     if (args.size() > 2) {
         iNR = args[2] == "true" || args[2] == "1";
     }
-    if (iNR && IsInterruptedPlaylist(args[0])) {
+    if (iNR && IsRunningPlaylist(args[0])) {
         return std::make_unique<Command::Result>("Playlist Starting");
     }
     if (!iNR || args[0] != Player::INSTANCE.GetPlaylistName()) {
@@ -349,7 +357,7 @@ std::unique_ptr<Command::Result> InsertPlaylistCommand::run(const std::vector<st
     if (args.size() > 3) {
         iNR = args[3] == "true" || args[3] == "1";
     }
-    if (iNR && IsInterruptedPlaylist(args[0])) {
+    if (iNR && IsRunningPlaylist(args[0])) {
         return std::make_unique<Command::Result>("Playlist Inserted");
     }
     if (!iNR || args[0] != Player::INSTANCE.GetPlaylistName()) {
@@ -385,7 +393,7 @@ std::unique_ptr<Command::Result> InsertPlaylistImmediate::run(const std::vector<
     if (args.size() > 3) {
         iNR = args[3] == "true" || args[3] == "1";
     }
-    if (iNR && IsInterruptedPlaylist(args[0])) {
+    if (iNR && IsRunningPlaylist(args[0])) {
         return std::make_unique<Command::Result>("Playlist Inserted");
     }
     if (!iNR || args[0] != Player::INSTANCE.GetPlaylistName()) {
