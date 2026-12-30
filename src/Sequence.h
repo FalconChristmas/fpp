@@ -51,6 +51,9 @@ public:
 
     int IsSequenceRunning(void);
     int IsSequenceRunning(const std::string& filename);
+    // Whether a file is open, started or not.  Takes no lock, so the output
+    // thread can poll it; the answer may be out of date at any moment.
+    bool HasOpenSequence() const;
     int OpenSequenceFile(const std::string& filename, int startFrame = 0, int startSecond = -1);
     void StartSequence(const std::string& filename, int startFrame);
     void StartSequence();
