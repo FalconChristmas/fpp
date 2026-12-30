@@ -1,6 +1,8 @@
 #pragma once
 
 #include <mutex>
+#include <utility>
+#include <vector>
 /*
  * This file is part of the Falcon Player (FPP) and is Copyright (C)
  * 2013-2022 by the Falcon Player Developers.
@@ -28,7 +30,12 @@ public:
     virtual int SendData(unsigned char* channelData) override;
 
 private:
+    void InitPixelShape();
+
     std::string m_modelName;
+    // The x,y offsets around a pixel's position that are lit for it: a circle,
+    // or just (0,0) when m_pixelSize is below 4.  Built once by Init().
+    std::vector<std::pair<int, int>> m_pixelShape;
     bool modelCreated = false;
     // Followed through a model listener under m_modelLock: an auto-created
     // model belongs to another output, which deletes and re-creates it when
