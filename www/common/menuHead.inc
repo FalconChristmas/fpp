@@ -139,14 +139,21 @@ if (isset($themeInfo["postFPPStyleSheet"])) {
 <script type="text/javascript" src="js/fpp-update.js?ref=<?php echo filemtime('js/fpp-update.js'); ?>"></script>
 <script type="text/javascript">fppShowPinGpioNumbers = <?php echo GPIOPlatformHasStablePinNumbers() ? 'true' : 'false'; ?>;</script>
 <?php
-// Pre-populate lastStatusJSON from the local API so the header renders
-// immediately on first page load instead of waiting for the AJAX call.
-$ctx = stream_context_create(['http' => ['timeout' => 2]]);
-$_fpp_status_raw = @file_get_contents(LocalWebURL('/api/system/status'), false, $ctx);
-if ($_fpp_status_raw !== false && $_fpp_status_raw !== '') {
-    echo '<script type="text/javascript">lastStatusJSON = ' . $_fpp_status_raw . '; lastStatus = lastStatusJSON.status;</script>' . "\n";
+// Pre-populate lastStatusJSON so the header renders immediately on first page
+// load instead of waiting for the AJAX call.  Ask fppd directly rather than
+// api/system/status: this blocks every page, and that endpoint ties up a second
+// PHP worker and forks iw/ip.  What it adds (STATUS_AUGMENTATION_KEYS in
+// fpp.js, e.g. interfaces) arrives with the first LoadSystemStatus() poll, as
+// does the "not running" state when fppd does not answer here.
+$ctx = stream_context_create(['http' => ['timeout' => 0.2]]);
+$_fpp_status = json_decode((string) @file_get_contents('http://127.0.0.1:32322/fppd/status', false, $ctx));
+// JSON_HEX_TAG: a song or playlist name must not be able to close the script tag.
+// json_encode() returns false for what JSON can't hold, e.g. a number read as INF.
+$_fpp_status = is_object($_fpp_status) ? json_encode($_fpp_status, JSON_HEX_TAG) : false;
+if ($_fpp_status !== false) {
+    echo '<script type="text/javascript">lastStatusJSON = ' . $_fpp_status . '; lastStatus = lastStatusJSON.status;</script>' . "\n";
 }
-unset($_fpp_status_raw, $ctx);
+unset($_fpp_status, $ctx);
 ?>
 <? if (file_exists($mediaDirectory . "/config/custom.js")) { ?>
 <script type="text/javascript"

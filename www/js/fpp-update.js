@@ -610,11 +610,11 @@ function FPPUpdate_OnStatusChange() {
 // header icon, and about.php section states track a running update live.
 // This deliberately does not wait on the status loop: while fppd is up the
 // host-side augmentation (which carries updateActivity) only arrives every
-// 30s, and the server-side first-paint snapshot can time out under compile
-// load — both of which left the UI stale until a manual refresh. Once this
-// poll has answered, it is the single source of truth and the status hook
-// stops rendering (see FPPUpdate_OnStatusChange); the endpoint is light
-// (cached when idle, one flock probe plus a bounded log tail otherwise),
+// 30s, and the server-side first-paint snapshot does not carry it — both of
+// which would leave the UI stale. Once this poll has answered, it is the
+// single source of truth and the status hook stops rendering (see
+// FPPUpdate_OnStatusChange); the endpoint is light (cached when idle, one
+// flock probe plus a bounded log tail otherwise),
 // and rendering is idempotent. Skipped while the re-attached modal runs its
 // own 3s poll, and while the tab is hidden.
 function FPPUpdate_FallbackPoll() {
@@ -881,8 +881,8 @@ function FPPUpdate_Init() {
 		// button reloads the page) is restored here, ahead of the first
 		// paint, so the outcome still shows.
 		FPPUpdate_RestoreCompleted();
-		// First paint: menuHead.inc pre-populates lastStatusJSON server-side
-		// (now including updateActivity), so render immediately when present —
+		// First paint: menuHead.inc pre-populates lastStatusJSON from fppd, which
+		// does not know updateActivity.  Render it if a status already has it,
 		// then fetch directly at once rather than waiting for the first poll
 		// tick, so a mid-update page load shows state within a second.
 		FPPUpdate_OnStatusChange();

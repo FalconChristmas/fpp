@@ -16452,13 +16452,23 @@ function LoadSystemStatus () {
 				lastStatus = response.status;
 				triggerStatusChangeFunctions();
 				applyServerRestartRebootFlags(response, flagEpoch);
+			} else if (!wsActive && lastStatusJSON) {
+				// The socket connected while this full request was in flight, as
+				// on most page loads.  Its fppd half is older than the status
+				// already pushed, but keep the PHP-side keys: the transition's
+				// own systemonly poll overlaps this request, and is then given an
+				// empty or stale pluginHeaderIndicators (this one is collecting
+				// them), which would stand until the next slow poll.  This only
+				// narrows that race: if the systemonly answer arrives last, its
+				// list still replaces this one.
+				STATUS_AUGMENTATION_KEYS.forEach(function (key) {
+					if (key in response) lastStatusJSON[key] = response[key];
+				});
+				triggerStatusChangeFunctions();
 			}
-			// else the socket changed state while the request was in flight, and
-			// either way the response is dropped: it dropped (this systemonly
-			// response lacks the fppd base, and the close handler already
-			// triggered a full reload), or it connected (this full response is
-			// older than the status already pushed, and the transition's own
-			// immediate systemonly poll re-fetches the augmentation).
+			// else the socket dropped while the request was in flight, and so is
+			// the response: it lacks the fppd base, and the close handler already
+			// triggered a full reload.
 		},
 		complete: function () {
 			clearTimeout(statusTimeout);
@@ -16864,6 +16874,8 @@ function BuildPluginHeaderIndicator (indicator) {
 		.addClass('pluginIndicator headerBox')
 		.attr('data-plugin', pluginName)
 		.attr('title', String(indicator.tooltip || 'Plugin Indicator'))
+		.attr('data-bs-toggle', 'tooltip')
+		.attr('data-bs-placement', 'auto')
 		.css('cursor', 'pointer')
 		.css('color', color)
 		.append($icon);
@@ -17409,6 +17421,15 @@ function RefreshHeaderBar () {
 			var $indicatorBox = $('#header_plugin_indicators').empty();
 			indicators.forEach(function (indicator) {
 				$indicatorBox.append(BuildPluginHeaderIndicator(indicator));
+			});
+			// These arrive with the first status poll, after the page's own
+			// SetupToolTips() has run.  Only they are set up: a full sweep would
+			// also turn titles the page leaves plain into tooltips (see
+			// SetupPlaylistWarningToolTips).  The old icons' tooltips go first,
+			// also when no icon is left, or an open one would stay on screen.
+			ReleaseDetachedToolTips();
+			$indicatorBox.find('.pluginIndicator').each(function () {
+				InitToolTip(this);
 			});
 			headerCache.PluginIndicators = indicatorsKey;
 		}
