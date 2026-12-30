@@ -14,6 +14,7 @@
 
 #include "../common.h"
 #include "../log.h"
+#include <algorithm>
 #include <thread> // std::this_thread::sleep_for -- needed directly for NOPCH builds
 
 #include "Player.h"
@@ -159,7 +160,14 @@ std::unique_ptr<Command::Result> TogglePlaylistCommand::run(const std::vector<st
     if (args.size() > 2) {
         stopType = args[2];
     }
-    if (Player::INSTANCE.IsPlaying() && Player::INSTANCE.GetPlaylistName() == args[0]) {
+    // The playlists that an inserted one interrupted are running too.
+    std::shared_ptr<Playlist> current = Player::INSTANCE.PlaylistSnapshot();
+    std::list<std::string> running;
+    current->GetParentPlaylistNames(running);
+    if (current->IsPlaying()) {
+        running.push_back(current->GetPlaylistName());
+    }
+    if (std::find(running.begin(), running.end(), args[0]) != running.end()) {
         if (stopType == "Now") {
             Player::INSTANCE.StopNowAllLevels(1);
         } else if (stopType == "After Loop") {
