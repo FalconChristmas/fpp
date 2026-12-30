@@ -860,6 +860,12 @@ bool Sequence::HasOpenSequence() const {
 void Sequence::BlankSequenceData(bool clearBridge) {
     LogExcess(VB_SEQUENCE, "BlankSequenceData()\n");
     auto ranges = GetOutputRangesSnapshot();
+    {
+        // Before the clear: as long as it is set, ProcessSequenceData() on the
+        // output thread can copy this frame back into what is cleared here.
+        std::unique_lock<std::mutex> lock(frameCacheLock);
+        SetLastFrameData(nullptr);
+    }
     for (auto& a : *ranges) {
         memset(&m_seqData[a.first], 0, a.second);
     }
@@ -873,9 +879,6 @@ void Sequence::BlankSequenceData(bool clearBridge) {
     }
 
     m_dataProcessed = false;
-
-    std::unique_lock<std::mutex> lock(frameCacheLock);
-    SetLastFrameData(nullptr);
 }
 
 int Sequence::SequenceIsPaused(void) {
