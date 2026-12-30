@@ -2119,7 +2119,10 @@ uint16_t mode_fire_2012() {
   struct virtualStrip {
     static void runStrip(uint16_t stripNr, byte* heat, uint32_t it) {
 
-      const uint8_t ignition = MAX(3,SEGLEN/10);  // ignition area: 10% of segment length or minimum 3 pixels
+      // FPP: ignition area: 10% of segment length or minimum 3 pixels, but no more than there
+      // are (on 2, a spark was written past the end of heat) or than fit in 8 bits (2560
+      // pixels gave 0, which is divided by below)
+      const uint8_t ignition = MIN(MIN(MAX(3,SEGLEN/10),SEGLEN),255);
 
       // Step 1.  Cool down every cell a little
       for (unsigned i = 0; i < SEGLEN; i++) {
