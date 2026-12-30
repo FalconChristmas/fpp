@@ -429,8 +429,8 @@ if (isset($_GET['cpu'])) {
         // about 20 s apart at most: 5 s between polls plus the 15 s request timeout.
         var CPU_MAX_GAP_MS = 22000;
         var cpuReadAt = null;
-        // The last long gap's reading was only used as a baseline, and no reading
-        // has come on time since.
+        // A reading was only used as a baseline, after a long gap or a reboot, and
+        // no reading has come on time since.
         var cpuSkipped = false;
 
         function fetchCpu() {
@@ -458,7 +458,16 @@ if (isset($_GET['cpu'])) {
                 raw = data.cpu.mac;
             } else {
                 var cur = data.cpu.map(Number);
-                if (restart && !cpuSkipped) {
+                // The counters normally only go down when the player rebooted, and
+                // then the difference means nothing.  All but iowait (4): the
+                // kernel can lower that one at any time.
+                var rebooted = cpuPrev !== null && cur.some(function (n, i) {
+                    return i !== 4 && n < cpuPrev[i];
+                });
+                if (rebooted) {
+                    cpuEma = null;
+                }
+                if (rebooted || (restart && !cpuSkipped)) {
                     // Only a baseline; the gauge moves with the next reading.  If
                     // that is late too, it shows the average over the gap: skipping
                     // every late reading would freeze the gauge on an overloaded box.
@@ -469,7 +478,8 @@ if (isset($_GET['cpu'])) {
                 var idle, total = 0;
                 if (cpuPrev) {
                     idle = cur[3] - cpuPrev[3];
-                    for (var i = 0; i < cur.length; i++) total += cur[i] - cpuPrev[i];
+                    // iowait can go down; count that as no change.
+                    for (var i = 0; i < cur.length; i++) total += Math.max(cur[i] - cpuPrev[i], 0);
                 } else {
                     idle = cur[3];
                     for (var i = 0; i < cur.length; i++) total += cur[i];
