@@ -423,70 +423,136 @@ if (isset($_GET['cpu'])) {
             });
         }
 
-        function updateCpuGauge() {
-            $.getJSON('system-stats.php?cpu=1', function (data) {
-                updateLoadBars(data.load);
-                var raw;
-                if (data.cpu.mac !== undefined) {
-                    raw = data.cpu.mac;
-                } else {
-                    var cur = data.cpu.map(Number);
-                    var idle, total = 0;
-                    if (cpuPrev) {
-                        idle = cur[3] - cpuPrev[3];
-                        for (var i = 0; i < cur.length; i++) total += cur[i] - cpuPrev[i];
-                    } else {
-                        idle = cur[3];
-                        for (var i = 0; i < cur.length; i++) total += cur[i];
-                    }
-                    raw = (total > 0) ? 100 - (idle * 100 / total) : 0;
-                    cpuPrev = cur;
-                }
-                cpuEma = (cpuEma === null) ? raw : cpuAlpha * raw + (1 - cpuAlpha) * cpuEma;
-                updateGauge('cpuGauge', cpuEma, { yellow: 60, red: 80, unit: '%' });
-            });
+        // When the last CPU reading came in.  After a longer gap than this (the
+        // tab was hidden, or requests failed) the average starts again, or it
+        // would cover the whole gap.  Without a failed request, two readings are
+        // about 20 s apart at most: 5 s between polls plus the 15 s request timeout.
+        var CPU_MAX_GAP_MS = 22000;
+        var cpuReadAt = null;
+        // The last long gap's reading was only used as a baseline, and no reading
+        // has come on time since.
+        var cpuSkipped = false;
+
+        function fetchCpu() {
+            return $.ajax({ url: 'system-stats.php?cpu=1', dataType: 'json', timeout: 15000 });
         }
 
-        function updateStats() {
-            updateCpuGauge();
-            $.get('api/system/status', function (data) {
-                // Temperature
-                // Hidden on boards with no temperature sensor (e.g. BeagleBone)
-                var tempSensor = data.sensors && data.sensors.find(function (s) { return s.valueType === 'Temperature'; });
-                $('#temp-gauge-col').toggleClass('d-none', !tempSensor);
-                if (tempSensor) {
-                    var temp = parseFloat(tempSensor.value);
-                    <?php if (isset($settings['temperatureInF']) && $settings['temperatureInF'] == 1) { ?>
-                        temp = (temp * 9 / 5) + 32;
-                        // Fahrenheit thresholds: 140°F (60°C), 176°F (80°C), max 212°F (100°C)
-                        updateGauge('tempGauge', temp, { yellow: 140, red: 176, max: 212, unit: '°F' });
-                    <?php } else { ?>
-                        // Celsius thresholds: 60°C, 80°C, max 100°C
-                        updateGauge('tempGauge', temp, { yellow: 60, red: 80, max: 100, unit: '°C' });
-                    <?php } ?>
+        function updateCpuGauge(data) {
+            if (!data) {
+                return;
+            }
+            updateLoadBars(data.load);
+            if (!data.cpu) {
+                return;
+            }
+            var now = performance.now();
+            var restart = cpuReadAt !== null && now - cpuReadAt > CPU_MAX_GAP_MS;
+            cpuReadAt = now;
+            if (restart) {
+                cpuEma = null;
+            } else {
+                cpuSkipped = false;
+            }
+            var raw;
+            if (data.cpu.mac !== undefined) {
+                raw = data.cpu.mac;
+            } else {
+                var cur = data.cpu.map(Number);
+                if (restart && !cpuSkipped) {
+                    // Only a baseline; the gauge moves with the next reading.  If
+                    // that is late too, it shows the average over the gap: skipping
+                    // every late reading would freeze the gauge on an overloaded box.
+                    cpuSkipped = true;
+                    cpuPrev = cur;
+                    return;
                 }
-                if (data.sensors) {
-                    updateFanData(data.sensors);
+                var idle, total = 0;
+                if (cpuPrev) {
+                    idle = cur[3] - cpuPrev[3];
+                    for (var i = 0; i < cur.length; i++) total += cur[i] - cpuPrev[i];
+                } else {
+                    idle = cur[3];
+                    for (var i = 0; i < cur.length; i++) total += cur[i];
                 }
+                raw = (total > 0) ? 100 - (idle * 100 / total) : 0;
+                cpuPrev = cur;
+            }
+            cpuEma = (cpuEma === null) ? raw : cpuAlpha * raw + (1 - cpuAlpha) * cpuEma;
+            updateGauge('cpuGauge', cpuEma, { yellow: 60, red: 80, unit: '%' });
+        }
 
-                // Uptime
-                if (data.systemUptimeTotalSeconds) {
-                    uptimeSeconds = parseInt(data.systemUptimeTotalSeconds);
+        // Temperature, fans and uptime come from the status fpp.js already
+        // keeps current (WebSocket, or its own poll), so this page does not
+        // fetch it again.
+        var uptimeSeed = null;
+        function updateFromStatus() {
+            var data = lastStatusJSON;
+            if (!data) {
+                return;
+            }
+            // Temperature
+            // Hidden on boards with no temperature sensor (e.g. BeagleBone)
+            var tempSensor = data.sensors && data.sensors.find(function (s) { return s.valueType === 'Temperature'; });
+            $('#temp-gauge-col').toggleClass('d-none', !tempSensor);
+            if (tempSensor) {
+                var temp = parseFloat(tempSensor.value);
+                <?php if (isset($settings['temperatureInF']) && $settings['temperatureInF'] == 1) { ?>
+                    temp = (temp * 9 / 5) + 32;
+                    // Fahrenheit thresholds: 140°F (60°C), 176°F (80°C), max 212°F (100°C)
+                    updateGauge('tempGauge', temp, { yellow: 140, red: 176, max: 212, unit: '°F' });
+                <?php } else { ?>
+                    // Celsius thresholds: 60°C, 80°C, max 100°C
+                    updateGauge('tempGauge', temp, { yellow: 60, red: 80, max: 100, unit: '°C' });
+                <?php } ?>
+            }
+            if (data.sensors) {
+                updateFanData(data.sensors);
+            }
+
+            // Uptime
+            // Only a new reading counts: this also runs when the status is merely
+            // re-announced.  A late push reads too low, never too high, so the
+            // clock is set forward from 2 s, but back only from 5 s (a reboot).
+            if (data.systemUptimeTotalSeconds && data.systemUptimeTotalSeconds !== uptimeSeed) {
+                uptimeSeed = data.systemUptimeTotalSeconds;
+                var reading = parseInt(uptimeSeed);
+                if (!uptimeInterval || reading - uptimeSeconds >= 2 || uptimeSeconds - reading >= 5) {
+                    uptimeSeconds = reading;
                     updateUptimeDisplay();
-                    if (!uptimeInterval) {
-                        uptimeInterval = setInterval(function () { uptimeSeconds++; updateUptimeDisplay(); }, 1000);
-                    }
                 }
+                if (!uptimeInterval) {
+                    uptimeInterval = setInterval(function () { uptimeSeconds++; updateUptimeDisplay(); }, 1000);
+                }
+            }
+        }
 
-                $('#cpu-cores').text(loadCores);
-            });
-
-
-            // Update disk storage - using server-side data
-            updateDiskStorage();
-
-            // Player Statistics
-            updatePlayerStats();
+        // Run request (which returns a jQuery promise) immediately, then every ms
+        // milliseconds, while the tab is visible; if the tab opens hidden, the
+        // first run waits until it is shown.  The next run is only scheduled once
+        // the last has finished, so a slow box never has them stack up.  show, if
+        // given, gets the result; it is attached after the rescheduling, so an
+        // exception in it cannot stop the polling.
+        function pollWhileVisible(request, ms, show) {
+            var timer = null;
+            var busy = false;
+            var last = -ms;
+            function schedule() {
+                clearTimeout(timer);
+                if (busy || isHidden()) {
+                    return;
+                }
+                timer = setTimeout(run, Math.max(0, last + ms - performance.now()));
+            }
+            function run() {
+                busy = true;
+                request().always(function () {
+                    busy = false;
+                    last = performance.now();
+                    schedule();
+                }).done(show);
+            }
+            document.addEventListener('visibilitychange', schedule);
+            schedule();
         }
 
         function updateDiskStorage() {
@@ -626,72 +692,45 @@ if (isset($_GET['cpu'])) {
             $('#fan-data').html(html);
         }
 
+        // Show the length of the list at url in #stat-<name>.  The promise always
+        // resolves, once the request is over: $.when gives up at the first
+        // failure, with the other requests still running.  A failed request leaves
+        // its count as it was.
+        function updateCount(name, url) {
+            var finished = $.Deferred();
+            // The timeout is only for a connection that is lost.  It is long
+            // because it does not stop the find on the player: giving up on a slow
+            // one would start a second beside it.
+            $.ajax({ url: url, timeout: 300000 }).always(function () {
+                finished.resolve();
+            }).done(function (data) {
+                $('#stat-' + name).text(Array.isArray(data) ? data.length : 0);
+            });
+            return finished.promise();
+        }
+
         function updatePlayerStats() {
-            var stats = {
-                schedules: 0,
-                playlists: 0,
-                sequences: 0,
-                audio: 0,
-                videos: 0,
-                effects: 0,
-                scripts: 0
-            };
-
-            $.get('api/playlists', function (data) {
-                if (data && Array.isArray(data)) {
-                    stats.playlists = data.length;
-                }
-                $('#stat-playlists').text(stats.playlists);
-            });
-
-            $.get('api/schedule', function (data) {
-                if (data && Array.isArray(data)) {
-                    stats.schedules = data.length;
-                }
-                $('#stat-schedules').text(stats.schedules);
-            });
-
-            $.get('api/files/sequences?nameOnly=1', function (data) {
-                if (data && Array.isArray(data)) {
-                    stats.sequences = data.length;
-                }
-                $('#stat-sequences').text(stats.sequences);
-            });
-
-            $.get('api/files/music?nameOnly=1', function (data) {
-                if (data && Array.isArray(data)) {
-                    stats.audio = data.length;
-                }
-                $('#stat-audio').text(stats.audio);
-            });
-
-            $.get('api/files/videos?nameOnly=1', function (data) {
-                if (data && Array.isArray(data)) {
-                    stats.videos = data.length;
-                }
-                $('#stat-videos').text(stats.videos);
-            });
-
-            $.get('api/files/effects?nameOnly=1', function (data) {
-                if (data && Array.isArray(data)) {
-                    stats.effects = data.length;
-                }
-                $('#stat-effects').text(stats.effects);
-            });
-
-            $.get('api/files/scripts?nameOnly=1', function (data) {
-                if (data && Array.isArray(data)) {
-                    stats.scripts = data.length;
-                }
-                $('#stat-scripts').text(stats.scripts);
-            });
+            return $.when(
+                updateCount('playlists', 'api/playlists'),
+                updateCount('schedules', 'api/schedule'),
+                updateCount('sequences', 'api/files/sequences?nameOnly=1'),
+                updateCount('audio', 'api/files/music?nameOnly=1'),
+                updateCount('videos', 'api/files/videos?nameOnly=1'),
+                updateCount('effects', 'api/files/effects?nameOnly=1'),
+                updateCount('scripts', 'api/files/scripts?nameOnly=1')
+            );
         }
 
         $(document).ready(function () {
-            StartHealthCheck(); updateStats();
-            setInterval(function () {
-                updateStats();
-            }, 5000);
+            StartHealthCheck();
+            $('#cpu-cores').text(loadCores);
+            // Rendered into the page by PHP, so once is enough
+            updateDiskStorage();
+            OnSystemStatusChange(updateFromStatus);
+            updateFromStatus();
+            pollWhileVisible(fetchCpu, 5000, updateCpuGauge);
+            // Each file count is a recursive find on the player, and they rarely change
+            pollWhileVisible(updatePlayerStats, 60000);
         });
     </script>
 </head>
