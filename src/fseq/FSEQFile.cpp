@@ -837,17 +837,20 @@ public:
             free(b);
         }
     }
-    // A zeroed buffer of size bytes, or nullptr if none could be allocated.
-    uint8_t* take() {
+    // A buffer of size bytes, or nullptr if none could be allocated.  A new one
+    // is zeroed.  A recycled one still holds the frame it last carried: the
+    // reader must write or blank() every byte of it.
+    uint8_t* take(bool& recycled) {
         {
             std::lock_guard<std::mutex> lk(m_lock);
             if (!m_free.empty()) {
                 uint8_t* b = m_free.back();
                 m_free.pop_back();
-                memset(b, 0, size);
+                recycled = true;
                 return b;
             }
         }
+        recycled = false;
         return (uint8_t*)calloc(1, size);
     }
     void give(uint8_t* b) {
@@ -876,14 +879,16 @@ public:
     UncompressedFrameData(uint32_t frame, std::shared_ptr<FrameReadContext> ctx) :
         FrameData(frame),
         m_size(ctx->size),
-        // Zeroed: every reader returns the frame even when a seek or read
-        // failed part-way (a truncated file), and an unzeroed buffer put
-        // whatever the heap held -- or the previous frame -- on the lights.
-        m_data(ctx->take()),
+        // NOT zeroed when recycled: every reader returns the frame even when a
+        // seek or read failed part-way (a truncated file), so the reader must
+        // blank() whatever it did not write, or an earlier frame reaches the
+        // lights.
+        m_data(ctx->take(m_recycled)),
         m_ranges(ctx->ranges),
         m_ctx(std::move(ctx)) {
     }
-    // A frame with no context to share (V1 files): one of its own.
+    // A frame with no context to share (V1 files): one of its own, so its
+    // buffer is always new and zeroed, and V1 does not blank().
     UncompressedFrameData(uint32_t frame,
                           uint32_t sz,
                           const std::vector<std::pair<uint32_t, uint32_t>>& ranges) :
@@ -892,6 +897,20 @@ public:
     virtual ~UncompressedFrameData() {
         if (m_data != nullptr) {
             m_ctx->give(m_data);
+        }
+    }
+
+    // Zero bytes [from, to) of the frame, clamped to its size.  A new buffer is
+    // zero already, and writing it would only commit its memory: gigabytes, for
+    // a damaged header with a huge channel count.  A recycled one of that size
+    // is still written in full, as it always was.
+    void blank(uint64_t from = 0, uint64_t to = UINT64_MAX) {
+        if (!m_recycled) {
+            return;
+        }
+        to = std::min<uint64_t>(to, m_size);
+        if (from < to) {
+            memset(m_data + from, 0, to - from);
         }
     }
 
@@ -920,6 +939,7 @@ public:
     }
 
     uint32_t m_size;
+    bool m_recycled = false; // before m_data, whose initializer sets it
     uint8_t* m_data;
     const std::vector<std::pair<uint32_t, uint32_t>>& m_ranges;
 
@@ -1138,6 +1158,7 @@ public:
         offset += m_seqChanDataOffset;
         if (seek(offset, SEEK_SET)) {
             LogErr(VB_SEQUENCE, "Failed to seek to proper offset for channel data! %" PRIu64 "\n", offset);
+            data->blank();
             return data;
         }
         if (m_file->m_sparseRanges.empty()) {
@@ -1152,14 +1173,18 @@ public:
                     size_t bread = read(&data->m_data[sz], toRead);
                     if (bread != toRead) {
                         LogErr(VB_SEQUENCE, "Failed to read channel data!   Needed to read %d but read %d\n", toRead, (int)bread);
+                        // rng.second, not toRead: the same count, but toRead is an int and goes negative past 2^31
+                        data->blank((uint64_t)sz + bread, (uint64_t)sz + rng.second);
                     }
                     sz += toRead;
                 }
             }
+            data->blank(sz);
         } else {
             size_t bread = read(data->m_data, m_file->m_dataBlockSize);
             if (bread != m_file->m_dataBlockSize) {
                 LogErr(VB_SEQUENCE, "Failed to read channel data!   Needed to read %d but read %d\n", m_file->m_dataBlockSize, (int)bread);
+                data->blank(bread);
             }
         }
         return data;
@@ -1806,16 +1831,19 @@ public:
         }
         if (b == nullptr) {
             LogErr(VB_SEQUENCE, "Failed to get block %d for frame %d\n", (int)block, (int)frame);
+            data->blank();
             return data;
         }
         uint64_t fidx = (uint64_t)(frame - b->startFrame) * m_file->getChannelCount();
         if ((fidx + m_file->getChannelCount()) > b->outSize) {
             LogErr(VB_SEQUENCE, "Frame %d falls outside block %d\n", (int)frame, (int)block);
+            data->blank();
             return data;
         }
         const uint8_t* fdata = b->out.data();
         if (!m_file->m_sparseRanges.empty()) {
             memcpy(data->m_data, &fdata[fidx], m_file->getChannelCount());
+            data->blank(m_file->getChannelCount());
         } else {
             uint32_t sz = 0;
             // read the ranges into the buffer
@@ -1826,6 +1854,7 @@ public:
                     sz += rng.second;
                 }
             }
+            data->blank(sz);
         }
         return data;
     }
@@ -1882,6 +1911,7 @@ public:
             // it could never fire, and the read ran off the buffer instead.
             LogErr(VB_SEQUENCE, "Frame %d is not within block %d (frames %d to %d).  Aborting frame load.\n",
                    (int)frame, (int)m_curBlock, (int)blockStart, (int)(blockStart + m_framesPerBlock));
+            data->blank();
             return data;
         }
         uint32_t frameInBlock = frame - blockStart;
@@ -1926,6 +1956,7 @@ public:
 
         if (!m_file->m_sparseRanges.empty()) {
             memcpy(data->m_data, &fdata[fidx], m_file->getChannelCount());
+            data->blank(m_file->getChannelCount());
         } else {
             uint32_t sz = 0;
             // read the ranges into the buffer
@@ -1936,6 +1967,7 @@ public:
                     sz += rng.second;
                 }
             }
+            data->blank(sz);
         }
         return data;
     }
@@ -2181,12 +2213,14 @@ public:
             // put this frame outside the block it selected
             LogErr(VB_SEQUENCE, "Frame %d is not within block %d (starts at frame %d).  Aborting frame load.\n",
                    (int)frame, (int)m_curBlock, (int)blockStart);
+            data->blank();
             return data;
         }
         uint64_t fidx = (uint64_t)(frame - blockStart) * m_file->getChannelCount();
         uint8_t* fdata = (uint8_t*)m_outBuffer;
         if (!m_file->m_sparseRanges.empty()) {
             memcpy(data->m_data, &fdata[fidx], m_file->getChannelCount());
+            data->blank(m_file->getChannelCount());
         } else {
             uint32_t sz = 0;
             // read the ranges into the buffer
@@ -2196,6 +2230,7 @@ public:
                     sz += rng.second;
                 }
             }
+            data->blank(sz);
         }
         return data;
     }
