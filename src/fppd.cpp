@@ -2406,6 +2406,9 @@ static void ReadWatchdogTimeouts(int& warnSec, int& restartSec, int& shutdownSec
 static void MainLoopWatchdog(int warnSec, int restartSec, int shutdownSec) {
     SetThreadName("FPP-LoopWatchdog");
     bool warned = false;
+    // The phase the stall line named, kept for the resumed line: by then the
+    // loop has moved on, and the current phase is wherever it is now.
+    const char* stalledPhase = nullptr;
     long long shutdownStarted = 0;
     while (s_mainLoopWatchdogRunning) {
         std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -2448,7 +2451,7 @@ static void MainLoopWatchdog(int warnSec, int restartSec, int shutdownSec) {
         if (stalledMS < (long long)warnSec * 1000) {
             if (warned) {
                 LogWarn(VB_GENERAL, "Main loop watchdog: loop resumed (was in '%s')\n",
-                        GetMainLoopPhase());
+                        stalledPhase);
                 WarningHolder::RemoveWarning(59, "fppd main loop is stalled - the status shown may be stale and sync packets are not being processed");
                 warned = false;
             }
@@ -2457,8 +2460,9 @@ static void MainLoopWatchdog(int warnSec, int restartSec, int shutdownSec) {
 
         if (!warned) {
             warned = true;
+            stalledPhase = GetMainLoopPhase();
             LogErr(VB_GENERAL, "Main loop watchdog: no main loop iteration for %lld seconds, stalled in '%s' — dumping thread state\n",
-                   stalledMS / 1000, GetMainLoopPhase());
+                   stalledMS / 1000, stalledPhase);
             WarningHolder::AddWarning(59, "fppd main loop is stalled - the status shown may be stale and sync packets are not being processed");
             WarningHolder::WriteWarningsFile();
             // Cheap and always available, so take it first: it names the
