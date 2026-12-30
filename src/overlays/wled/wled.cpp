@@ -555,6 +555,10 @@ WS2812FXExt::WS2812FXExt(PixelOverlayModel* m, int map, int b,
     p.width = segW;
     p.height = segH;
     isMatrix = segW > 1 && segH > 1;
+    // Start in the chosen colors and palette: a change made with a transition
+    // time fades from what the segment had, which here is WLED's default orange.
+    const uint16_t transition = getTransition();
+    setTransition(0);
     _segments[0].setMode(mode, true);
     _segments[0].speed = s;
     _segments[0].intensity = i;
@@ -576,6 +580,7 @@ WS2812FXExt::WS2812FXExt(PixelOverlayModel* m, int map, int b,
     _segments[0].setColor(0, c1);
     _segments[0].setColor(1, c2);
     _segments[0].setColor(2, c3);
+    setTransition(transition);
 
     um_data.u_size = UDATA_ELEMENTS;
     um_data.u_type = &udata_types[0];
