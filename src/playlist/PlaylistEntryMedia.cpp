@@ -515,6 +515,8 @@ int PlaylistEntryMedia::Stop(void) {
         m_slotStatus->subSecondsElapsed = 0;
         m_slotStatus->mediaSeconds = 0.0;
     }
+    // Stopped while paused, it isn't paused when it plays the next time.
+    m_pausedTime = -1;
 
     return PlaylistEntryBase::Stop();
 }
