@@ -1,7 +1,5 @@
 <?php
 
-$kernel_version = exec("uname -r");
-
 $fpp_head_version = "v" . getFPPVersion();
 $git_branch = getFPPBranch();
 
