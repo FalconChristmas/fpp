@@ -17,7 +17,6 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <poll.h>
-#include <sched.h>
 #include <signal.h>
 #include <cstring>
 #include <dirent.h>
@@ -378,12 +377,6 @@ public:
             return std::make_unique<Command::ErrorResult>(name + " failed: could not start the script");
         }
         if (pid == 0) {
-#ifndef PLATFORM_OSX
-            // Not at the output thread's priority, when one of its presets
-            // runs the command: see RunScript().
-            struct sched_param param = {};
-            sched_setscheduler(0, SCHED_OTHER, &param);
-#endif
             execve(eventScript.c_str(), (char* const*)&sargs[0], (char* const*)&envs[0]);
             _exit(EXIT_FAILURE);
         }

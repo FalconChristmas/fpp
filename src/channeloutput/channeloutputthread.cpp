@@ -23,6 +23,8 @@
 #include <deque>
 #include <errno.h>
 #include <mutex>
+#include <pthread.h>
+#include <sched.h>
 #include <thread>
 
 #include "../MultiSync.h"
@@ -260,7 +262,18 @@ void RunChannelOutputThread(void) {
     // with the next one and doubles the size of the UDP burst hitting the
     // network.  The loop sleeps every frame (and kernel RT throttling caps
     // RT CPU at ~95%) so this will not starve the rest of the system.
-    if (SetThreadRealtimePriority(10)) {
+    // With SCHED_RESET_ON_FORK, the threads and child processes started from
+    // here (send threads, an effect's file reader, whatever an OUTPUTS_ENABLED
+    // or OUTPUTS_DISABLED preset runs) start at normal priority rather than
+    // inheriting this one. One that needs real-time priority asks for it.
+#ifdef SCHED_RESET_ON_FORK
+    struct sched_param param = {};
+    param.sched_priority = 10;
+    bool realtime = pthread_setschedparam(pthread_self(), SCHED_FIFO | SCHED_RESET_ON_FORK, &param) == 0;
+#else
+    bool realtime = SetThreadRealtimePriority(10);
+#endif
+    if (realtime) {
         LogInfo(VB_CHANNELOUT, "Channel output thread running with real-time priority\n");
     } else {
         LogInfo(VB_CHANNELOUT, "Could not set real-time priority on channel output thread; frame timing may jitter under load\n");

@@ -15,7 +15,6 @@
 #include <cstring>
 #include <errno.h>
 #include <memory>
-#include <sched.h>
 #include <stdlib.h>
 #include <string>
 #include <unistd.h>
@@ -177,14 +176,6 @@ pid_t RunScript(std::string script, std::string scriptArgs, std::vector<std::pai
 
     if (pid == 0) // Event Script process: async-signal-safe calls only
     {
-#ifndef PLATFORM_OSX
-        // A child inherits the scheduling policy of the thread that forked
-        // it, and exec keeps it: a script run by an OUTPUTS_ENABLED or
-        // OUTPUTS_DISABLED preset, on the output thread, was SCHED_FIFO too.
-        // A plain system call, unlike pthread_setschedparam(), which locks.
-        struct sched_param param = {};
-        sched_setscheduler(0, SCHED_OTHER, &param);
-#endif
         CloseOpenFiles(daemonize);
         if (chdir(scriptDir.c_str())) {
             if (!daemonize)

@@ -18,7 +18,6 @@
 #include <thread>
 
 #include <pthread.h>
-#include <sched.h>
 
 #include <chrono>
 using namespace std::literals;
@@ -1376,14 +1375,6 @@ public:
         return nullptr;
     }
     void readAheadLoop() {
-#ifndef PLATFORM_OSX
-        // A new thread inherits its creator's scheduling policy.  An effect's
-        // file is first read on fppd's output thread, which is SCHED_FIFO:
-        // its read-ahead then ran at the frame's own priority for as long as
-        // the effect did, where a sequence's runs at the normal one.
-        struct sched_param param = {};
-        pthread_setschedparam(pthread_self(), SCHED_OTHER, &param);
-#endif
         SetThreadName("FSEQReadThread");
         while (m_readThreadRunning) {
             std::unique_lock<std::mutex> readerlock(m_readMutex);

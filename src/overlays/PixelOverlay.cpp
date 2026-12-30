@@ -27,8 +27,6 @@
 #include <filesystem> // image file listing for the Image effect's picker
 #include <set>
 #include <fstream> // virtualdisplaymap parse for model preview endpoint
-#include <pthread.h>
-#include <sched.h>
 #include <unistd.h> // write -- needed directly for NOPCH builds
 #include <vector>
 
@@ -2843,13 +2841,6 @@ Json::Value PixelOverlayManager::getActiveOverlayEffects() {
 // effect for the size of the step, and a step forward ran an hour of 25ms
 // requeues back to back.
 void PixelOverlayManager::doOverlayModelEffects() {
-#ifndef PLATFORM_OSX
-    // Started by the first effect, on whatever thread runs it, and there for
-    // good.  From an OUTPUTS_ENABLED or OUTPUTS_DISABLED preset that is the
-    // output thread, whose SCHED_FIFO a new thread inherits.
-    struct sched_param param = {};
-    pthread_setschedparam(pthread_self(), SCHED_OTHER, &param);
-#endif
     SetThreadName("FPP-OverlayME");
     std::unique_lock<std::mutex> l(threadLock);
     while (threadKeepRunning) {
