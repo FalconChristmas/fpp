@@ -10,6 +10,23 @@ type logStage >/dev/null 2>&1 || logStage() { echo "===== $1 ====="; }
 
 cd /
 
+# Keep copying if the browser that started the upgrade goes away. Before FPP 10.2
+# the page dies with it, and before 10.0 rsync's next line of output then killed the
+# copy half way.
+# tee drops the dead output and reads on; it needs /dev/null as a second one, as
+# it stops when it has none left.
+exec > >(trap '' PIPE; exec tee --output-error=warn /dev/null 2>/dev/null) 2>&1
+OUTPUT_TEE=$!
+# Let it finish before part1 unmounts the image it runs from, 10 seconds at most.
+finishOutput() {
+    exec >&- 2>&-
+    for ((i = 0; i < 100; i++)); do
+        kill -0 "${OUTPUT_TEE}" || break
+        sleep 0.1
+    done
+}
+trap finishOutput EXIT
+
 # Refuse an image built for a different CPU architecture, before anything is
 # copied. This runs chrooted into the image, so / is the image and /mnt is the
 # live system. upgradeOS-part1.sh is the copy shipped with the system being
@@ -61,6 +78,12 @@ writeCopyMarker() {
     writeMarkerLine "$(printf '%s\t%s\t%s\t%s' "${IMAGE_VERSION:-unknown}" "$1" "${BOOT_ID}" "$$")"
 }
 writeCopyMarker interrupted
+
+# The boot_id a complete copy was made in: until it changes, the web UI's banner
+# (www/menu.inc) asks for a restart, which the page of FPP before 10.2 never does
+# once its browser is gone. Its own file, as FPP 10.6 would call it a failed copy.
+COPIED_MARKER=/mnt/etc/fpp/fppos_copied
+rm -f "${COPIED_MARKER}"
 
 # What rsync prints when something was not copied; what a FAT boot copy prints anyway.
 COPY_ERR_LINES='^rsync: |could not make way|cannot delete|failed verification'
@@ -523,6 +546,10 @@ fi
 # make sure the stuff in fpp's home directory has correct owner/group
 echo "Resetting ownership of files in /home/fpp"
 chown -R fpp:fpp mnt/home/fpp
+# The web server keeps its old uid until the restart. Let it still reach media
+# under a 0700 home, for the UI password and settings, or every page fails. It
+# stays that way: many players have a 0755 home already.
+chmod a+x mnt/home/fpp
 
 # create a file in root to detect that we just did an FPPOS Upgrade, holding
 # the config version saved above
@@ -604,5 +631,6 @@ if [ -n "${COPY_FAILED}" ]; then
 fi
 
 rm -f "${COPY_FAILED_MARKER}"
+printf '%s\n' "${BOOT_ID}" > "${COPIED_MARKER}"
 sync
 exit 0

@@ -255,8 +255,26 @@ function list_plugin_entries($menu)
                 </div>
             <? }
             unset($fpposFailed, $fpposLine, $fpposVersion, $fpposWhat, $fpposBoot, $fpposPid, $fpposRebooted, $fpposArgs, $fpposRunning);
+            // An OS upgrade that is copied but not restarted into (SD/upgradeOS-part2.sh).
+            $fpposCopied = file_exists("/etc/fpp/fppos_copy_failed") ? "" : trim((string) @file_get_contents("/etc/fpp/fppos_copied"));
+            $fpposCopied = $fpposCopied != "" && $fpposCopied == trim((string) @file_get_contents("/proc/sys/kernel/random/boot_id"));
+            // The upgrade can give fpp a new uid. Until the restart this web server runs
+            // as one that is gone: media cannot be written and sudo refuses to reboot.
+            $fpposOldUser = $fpposCopied && function_exists("posix_getpwuid") && posix_getpwuid(posix_geteuid()) === false;
+            if ($fpposCopied) { ?>
+                <div class="alert alert-danger"><b>The FPP OS upgrade is installed, but this player still has to restart.</b>
+                    It normally does so by itself. If a setup page appears, ignore it until then. Wait two minutes, then reload
+                    this page. If this message is still here,
+                    <? if ($fpposOldUser) { ?>
+                        unplug the power, wait a few seconds, then plug it back in. Until then nothing can be saved, but
+                        your settings are still there.
+                    <? } else { ?>
+                        <button type="button" class="buttons btn-outline-light" onclick="Reboot();">Reboot</button>
+                    <? } ?>
+                </div>
+            <? }
             // A media drive /etc/fstab names that is not mounted (Settings > Storage).
-            $mediaMountWhy = file_exists("/etc/fpp/rfs_version") ? MediaMountProblem($mediaDirectory) : null;
+            $mediaMountWhy = !$fpposOldUser && file_exists("/etc/fpp/rfs_version") ? MediaMountProblem($mediaDirectory) : null;
             if ($mediaMountWhy !== null) { ?>
                 <div class="alert alert-danger"><b>WARNING:</b> <?= htmlspecialchars($mediaMountWhy["text"]) ?>
                     <? if ($mediaMountWhy["fix"] != "") { ?>
@@ -274,7 +292,9 @@ function list_plugin_entries($menu)
             // lives under this path, so while it is missing nothing saves: not a
             // setting, not a playlist, not an upload.  Each banner says what is
             // wrong and the evidence for it (common/mediaDiagnose.inc.php).
-            if (!is_dir($mediaDirectory) || $mediaDirectory == "" || $mediaDirectory[0] != '/') {
+            if ($fpposOldUser) {
+                // The banner above says why.
+            } else if (!is_dir($mediaDirectory) || $mediaDirectory == "" || $mediaDirectory[0] != '/') {
                 $mediaWhy = MediaDirectoryProblem($mediaDirectory, $mediaRootRaw, $mediaDirectoryMkdirError);
                 ?>
                 <div class="alert alert-danger"><b>WARNING:</b> the media directory <?= htmlspecialchars(MediaDiagnoseShow(is_string($mediaRootRaw) ? trim($mediaRootRaw) : $mediaDirectory)) ?> does not
@@ -307,6 +327,7 @@ function list_plugin_entries($menu)
                 }
                 unset($mediaSpace);
             }
+            unset($fpposCopied, $fpposOldUser);
             ?>
             <div id='upgradeFlag' class="alert detract" style="display: none;">
                 <span class='inlineBlock' id='upgradeFlagText'>FPP update available</span>
