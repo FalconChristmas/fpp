@@ -428,9 +428,9 @@ typedef struct Segment {
       bool    check2  : 1;        // checkmark 2
       bool    check3  : 1;        // checkmark 3
     };
-    uint8_t startY;  // start Y coodrinate 2D (top); there should be no more than 255 rows
-    uint8_t stopY;   // stop Y coordinate 2D (bottom); there should be no more than 255 rows
-    // note: two bytes of padding are added here
+    // FPP: 16 bits, as an overlay model can be over 255 pixels high
+    uint16_t startY;  // start Y coodrinate 2D (top)
+    uint16_t stopY;   // stop Y coordinate 2D (bottom)
     char    *name;
 
     // runtime data
@@ -495,7 +495,7 @@ typedef struct Segment {
     static bool          _modeBlend;          // mode/effect blending semaphore
     // clipping
     static uint16_t _clipStart, _clipStop;
-    static uint8_t  _clipStartY, _clipStopY;
+    static uint16_t _clipStartY, _clipStopY; // FPP: as startY and stopY
     #endif
 
     // transition data, valid only if transitional==true, holds values during transition (72 bytes)
@@ -961,8 +961,9 @@ class WS2812FX {  // 96 bytes
     typedef struct panel_t {
       uint16_t xOffset; // x offset relative to the top left of matrix in LEDs
       uint16_t yOffset; // y offset relative to the top left of matrix in LEDs
-      uint8_t  width;   // width of the panel
-      uint8_t  height;  // height of the panel
+      // FPP: 16 bits, as the one panel is the whole overlay model
+      uint16_t width;   // width of the panel
+      uint16_t height;  // height of the panel
       union {
         uint8_t options;
         struct {
