@@ -460,6 +460,31 @@ static void LoadPluginCommands(const std::string& dir) {
     }
 }
 
+// The "Could not load plugin" warnings that are up, by plugin directory. They
+// have no timeout, so this is how they come down: when the plugin loads, before
+// a new attempt, and when the plugin is unloaded for an uninstall. An attempt
+// that fails raises its own, except for a callbacks script that names nothing to
+// load and for a failed pipe() or fork(), which raise none. Stored as they were
+// raised, since RemoveWarning() matches on the text. Touched only where plugins
+// are loaded and unloaded.
+static constexpr int PLUGIN_LOAD_WARNING_ID = 5;
+static std::map<std::string, std::set<std::string>> loadWarnings;
+
+static void addLoadWarning(const std::string& dirName, const std::string& warning) {
+    loadWarnings[dirName].insert(warning);
+    WarningHolder::AddWarning(PLUGIN_LOAD_WARNING_ID, warning);
+}
+static void clearLoadWarnings(const std::string& dirName) {
+    auto it = loadWarnings.find(dirName);
+    if (it == loadWarnings.end()) {
+        return;
+    }
+    for (const auto& w : it->second) {
+        WarningHolder::RemoveWarning(PLUGIN_LOAD_WARNING_ID, w);
+    }
+    loadWarnings.erase(it);
+}
+
 void PluginManager::init() {
 }
 void PluginManager::loadUserPlugins() {
@@ -655,6 +680,10 @@ bool PluginManager::awaitingReinstallAfterOS(const std::string& dirName) {
 
 FPPPlugins::Plugin* PluginManager::loadUserPlugin(const std::string& name, bool explicitLoad) {
     LogDebug(VB_PLUGIN, "Found Plugin: (%s)\n", name.c_str());
+    // A plugin that has only commands, or whose last load failed after they were
+    // registered, still has them listed: they are read afresh below.
+    withdrawCommands(name);
+    clearLoadWarnings(name);
     // Covers the whole load, so it catches both the commands FPP registers from
     // the plugin's descriptions.json below and the ones a C++ plugin registers
     // from its own constructor, which runs inside loadSHLIBPlugin().
@@ -755,7 +784,7 @@ FPPPlugins::Plugin* PluginManager::loadUserPlugin(const std::string& name, bool 
             waitpid(pid, NULL, 0);
             LogErr(VB_PLUGIN, "Plugin %s: %s --list did not answer within %d seconds; not loading it\n",
                    name.c_str(), filename.c_str(), LIST_TIMEOUT_MS / 1000);
-            WarningHolder::AddWarning(5, "Could not load plugin " + name);
+            addLoadWarning(name, "Could not load plugin " + name);
             return nullptr;
         }
 
@@ -798,7 +827,7 @@ FPPPlugins::Plugin* PluginManager::loadUserPlugin(const std::string& name, bool 
                 }
                 auto* p = loadSHLIBPlugin(shlibName, name);
                 if (p == nullptr) {
-                    WarningHolder::AddWarning(5, "Could not load plugin " + name);
+                    addLoadWarning(name, "Could not load plugin " + name);
                 }
                 return p;
             }
@@ -862,7 +891,7 @@ FPPPlugins::Plugin* PluginManager::loadSHLIBPlugin(const std::string& shlibName,
     *(void**)(&fptr) = dlsym(handle, "createPlugin");
     if (fptr == nullptr) {
         LogErr(VB_PLUGIN, "Failed to find  createPlugin() function in shlib %s\n", shlibName.c_str());
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (missing createPlugin entry point)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (missing createPlugin entry point)");
         dlclose(handle);
         return nullptr;
     }
@@ -888,14 +917,14 @@ FPPPlugins::Plugin* PluginManager::loadSHLIBPlugin(const std::string& shlibName,
                             versionInfo.dli_fbase == pluginInfo.dli_fbase;
     if (!ownVersionSymbol) {
         LogErr(VB_PLUGIN, "Plugin %s was compiled against an older FPP API and is not compatible. Please update and rebuild the plugin.\n", shlibName.c_str());
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (built against an older FPP API - rebuild required)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (built against an older FPP API - rebuild required)");
         dlclose(handle);
         return nullptr;
     }
     int pluginVersion = vfptr();
     if (pluginVersion != FPP_PLUGIN_API_VERSION) {
         LogErr(VB_PLUGIN, "Plugin %s API version %d does not match FPP API version %d. Please update and rebuild the plugin.\n", shlibName.c_str(), pluginVersion, FPP_PLUGIN_API_VERSION);
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (API version mismatch - rebuild required)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (API version mismatch - rebuild required)");
         dlclose(handle);
         return nullptr;
     }
@@ -928,7 +957,7 @@ FPPPlugins::Plugin* PluginManager::loadSHLIBPlugin(const std::string& shlibName,
         }
         LogErr(VB_PLUGIN, "Plugin %s was built with a %u byte %s but FPP uses %u bytes. Please update and rebuild the plugin.\n",
                shlibName.c_str(), pluginSize, what, coreSize);
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (" + what + " ABI mismatch - rebuild required)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (" + what + " ABI mismatch - rebuild required)");
         return false;
     };
     if (!abiSizeMatches("fpp_command_arg_abi_size", (unsigned int)sizeof(Command::CommandArg), "Command::CommandArg") ||
@@ -945,11 +974,12 @@ FPPPlugins::Plugin* PluginManager::loadSHLIBPlugin(const std::string& shlibName,
     FPPPlugins::Plugin* p = fptr();
     if (p == nullptr) {
         LogErr(VB_PLUGIN, "Failed to create plugin from shlib %s\n", shlibName.c_str());
-        WarningHolder::AddWarning(5, "Could not load plugin " + shlibName + " (createPlugin returned no plugin)");
+        addLoadWarning(dirName, "Could not load plugin " + shlibName + " (createPlugin returned no plugin)");
         dlclose(handle);
         return nullptr;
     }
     mShlibHandles.push_back(handle);
+    clearLoadWarnings(dirName); // from an earlier attempt: findPlugin() comes straight here
     addPlugin(p);
 
     // Opt-in: only a plugin that declares itself safe gets dlclose()d on unload.
@@ -1161,17 +1191,14 @@ bool PluginManager::loadPlugin(const std::string& name, std::string& error) {
         error = "no plugin directory for " + name;
         return false;
     }
-    // Plenty of plugins are web-UI only - no callbacks script, nothing for fppd
-    // to run. That is a successful no-op, not a failure: reporting it as one
-    // told the user to restart FPPD to enable something that needs neither.
+    // Plenty of plugins have no callbacks script - web pages, or commands in a
+    // descriptions.json, which loadUserPlugin() registers. No plugin object is
+    // a success for those, not a failure: reporting it as one told the user to
+    // restart FPPD to enable something that needs no restart.
     std::string callbacks = FPP_DIR_PLUGIN("/" + name + "/callbacks");
     bool haveCallbacks = FileExists(callbacks);
     for (const char* ext : { ".sh", ".pl", ".php", ".py" }) {
         haveCallbacks = haveCallbacks || FileExists(callbacks + ext);
-    }
-    if (!haveCallbacks) {
-        LogDebug(VB_PLUGIN, "Plugin %s has no callbacks; nothing for fppd to load\n", name.c_str());
-        return true;
     }
 
     // A previous unloadPlugin() left the name in this set (the library stays
@@ -1179,6 +1206,10 @@ bool PluginManager::loadPlugin(const std::string& name, std::string& error) {
     mLoadedUserPlugins.erase(name);
 
     FPPPlugins::Plugin* p = loadUserPlugin(name, true);
+    if (!p && !haveCallbacks) {
+        LogDebug(VB_PLUGIN, "Plugin %s has no callbacks; only its commands, if any, were loaded\n", name.c_str());
+        return true;
+    }
     if (!p) {
         // loadUserPlugin() logs the specific reason - a missing callbacks script,
         // an ABI-version refusal from loadSHLIBPlugin(), a createPlugin() that
@@ -1191,12 +1222,68 @@ bool PluginManager::loadPlugin(const std::string& name, std::string& error) {
     return true;
 }
 
+// Backstop for commands the plugin did not take back itself. A C++ plugin
+// owns what it registers and is expected to withdraw and delete it in
+// shutdown() (see Plugin.h) - this is the safety net for one that forgets,
+// plus the only owner of the commands FPP itself registered from a script
+// plugin's descriptions.json. A Command subclass declared in a plugin has
+// its vtable in that plugin's .so, so anything left has to go before the
+// library does.
+void PluginManager::withdrawCommands(const std::string& name) {
+    auto cmds = mPluginCommands.find(name);
+    if (cmds != mPluginCommands.end()) {
+        // What is registered under each name NOW, so a command the plugin
+        // already withdrew itself (in shutdown(), which has just run) is not
+        // deleted twice, and one that something else has since re-registered
+        // under the same name is left to its new owner.
+        std::map<std::string, Command*> current;
+        for (const auto& c : CommandManager::INSTANCE.getRegisteredCommands()) {
+            current.emplace(c.first, c.second);
+        }
+        std::vector<std::string> leftBehind;
+        for (const auto& c : cmds->second) {
+            auto it = current.find(c.first);
+            if (it == current.end() || it->second != c.second) {
+                continue;
+            }
+            if (dynamic_cast<ScriptCommand*>(c.second)) {
+                // FPP's own class, so it may outlive this call: a script can
+                // run for any length of time, and its run must finish on a
+                // live object.
+                CommandManager::INSTANCE.retireCommand(c.second);
+            } else {
+                CommandManager::INSTANCE.removeCommand(c.first); // unregisters only
+                delete c.second;
+                leftBehind.push_back(c.first);
+            }
+        }
+        // Say so rather than quietly covering for it: a C++ plugin reaching this
+        // has a shutdown() that does not withdraw what it registered, and the
+        // net only reaches the commands added while it was loading. (Not the
+        // ScriptCommands: FPP registered those from a descriptions.json, which a
+        // C++ plugin may have too, and owns them.)
+        if (!leftBehind.empty() && mPluginLibraries.find(name) != mPluginLibraries.end()) {
+            std::string list;
+            for (const auto& n : leftBehind) {
+                list += (list.empty() ? "" : ", ") + n;
+            }
+            LogWarn(VB_PLUGIN, "Plugin %s left %d command(s) registered at unload (%s); it should withdraw and delete them in shutdown()\n",
+                    name.c_str(), (int)leftBehind.size(), list.c_str());
+        }
+        mPluginCommands.erase(cmds);
+    }
+}
+
 bool PluginManager::unloadPlugin(const std::string& name, std::string& error) {
     // By directory name, which is what the Plugin Manager and the REST
     // endpoints pass - a plugin is free to call itself something else.
     FPPPlugins::Plugin* plugin = findPluginByDir(name);
     if (!plugin) {
-        return true; // not loaded; the caller's goal already holds
+        // Nothing of it is running, but FPP registers the commands in a
+        // plugin's descriptions.json whether or not it has more to load.
+        withdrawCommands(name);
+        clearLoadWarnings(name);
+        return true;
     }
     // A channel output the plugin created is owned by the output system, not by
     // the plugin, and may be mid-show. Nothing here can take it back, so refuse
@@ -1236,55 +1323,7 @@ bool PluginManager::unloadPlugin(const std::string& name, std::string& error) {
     // invisible to this, which is exactly why unmapping is opt-in below.
     CurlManager::INSTANCE.cancelRequests(name);
 
-    // Backstop for commands the plugin did not take back itself. A C++ plugin
-    // owns what it registers and is expected to withdraw and delete it in
-    // shutdown() (see Plugin.h) - this is the safety net for one that forgets,
-    // plus the only owner of the commands FPP itself registered from a script
-    // plugin's descriptions.json. A Command subclass declared in a plugin has
-    // its vtable in that plugin's .so, so anything left has to go before the
-    // library does.
-    auto cmds = mPluginCommands.find(name);
-    if (cmds != mPluginCommands.end()) {
-        // What is registered under each name NOW, so a command the plugin
-        // already withdrew itself (in shutdown(), which has just run) is not
-        // deleted twice, and one that something else has since re-registered
-        // under the same name is left to its new owner.
-        std::map<std::string, Command*> current;
-        for (const auto& c : CommandManager::INSTANCE.getRegisteredCommands()) {
-            current.emplace(c.first, c.second);
-        }
-        std::vector<std::string> leftBehind;
-        for (const auto& c : cmds->second) {
-            auto it = current.find(c.first);
-            if (it == current.end() || it->second != c.second) {
-                continue;
-            }
-            if (dynamic_cast<ScriptCommand*>(c.second)) {
-                // FPP's own class, so it may outlive this call: a script can
-                // run for any length of time, and its run must finish on a
-                // live object.
-                CommandManager::INSTANCE.retireCommand(c.second);
-            } else {
-                CommandManager::INSTANCE.removeCommand(c.first); // unregisters only
-                delete c.second;
-            }
-            leftBehind.push_back(c.first);
-        }
-        // Say so rather than quietly covering for it: a C++ plugin reaching this
-        // has a shutdown() that does not withdraw what it registered, and the
-        // net only reaches the commands added while it was loading. (Script
-        // plugins are expected here - FPP registered those from their
-        // descriptions.json and owns them.)
-        if (!leftBehind.empty() && mPluginLibraries.find(name) != mPluginLibraries.end()) {
-            std::string list;
-            for (const auto& n : leftBehind) {
-                list += (list.empty() ? "" : ", ") + n;
-            }
-            LogWarn(VB_PLUGIN, "Plugin %s left %d command(s) registered at unload (%s); it should withdraw and delete them in shutdown()\n",
-                    name.c_str(), (int)leftBehind.size(), list.c_str());
-        }
-        mPluginCommands.erase(cmds);
-    }
+    withdrawCommands(name);
 
     // Detach now: from here nothing calls into the plugin, so as far as the rest
     // of FPP is concerned it is unloaded, whatever the settling time says.
