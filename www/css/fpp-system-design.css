@@ -12,7 +12,7 @@
      --fpp-primary, --fpp-primary-hover
      --fpp-success-dark, --fpp-success-light, --fpp-success-text   (use var(--bs-success) for the base)
      --fpp-warning-dark, --fpp-warning-light, --fpp-warning-text   (use var(--bs-warning) for the base)
-     --fpp-danger-dark,  --fpp-danger-light                        (use var(--bs-danger)  for the base)
+     --fpp-danger-dark,  --fpp-danger-light,  --fpp-danger-text    (use var(--bs-danger)  for the base)
      --fpp-info,    --fpp-info-light,   --fpp-info-text
      --fpp-gray
      --fpp-header-attention                                        (header update icons; not themed)
@@ -92,6 +92,7 @@
 	--fpp-success-text: #155724;
 	--fpp-warning-text: #856404;
 	--fpp-info-text: #0c5460;
+	--fpp-danger-text: #b02a37;
 
 	/* ==========================================================================
        COMPONENT TOKENS: one knob per repeated UI role.
@@ -285,6 +286,7 @@
 	--fpp-success-text: #8fd19e;
 	--fpp-warning-text: #f4d58d;
 	--fpp-info-text: #9ec5fe;
+	--fpp-danger-text: #ea868f;
 
 	/* ==========================================================================
 	   COMPONENT TOKENS

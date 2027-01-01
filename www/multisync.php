@@ -1517,6 +1517,12 @@
             return icons;
         }
 
+        // A row's color, the system's own Header Background Color, or ''.
+        function systemRowColor(row) {
+            var color = row ? parseInt(row.fppcolor, 10) : NaN;
+            return isNaN(color) ? '' : '#' + color.toString(16).padStart(6, '0');
+        }
+
         function getLocalVersionLink(ip, data) {
             var updatesAvailable = 0;
             if ((typeof (data.advancedView.RemoteGitVersion) !== 'undefined') &&
@@ -2603,28 +2609,14 @@
                 striped: true,
                 undefinedText: '',
                 rowAttributes: function (row) {
-                    var attrs = { id: row._id, class: 'systemRow' };
+                    var attrs = { id: row._id, class: systemRowColor(row) ? 'systemRow systemRowColored' : 'systemRow' };
                     if (row._dataIp) attrs['data-ip'] = row._dataIp;
                     if (row._dataIplist) attrs['data-iplist'] = row._dataIplist;
                     return attrs;
                 },
                 rowStyle: function (row) {
-                    if (row && row.fppcolor !== '' && row.fppcolor !== null && row.fppcolor !== undefined) {
-                        var colorNum = parseInt(row.fppcolor, 10);
-                        if (!isNaN(colorNum)) {
-                            var hex = colorNum.toString(16);
-                            while (hex.length < 6) {
-                                hex = '0' + hex;
-                            }
-                            return {
-                                css: {
-                                    background: '#' + hex,
-                                    color: '#FFF'
-                                }
-                            };
-                        }
-                    }
-                    return {};
+                    var color = systemRowColor(row);
+                    return color ? { css: { background: color, color: '#FFF' } } : {};
                 }
             });
 

@@ -1929,7 +1929,7 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 .schDateTimeWarning,
 .cmdTmplWarning {
 	cursor: help;
-	color: var(--bs-warning);
+	color: var(--fpp-warning-text);
 	font-family: 'Font Awesome 5 Free';
 	font-weight: 900;
 	font-size: 1.1em;
@@ -3510,7 +3510,25 @@ pre.testData,
 }
 
 .warning-text {
-	color: red;
+	color: var(--fpp-danger-text);
+}
+
+/* MultiSync: the commit, red with an update waiting and green when up to date. */
+#fppSystems .fw-bold.text-danger {
+	color: var(--fpp-danger-text) !important;
+}
+#fppSystems .fw-bold.text-success {
+	color: var(--fpp-success-text) !important;
+}
+
+/* A row in the system's own Header Background Color, which can be any colour:
+   these texts get the page's background, which their colours are made for. */
+#fppSystems .systemRowColored .warning-text,
+#fppSystems .systemRowColored .fw-bold.text-danger,
+#fppSystems .systemRowColored .fw-bold.text-success {
+	background-color: var(--bs-body-bg);
+	border-radius: var(--fpp-radius-sm);
+	padding: 0 0.25em;
 }
 
 .inputError {
