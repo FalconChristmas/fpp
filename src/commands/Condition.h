@@ -66,4 +66,6 @@ public:
                                  Formula,
                                  Literal };
     static ExpressionKind ClassifyNameOrExpression(const std::string& text, bool& compileOk);
+    // The same for a Check's Value: each limit of a "between" by itself.
+    static ExpressionKind ClassifyValue(const std::string& comparatorStr, const std::string& text, bool& compileOk);
 };

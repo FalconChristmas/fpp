@@ -23,14 +23,6 @@
 #include <map>
 #include <random>
 
-// std::to_string(double) always pads to 6 decimals ("45.000000"); use a
-// format that drops trailing zeros so integer-valued results stay readable.
-static std::string DoubleToCleanString(double v) {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%g", v);
-    return std::string(buf);
-}
-
 SetVariableCommand::SetVariableCommand() :
     Command("Set Variable") {
     args.push_back(CommandArg("name", "string", "Variable Name")
@@ -97,7 +89,7 @@ std::unique_ptr<Command::Result> SetVariableCommand::run(const std::vector<std::
             }
         }
         double newValue = Variables::INSTANCE.incrementVariable(name, delta, persist);
-        return std::make_unique<Command::Result>(DoubleToCleanString(newValue));
+        return std::make_unique<Command::Result>(Variables::NumberToString(newValue));
     } else if (type == "Random") {
         int mn = 0, mx = 100;
         try {

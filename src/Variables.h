@@ -47,6 +47,9 @@ public:
     // the name didn't exist.
     bool deleteVariable(const std::string& name);
     double incrementVariable(const std::string& name, double delta, bool persist = false);
+    // How a number is written into a variable: no padding zeros, whole numbers
+    // in full (up to 2^53) and others with 15 digits.
+    static std::string NumberToString(double v);
 
     void registerListener(const std::string& id, const std::string& name,
                           std::function<void(const std::string& name, const std::string& value)>&& cb);

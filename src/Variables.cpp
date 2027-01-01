@@ -30,16 +30,24 @@
 #include "mediaoutput/mediaoutput.h"
 #include "util/ExpressionProcessor.h"
 
+#include <cmath>
 #include <condition_variable>
 #include <ctime>
 #include <map>
 #include <utility>
 
-// std::to_string(double) always pads to 6 decimals ("45.000000"); use a
-// format that drops trailing zeros so integer-valued results stay readable.
-static std::string DoubleToCleanString(double v) {
+// std::to_string(double) always pads to 6 decimals ("45.000000"), and a bare
+// "%g" keeps six digits only: 999999 + 1 became "1e+06" and never moved again.
+std::string Variables::NumberToString(double v) {
+    if (v == 0.0) {
+        return "0"; // not "-0"
+    }
     char buf[64];
-    snprintf(buf, sizeof(buf), "%g", v);
+    if ((v == std::trunc(v)) && (std::fabs(v) < 9007199254740992.0)) { // 2^53
+        snprintf(buf, sizeof(buf), "%.0f", v);
+    } else {
+        snprintf(buf, sizeof(buf), "%.15g", v);
+    }
     return std::string(buf);
 }
 
@@ -88,7 +96,7 @@ static std::string JsonToStr(const Json::Value& v) {
         return std::to_string(v.asInt64());
     }
     if (v.isDouble()) {
-        return DoubleToCleanString(v.asDouble());
+        return Variables::NumberToString(v.asDouble());
     }
     return "";
 }
@@ -372,6 +380,45 @@ bool Variables::deleteVariable(const std::string& name) {
     }
     return existed;
 }
+
+// The power of ten of v's last digit, in the shortest text that reads back as
+// v: -2 for 20.25.  exponent is that of its first digit.
+static int LastDigitPlace(double v, int& exponent) {
+    char buf[40];
+    for (int digits = 0; digits <= 16; digits++) {
+        snprintf(buf, sizeof(buf), "%.*e", digits, v);
+        exponent = atoi(strchr(buf, 'e') + 1);
+        if ((strtod(buf, nullptr) == v) || (digits == 16)) {
+            return exponent - digits;
+        }
+    }
+    return 0; // not reached
+}
+
+// The exact sum of two decimal numbers ends where the longer of them does.
+// What a double has after that is rounding noise: 20.3 - 20 is
+// 0.300000000000001, and a Check on 0.3 would never be true.
+static double RoundSum(double sum, double a, double b) {
+    if ((sum == 0.0) || (a == 0.0) || (b == 0.0) || !std::isfinite(sum)) {
+        return sum;
+    }
+    int exponent = 0;
+    int place = std::min(LastDigitPlace(a, exponent), LastDigitPlace(b, exponent));
+    LastDigitPlace(sum, exponent);
+    if (exponent - place > 16) {
+        return sum; // more digits than a double has
+    }
+    char buf[40];
+    if (exponent < place) {
+        // Less than one of that last digit: 100.1 - 100 is 0.0999999999999943.
+        snprintf(buf, sizeof(buf), "1e%d", place);
+        double one = strtod(buf, nullptr);
+        return (std::fabs(sum) < one / 2) ? 0.0 : std::copysign(one, sum);
+    }
+    snprintf(buf, sizeof(buf), "%.*e", exponent - place, sum);
+    return strtod(buf, nullptr);
+}
+
 double Variables::incrementVariable(const std::string& name, double delta, bool persist) {
     double newValue = 0.0;
     bool wasPersisted = false;
@@ -385,12 +432,12 @@ double Variables::incrementVariable(const std::string& name, double delta, bool 
         } catch (...) {
             cur = 0.0;
         }
-        newValue = cur + delta;
-        e.value = DoubleToCleanString(newValue);
+        newValue = RoundSum(cur + delta, cur, delta);
+        e.value = NumberToString(newValue);
         e.persist = persist;
         e.lastUpdated = time(nullptr);
     }
-    fireListeners(name, DoubleToCleanString(newValue));
+    fireListeners(name, NumberToString(newValue));
     if (persist || wasPersisted) {
         save();
     }
@@ -593,6 +640,7 @@ void Variables::reportMqttVariables(Json::Value& root) {
  * @param boolean conditionExpr If "true" alongside validateExpression, classify it the way the If
  *   Check editor's Name/Value fields actually evaluate it (exact variable match / formula / inert
  *   literal text) instead of a bare compile check.
+ * @param string comparator With conditionExpr, for a Check's Value field: that Check's comparator. The two limits of a "between" are checked one by one.
  * @param boolean fpp If "true", list the read-only fpp- status variables instead of User Variables.
  * @param boolean mqtt If "true", list the read-only mqtt-<topic> variables (MQTT's own last-message-
  *   per-topic cache) instead of User Variables.
@@ -657,7 +705,7 @@ HttpResponsePtr Variables::render_GET(const HttpRequestPtr& req) {
         // unmatched name apart the way the Check editor's icon needs to.
         if (getRequestArg(req, "conditionExpr") == "true") {
             bool compileOk = true;
-            auto kind = ConditionNode::ClassifyNameOrExpression(exprArg, compileOk);
+            auto kind = ConditionNode::ClassifyValue(getRequestArg(req, "comparator"), exprArg, compileOk);
             result["valid"] = compileOk;
             result["kind"] = kind == ConditionNode::ExpressionKind::Variable ? "variable" : (kind == ConditionNode::ExpressionKind::Formula ? "formula" : "literal");
         } else {

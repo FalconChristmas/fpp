@@ -132,8 +132,36 @@ static std::string WithoutVariableNames(const std::string& text) {
     }
     return remaining;
 }
+
+// A date the way fpp_current_date has it, YYYY-MM-DD, at text[pos], and not
+// part of a longer number.
+static constexpr size_t DATE_LENGTH = 10;
+static bool IsDateAt(const std::string& text, size_t pos) {
+    auto digit = [&text](size_t i) { return i < text.size() && text[i] >= '0' && text[i] <= '9'; };
+    if (pos + DATE_LENGTH > text.size() || (pos > 0 && digit(pos - 1)) || digit(pos + DATE_LENGTH)) {
+        return false;
+    }
+    for (size_t i = 0; i < DATE_LENGTH; i++) {
+        bool dash = (i == 4 || i == 7);
+        if (dash ? (text[pos + i] != '-') : !digit(pos + i)) {
+            return false;
+        }
+    }
+    // 3600-60-10 is math.
+    int month = atoi(text.substr(pos + 5, 2).c_str());
+    int day = atoi(text.substr(pos + 8, 2).c_str());
+    return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
 static bool LooksLikeFormula(const std::string& text) {
-    return WithoutVariableNames(text).find_first_of("+-*/()<>=!^") != std::string::npos;
+    // The dashes of a date are not math: 2026-12-24 is not 1990.
+    std::string remaining = text;
+    for (size_t i = 0; i < remaining.size(); i++) {
+        if (IsDateAt(remaining, i)) {
+            remaining.erase(i, DATE_LENGTH);
+        }
+    }
+    return WithoutVariableNames(remaining).find_first_of("+-*/()<>=!^") != std::string::npos;
 }
 
 // A formula-looking text that fails to compile is literal text when it reads
@@ -216,6 +244,48 @@ static std::string EvaluateNameOrExpression(const std::string& text, bool& compi
         return v;
     }
     return EvaluateConditionExpression(text);
+}
+
+static std::string TrimSpaces(const std::string& s); // below
+
+// The two limits in a Check's Value, if it is a "between" that has two. They
+// are evaluated one by one: as one text, "-10,5" is a formula, and the
+// calculator only gives its last number, 5. A single variable that holds both
+// limits is still looked up as a whole.
+static bool SplitLimits(const std::string& comparatorStr, const std::string& text, std::string& low, std::string& high) {
+    if (comparatorStr != "between") {
+        return false;
+    }
+    int depth = 0;       // the comma in "min(2,3),5" that is not in brackets
+    bool inName = false; // nor in a wrapped name, %%mqtt-yard,temp%%
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text.compare(i, 2, "%%") == 0) {
+            inName = !inName;
+            i++;
+        } else if (text[i] == '(') {
+            depth++;
+        } else if (text[i] == ')') {
+            depth--;
+        } else if (text[i] == ',' && depth <= 0 && !inName) {
+            low = TrimSpaces(text.substr(0, i));
+            high = TrimSpaces(text.substr(i + 1));
+            return WithoutVariableNames(text).find(',') != std::string::npos;
+        }
+    }
+    return false;
+}
+
+// A Check's Value: a "between" has two, see SplitLimits().
+static std::string EvaluateValue(const std::string& comparatorStr, const std::string& text, bool& compiled) {
+    std::string low, high;
+    if (!SplitLimits(comparatorStr, text, low, high)) {
+        return EvaluateNameOrExpression(text, compiled);
+    }
+    low = EvaluateNameOrExpression(low, compiled);
+    if (!compiled) {
+        return "";
+    }
+    return low + "," + EvaluateNameOrExpression(high, compiled);
 }
 
 // Same branch order as EvaluateNameOrExpression() above (kept as a separate
@@ -372,11 +442,11 @@ static bool ParseFullyNumeric(const std::string& s, double& out) {
 }
 
 static std::string TrimSpaces(const std::string& s) {
-    size_t start = s.find_first_not_of(" \t");
+    size_t start = s.find_first_not_of(" \t\r\n");
     if (start == std::string::npos) {
         return "";
     }
-    return s.substr(start, s.find_last_not_of(" \t") - start + 1);
+    return s.substr(start, s.find_last_not_of(" \t\r\n") - start + 1);
 }
 
 // Time of day, day of week and month are cyclic: their order wraps (23:59 ->
@@ -503,6 +573,17 @@ static bool CompareValues(const std::string& comparatorStr, const std::string& l
         if (commaPos == std::string::npos) {
             return false;
         }
+        // Dates written YYYY-MM-DD sort as text.
+        std::string day = TrimSpaces(lhs);
+        std::string first = TrimSpaces(rhs.substr(0, commaPos));
+        std::string last = TrimSpaces(rhs.substr(commaPos + 1));
+        auto isDate = [](const std::string& s) { return s.size() == DATE_LENGTH && IsDateAt(s, 0); };
+        if (isDate(day) && isDate(first) && isDate(last)) {
+            if (last < first) {
+                std::swap(first, last);
+            }
+            return day >= first && day <= last;
+        }
         double mn, mx, v;
         if (!ParseFullyNumeric(rhs.substr(0, commaPos), mn) ||
             !ParseFullyNumeric(rhs.substr(commaPos + 1), mx) ||
@@ -554,6 +635,38 @@ static bool CompareValues(const std::string& comparatorStr, const std::string& l
     return false;
 }
 
+// Text that "between" can't use as a limit, such as a mistyped variable name.
+static bool IsNoLimit(const std::string& text) {
+    double number;
+    int pos;
+    return !ParseFullyNumeric(text, number) && ParseCyclic(text, pos) == CyclicKind::None &&
+           !(text.size() == DATE_LENGTH && IsDateAt(text, 0));
+}
+
+// As EvaluateValue() reads it.
+ConditionNode::ExpressionKind ConditionNode::ClassifyValue(const std::string& comparatorStr, const std::string& text, bool& compileOk) {
+    std::string low, high;
+    if (!SplitLimits(comparatorStr, text, low, high)) {
+        return ClassifyNameOrExpression(text, compileOk);
+    }
+    bool highOk = true;
+    ExpressionKind lowKind = ClassifyNameOrExpression(low, compileOk);
+    ExpressionKind highKind = ClassifyNameOrExpression(high, highOk);
+    compileOk = compileOk && highOk;
+    // One word for both.  Text that is no limit makes the Check false, so it
+    // goes first; then a limit that is calculated, then one that is looked up.
+    if (compileOk && ((lowKind == ExpressionKind::Literal && IsNoLimit(low)) ||
+                      (highKind == ExpressionKind::Literal && IsNoLimit(high)))) {
+        return ExpressionKind::Literal;
+    }
+    for (ExpressionKind kind : { ExpressionKind::Formula, ExpressionKind::Variable }) {
+        if (lowKind == kind || highKind == kind) {
+            return kind;
+        }
+    }
+    return ExpressionKind::Literal;
+}
+
 class LeafNode : public ConditionNode {
 public:
     std::string source;
@@ -583,7 +696,7 @@ public:
         // comparing one computed value against another) without needing any
         // manual "=" or "%%...%%" syntax.
         bool rhsCompiled;
-        std::string rhs = EvaluateNameOrExpression(value, rhsCompiled);
+        std::string rhs = EvaluateValue(comparatorStr, value, rhsCompiled);
         if (!rhsCompiled) {
             WarnFormulaOnce(value);
             bool result = negate; // not found, as above
@@ -615,7 +728,7 @@ void ConditionNode::PreviewLeafResult(const std::string& source, const std::stri
     lhsFound = true;
     lhsValue = ReadConditionSourceValue(source, name, lhsFound);
     bool rhsCompiled;
-    rhsValue = EvaluateNameOrExpression(value, rhsCompiled);
+    rhsValue = EvaluateValue(comparatorStr, value, rhsCompiled);
     if (!lhsFound || !rhsCompiled) {
         result = negate;
         return;
