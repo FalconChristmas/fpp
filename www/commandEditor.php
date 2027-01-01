@@ -307,7 +307,7 @@
             if (t !== 'model') { defType = t; break; }
         }
         var $bar = $(
-            "<div class='ldOverlayFilter' style='margin-bottom:5px;display:flex;gap:6px;align-items:center;'>"
+            "<div class='ldOverlayFilter d-flex flex-wrap align-items-center gap-2 mb-1'>"
             + "<label style='font-size:0.85em;white-space:nowrap;'>Type:</label>"
             + "<select class='ldTypeFilter'>"
             + "<option value='model'>Models</option>"
@@ -370,16 +370,9 @@
     }
 </script>
 
-<style>
-    #tblCommandEditor td:first-child {
-        padding-right: 8px;
-        width: 25%;
-    }
-</style>
-
-<table width="100%" class="tblCommandEditor settingsTable" id="tblCommandEditor">
+<table width="100%" class="tblCommandEditor settingsTable dialogFormTable" id="tblCommandEditor">
     <tr class='presetSelect'>
-        <td class="text-nowrap">Load Existing Command Preset:</td>
+        <td>Load Existing Command Preset:</td>
         <td><select id='presetNames' onChange='CommandEditorPresetSelectChanged();'
                 title="Selecting a preset pre-populates the command and its options below"></select></td>
     </tr>

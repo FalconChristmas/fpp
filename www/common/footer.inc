@@ -11,7 +11,7 @@
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header">
-        <h3 class="modal-title fs-5" id="modalDialogLabel"></h3>
+        <h3 class="modal-title fs-5 text-break" id="modalDialogLabel"></h3>
         <button id="modalCloseButton" type="button" class="btn-close" data-bs-dismiss="modal"
           aria-label="Close"></button>
       </div>

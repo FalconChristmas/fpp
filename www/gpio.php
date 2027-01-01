@@ -526,7 +526,7 @@ if (is_dir($stringsDir)) {
                 '<div class="card-header">' +
                 enBadge +
                 '<strong>' + esc(t.pin) + '</strong>' + gpioLbl +
-                (t.desc ? '<span class="text-muted">' + esc(t.desc) + '</span>' : '') +
+                (t.desc ? '<span class="text-muted text-break">' + esc(t.desc) + '</span>' : '') +
                 holdBadge + ledBadge + reEnableBadge +
                 '<span class="text-muted small ms-auto">' + esc(modeLabel) + ' · ' + t.debounceTime + 'ms debounce</span>' +
                 '<button class="btn btn-sm btn-outline-primary ms-2" onclick="openEditModal(' + idx + ')"><i class="fas fa-edit"></i> Edit</button>' +

@@ -1665,7 +1665,7 @@ function AddFilesToPlaylist (type, files) {
 			trElem.className = 'fppTableRow';
 
 			let tdFile = document.createElement('td');
-			tdFile.className = 'file';
+			tdFile.className = 'file text-break';
 			tdFile.setAttribute('file', files[i]);
 			tdFile.setAttribute('media', mediaFile);
 			tdFile.setAttribute('duration', duration);

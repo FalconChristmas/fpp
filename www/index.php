@@ -365,7 +365,7 @@
 
                         <div class="statusDivTopCol">
                             <div class="labelHeading">Scheduler Status:</div>
-                            <div class="labelValue"><span id='schedulerStatus'></span></div>
+                            <div class="labelValue"><span id='schedulerStatus' class="text-break"></span></div>
                         </div>
                         <div class="schedulerExtend schedulerEndTime statusDivTopCol ">
                             <div class="labelHeading">Extend Current Playlist:</div>
@@ -396,7 +396,7 @@
                             <div class="schedulerStatusCol">
                                 <div>
                                     <div class="labelHeading">Next Playlist: </div>
-                                    <div id='nextPlaylist' class="labelValue"></div>
+                                    <div id='nextPlaylist' class="labelValue text-break"></div>
                                 </div>
                                 <div>
                                     <div class="labelAction">
@@ -430,7 +430,7 @@
             </div>
             <div id="warningsRow" class="alert alert-danger">
                 <div id="warningsTd">
-                    <div id="warningsDiv"></div>
+                    <div id="warningsDiv" class="text-break"></div>
                 </div>
             </div>
             <div id="bannerHostnameRow" class="alert alert-info"></div>

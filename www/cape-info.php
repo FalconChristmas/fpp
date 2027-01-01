@@ -1586,7 +1586,7 @@ if ($printSigningUI) {
                                             <h2>EEPROM Upgrade / Restore</h2>
                                             <div class="container-fluid">
                                                 <div class="row">
-                                                    <div class="aboutLeft col-8">
+                                                    <div class="aboutLeft col-md-8">
                                                         Select a downloadable EEPROM image or a local file to upgrade EEPROM
                                                         firmware:<br>
                                                         <div>
@@ -1616,7 +1616,7 @@ if ($printSigningUI) {
                                                                     ?>
                                                                     <tr>
                                                                         <td><b>Vendor:</b></td>
-                                                                        <td><select id='eepromVendorList' disabled
+                                                                        <td><select id='eepromVendorList' class='w-100' disabled
                                                                                 onChange='eepromVendorListChanged();'>
                                                                                 <option value=''>-- Select Vendor --
                                                                                 </option>
@@ -1624,7 +1624,7 @@ if ($printSigningUI) {
                                                                     </tr>
                                                                     <tr>
                                                                         <td><b>Cape/Hat:</b></td>
-                                                                        <td><select id='eepromVendorCapes' disabled
+                                                                        <td><select id='eepromVendorCapes' class='w-100' disabled
                                                                                 onChange='eepromVendorCapeChanged();'>
                                                                                 <option value=''>-- Select Cape --</option>
                                                                             </select>
@@ -1637,7 +1637,7 @@ if ($printSigningUI) {
                                                                     </tr>
                                                                     <tr>
                                                                         <td><b>Version:</b></td>
-                                                                        <td><select id='eepromVendorCapeVersions' disabled
+                                                                        <td><select id='eepromVendorCapeVersions' class='w-100' disabled
                                                                                 onChange='eepromVendorCapeVersionChanged();'>
                                                                                 <option value=''>-- Select Version --
                                                                                 </option>
@@ -1687,9 +1687,9 @@ if ($printSigningUI) {
                                                         <input type='button' class="buttons" value='Upgrade'
                                                             onClick='UpgradeFirmware();' id='UpdateFirmware' disabled>
                                                     </div>
-                                                    <div class="aboutRight col-4">
+                                                    <div class="aboutRight col-md-4">
                                                         Select a backup EEPROM firmware to restore:<br>
-                                                        <select id='backupFile' onChange='backupChanged();'>
+                                                        <select id='backupFile' class='mw-100' onChange='backupChanged();'>
                                                             <option value=''>-- Choose a backup EEPROM to restore --
                                                             </option>
                                                             <?php
@@ -1736,15 +1736,15 @@ if ($printSigningUI) {
                                         specific cape.
                                     </div>
                                     <div><b>Vendor:</b>&nbsp;
-                                        <select id='eepromVendorList' disabled onChange='eepromVendorListChanged();'>
+                                        <select id='eepromVendorList' class='mw-100' disabled onChange='eepromVendorListChanged();'>
                                             <option value=''>-- Select Vendor --</option>
                                         </select>&nbsp;&nbsp;
                                         <b>Cape/Hat:</b>&nbsp;
-                                        <select id='eepromVendorCapes' disabled onChange='eepromVendorCapeChanged();'>
+                                        <select id='eepromVendorCapes' class='mw-100' disabled onChange='eepromVendorCapeChanged();'>
                                             <option value=''>-- Select Cape --</option>
                                         </select>&nbsp;&nbsp;
                                         <b>Version:</b>&nbsp;
-                                        <select id='eepromVendorCapeVersions' disabled
+                                        <select id='eepromVendorCapeVersions' class='mw-100' disabled
                                             onChange='eepromVendorCapeVersionChanged();'>
                                             <option value=''>-- Select Version --</option>
                                         </select>&nbsp;&nbsp;

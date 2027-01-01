@@ -1657,6 +1657,7 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 
 .psiDataSimple {
 	flex: 1;
+	overflow-wrap: anywhere;
 	padding: 0px;
 	vertical-align: top;
 	width: 80%;
@@ -1703,8 +1704,10 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 	white-space: nowrap;
 }
 
+/* Beside its label when it fits there, below it when it does not. */
 .psiDetailsData {
-	flex: 1;
+	flex: 1 1 auto;
+	overflow-wrap: anywhere;
 	padding: 0px;
 	vertical-align: top;
 }
@@ -1712,6 +1715,22 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 .psiDetailsLF {
 	flex-basis: 100%;
 	height: 0px;
+}
+
+/* One below the other: side by side, the name has no room left. */
+@media (max-width: 768px) {
+	.psi {
+		display: block;
+	}
+
+	.psiData,
+	.psiDataSimple {
+		width: auto;
+	}
+
+	.psiDetailsHeader {
+		white-space: normal;
+	}
 }
 
 .colPlaylistNumber {
@@ -1968,6 +1987,15 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 /* = Scheduler = */
 /* =============== */
 
+.tblScheduleHeadStartTime,
+.tblScheduleHeadEndTime {
+	min-width: 6.75em;
+}
+
+#tblSchedule select.schType {
+	min-width: 7.25em;
+}
+
 .schOptionsCommand .cmdTmplArgsTable {
 	margin-top: 0.5em;
 }
@@ -2217,6 +2245,37 @@ table.fppStickyTheadTable thead.Zebra_Pin td {
 	border-bottom: 1px solid var(--fpp-border) !important;
 	font-weight: 600 !important;
 	background: none !important;
+}
+
+/* A label and a field per row in a dialog. The table keeps to the width of
+   the dialog, whatever the longest name in its lists is. */
+.dialogFormTable {
+	width: 100%;
+	table-layout: fixed;
+}
+
+.dialogFormTable > tbody > tr > td:first-child {
+	width: 15rem;
+	padding-right: 0.5em;
+	overflow-wrap: anywhere;
+}
+
+.dialogFormTable .colPlaylistEditorLabel {
+	width: 13rem;
+}
+
+.dialogFormTable select,
+.dialogFormTable input {
+	max-width: 100%;
+}
+
+@media (max-width: 575px) {
+	/* Room for "Command:" and "Enable/Disable:" */
+	.dialogFormTable > tbody > tr > td:first-child,
+	.dialogFormTable .colPlaylistEditorLabel,
+	.ptTmplAdvancedTable > tbody > tr > td:first-child {
+		width: 40%;
+	}
 }
 
 /* ================== */
@@ -2857,6 +2916,28 @@ table#fppSystemsTable > thead > tr:last-child > td {
 /* ===================== */
 /* = Channel Outputs = */
 /* ===================== */
+
+/* A form-select fills its cell and asks for no width of its own, so a wide
+   table takes the space from its lists first, until their value is cut off.
+   These tables scroll inside their own box instead. */
+select.universeType {
+	min-width: 10rem;
+}
+
+select.pacingRate,
+select.vsReverse,
+select.orientation {
+	min-width: 7rem;
+}
+
+select.vsColorOrder,
+select.vsBrightness {
+	min-width: 5.75rem;
+}
+
+select.corner {
+	min-width: 8.25rem;
+}
 
 .piPixelOutputTableWrapper {
 	padding-bottom: 0.85em;
@@ -3630,7 +3711,7 @@ i.text-warning {
    width. */
 #playlistEntryProperties select,
 #playlistEntryProperties input[type='text'] {
-	max-width: 32rem;
+	max-width: min(32rem, 100%);
 }
 
 .fppSystemsUiSettings {
@@ -4059,11 +4140,6 @@ i.text-warning {
 		margin-bottom: 0.65em;
 	}
 
-	.tblScheduleHeadStartTime,
-	.tblScheduleHeadEndTime {
-		min-width: 63px;
-	}
-
 	.tblScheduleHeadStartDate,
 	.tblScheduleHeadEndDate {
 		min-width: 88px;
@@ -4098,9 +4174,22 @@ i.text-warning {
 	.pageContent-tabs .nav-link {
 		padding: 0.4rem 0.8em;
 	}
+
+	/* Preview and Start Next go below a name that does not fit beside them. */
+	.schedulerStatusCol {
+		flex-wrap: wrap;
+		gap: 0.5em 2em;
+	}
+
+	.schedulerStatusCol .labelAction {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3em;
+		padding-left: 0;
+	}
 }
 
-@media (min-width: 481px) and (max-width: 768px) {
+@media (max-width: 768px) {
 	.statusDivTopRow {
 		margin-top: 0.1em;
 		margin-bottom: 0.5em;
@@ -4118,6 +4207,8 @@ i.text-warning {
 
 	.statusDivTopCol:last-child {
 		border-bottom: none;
+		width: 100%;
+		margin-left: 0;
 	}
 
 	.statusDivTopCol:before {
@@ -4272,8 +4363,8 @@ i.text-warning {
 		padding-right: 10px;
 	}
 
-	.psi {
-		display: block;
+	.playlistEditorHeader {
+		flex-wrap: wrap;
 	}
 
 	.playlistRow td:first-child {
@@ -4291,35 +4382,6 @@ i.text-warning {
 
 	#schedulerInfo {
 		display: block;
-	}
-
-	.statusDivTop {
-		overflow-x: auto;
-	}
-
-	.statusDivTopRow {
-		width: 2000px;
-		flex-wrap: nowrap;
-		margin-bottom: 1.2em;
-	}
-
-	.statusDivTopWrap {
-		position: relative;
-	}
-
-	.statusDivTopWrap:after {
-		content: '';
-		position: absolute;
-		right: 0;
-		width: 45px;
-		bottom: 0;
-		top: 0;
-		pointer-events: none;
-		background: linear-gradient(
-			90deg,
-			rgba(23, 23, 32, 0) 0%,
-			rgba(23, 23, 32, 1) 100%
-		);
 	}
 
 	.statusTable.row > div {
@@ -4451,7 +4513,7 @@ i.text-warning {
 	}
 }
 
-@media (min-width: 481px) and (max-width: 768px) {
+@media (max-width: 768px) {
 	.statusDivTopCol {
 		width: calc(50% - 1.4em);
 	}
