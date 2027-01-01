@@ -121,6 +121,114 @@ function GetSettingValue($setting, $default = '', $prefix = '', $suffix = '')
     return $default;
 }
 
+/**
+ * The directory ParseFileCached() keeps its files in, or '' when there is none
+ * to be had.
+ *
+ * What is in it gets include'd, so it must not be in a directory the file API
+ * serves by default: that rules out media/tmp, where FPP's JSON caches live
+ * (MapDirectoryKey() gets "tmp" from GetDirSetting()).  /tmp is shared, so the
+ * directory has to be our own and not writable by anyone else, or it is not
+ * used.
+ */
+function ParsedFileCacheDir()
+{
+    static $cacheDir = null;
+    if ($cacheDir !== null) {
+        return $cacheDir;
+    }
+    $cacheDir = '';
+    if (!function_exists('posix_geteuid')) {
+        return $cacheDir;
+    }
+    $uid = posix_geteuid();
+    $dir = sys_get_temp_dir() . '/fpp-php-cache-' . $uid;
+    $st = @lstat($dir);
+    if ($st === false) {
+        @mkdir($dir, 0700); // another request may have just made it
+        $st = @lstat($dir);
+    }
+    if ($st !== false && ($st['mode'] & 0170000) === 0040000 &&
+        $st['uid'] === $uid && ($st['mode'] & 0022) === 0) {
+        $cacheDir = $dir;
+    }
+    return $cacheDir;
+}
+
+/**
+ * $parse($file), kept from one request to the next until $file changes.
+ *
+ * The result is stored as PHP source, so opcache serves it from shared memory
+ * without parsing anything.  Any trouble with the cache just means $parse() is
+ * called, as it would be without one.
+ *
+ * $parse must return arrays and scalars only, or null for a failure, which is
+ * not stored.  $version is a string for whatever the result depends on besides
+ * $file, such as the state of another file $parse reads: the copy is made again
+ * when it differs.
+ */
+function ParseFileCached($file, $name, $parse, $version = '')
+{
+    $st = @stat($file);
+    $dir = ParsedFileCacheDir();
+    if ($st === false || $dir === '') {
+        return $parse($file);
+    }
+
+    // ctime as well: an unpacked or copied file can keep its old mtime.
+    $key = implode('|', array($file, $st['mtime'], $st['ctime'], $st['size'], $version));
+    $cacheFile = $dir . '/' . $name . '-' . md5($file) . '.php';
+    // opcache does not keep a file dated in the future, which a copy is once a
+    // clock that was ahead has been put right.  Make that one again.
+    if (is_file($cacheFile) && @filemtime($cacheFile) <= time()) {
+        $cached = null;
+        // A damaged copy without its "<?php" would be printed into the page.
+        ob_start();
+        try {
+            $cached = @include $cacheFile;
+        } catch (\Throwable $e) {
+            // Damaged; replaced below.
+        } finally {
+            $printed = ob_get_clean();
+        }
+        if ($printed === '' && is_array($cached) && isset($cached['key'], $cached['data']) &&
+            $cached['key'] === $key) {
+            return $cached['data'];
+        }
+    }
+
+    $data = $parse($file);
+
+    // A file changed this second can change again without its times or size
+    // showing it, so leave that one for a later request to store.
+    if ($data === null || abs(time() - $st['ctime']) < 2) {
+        return $data;
+    }
+
+    // Making the PHP source costs more than $parse() did, so do not do it for
+    // nothing: not within a minute of a failed store (/tmp is full), nor when
+    // no file can be made here at all.
+    $failed = $cacheFile . '.failed';
+    $failedAt = @filemtime($failed);
+    $tmp = $cacheFile . '.' . getmypid() . '.tmp';
+    if (($failedAt !== false && abs(time() - $failedAt) < 60) || !@touch($tmp)) {
+        return $data;
+    }
+
+    // Write then rename so a reader never sees a half-written file.
+    $php = '<?php return ' . var_export(array('key' => $key, 'data' => $data), true) . ";\n";
+    $stored = @file_put_contents($tmp, $php) === strlen($php);
+    // opcache does not keep a file less than two seconds old either.
+    @touch($tmp, time() - 10);
+    if (!$stored || !@rename($tmp, $cacheFile)) {
+        @unlink($tmp);
+        @touch($failed);
+    } else if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate($cacheFile, true);
+    }
+    return $data;
+}
+
 $settingGroups = array();
 $settingInfos = array();
 $pluginSettingInfosLoaded = 0;
@@ -132,7 +240,14 @@ function LoadSettingInfos()
     global $settingGroups;
 
     if (empty($settingInfos) || empty($settingGroups)) {
-        $data = json_decode(file_get_contents($settings['fppDir'] . '/www/settings.json'), true);
+        $file = $settings['fppDir'] . '/www/settings.json';
+        $parse = function ($file) {
+            return json_decode(file_get_contents($file), true);
+        };
+        // Without opcache (the php command line) PHP would have to compile the
+        // cached copy, which takes longer than decoding the JSON.
+        $opcache = ini_get(in_array(PHP_SAPI, array('cli', 'phpdbg')) ? 'opcache.enable_cli' : 'opcache.enable');
+        $data = $opcache ? ParseFileCached($file, 'settings', $parse) : $parse($file);
         $settingInfos = $data['settings'];
         $settingGroups = $data['settingGroups'];
     }
