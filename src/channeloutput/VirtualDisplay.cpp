@@ -172,6 +172,8 @@ int VirtualDisplayOutput::Init(Json::Value config) {
     if (!result)
         return 0;
 
+    InitPixelShape();
+
     // Put the background image onto the model and always call doOverlay
     // to ensure display is enabled (even if model state is not Disabled).
     // Only for a framebuffer model: doOverlay() writes the model's channels
@@ -221,6 +223,29 @@ int VirtualDisplayOutput::Close(void) {
     return VirtualDisplayBaseOutput::Close();
 }
 
+/*
+ *
+ */
+void VirtualDisplayOutput::InitPixelShape() {
+    int radius = m_pixelSize >= 2 ? m_pixelSize / 2 : 1;
+
+    m_pixelShape.clear();
+    if (radius == 1) {
+        m_pixelShape.emplace_back(0, 0);
+        return;
+    }
+    // Column by column, not the row order of the model's buffer: it is the
+    // order the test in SendData() used to draw in, and it measured faster
+    // when the pixels are scattered over the model.
+    for (int xo = 0 - radius; xo < radius; xo++) {
+        for (int yo = 0 - radius; yo < radius; yo++) {
+            if ((xo * xo + yo * yo) <= radius * radius) {
+                m_pixelShape.emplace_back(xo, yo);
+            }
+        }
+    }
+}
+
 int VirtualDisplayOutput::SendData(unsigned char* channelData) {
     LogExcess(VB_CHANNELOUT, "VirtualDisplayOutput::SendData(%p)\n",
               channelData);
@@ -231,40 +256,16 @@ int VirtualDisplayOutput::SendData(unsigned char* channelData) {
     unsigned char r = 0;
     unsigned char g = 0;
     unsigned char b = 0;
-    int stride = m_width * m_bytesPerPixel;
-    VirtualDisplayPixel pixel;
 
-    int tx = 0;
-    int ty = 0;
-    int radius = m_pixelSize >= 2 ? m_pixelSize / 2 : 1;
-    
-    // Pre-calculate radius squared to avoid sqrt() in hot loop
-    int radiusSquared = radius * radius;
-
-    for (int i = 0; i < m_pixels.size(); i++) {
-        pixel = m_pixels[i];
-
+    // Every pixel is drawn every frame, changed or not: effects, submodels and
+    // the API draw into the same model, and the shapes of neighbouring pixels
+    // overlap, where the last one drawn has to win.
+    for (auto& pixel : m_pixels) {
         GetPixelRGB(pixel, channelData, r, g, b);
 
-        // Optimize: For single pixel (radius=1), skip the expensive nested loops
-        if (radius == 1) {
-            m_model->setPixelValue(pixel.xs, pixel.ys, r, g, b);
-        } else {
-            for (int xo = 0 - radius; xo < radius; xo++) {
-                for (int yo = 0 - radius; yo < radius; yo++) {
-                    // Replace expensive sqrt() with integer multiplication
-                    if ((xo * xo + yo * yo) > radiusSquared)
-                        continue;
-
-                    tx = pixel.xs + xo;
-                    ty = pixel.ys + yo;
-
-                    if ((tx < 0) || (ty < 0) || (tx > (m_width - 1)) || (ty > (m_height - 1)))
-                        continue;
-
-                    m_model->setPixelValue(tx, ty, r, g, b);
-                }
-            }
+        // setPixelValue() ignores the part of a shape past the model's edges.
+        for (const auto& [xo, yo] : m_pixelShape) {
+            m_model->setPixelValue(pixel.xs + xo, pixel.ys + yo, r, g, b);
         }
     }
     m_model->setBufferIsDirty(true);
