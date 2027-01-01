@@ -290,7 +290,9 @@ private:
     std::map<UDPOutputData*, std::vector<unsigned int>> outputKeys;
     std::set<UDPOutputData*> skippedOutputs;
     std::atomic_int doneWorkCount;
-    std::atomic_int numWorkThreads;
+    // Only added to while running (by SendData()); they exit when the
+    // destructor clears runWorkThreads, and it joins them.
+    std::vector<std::thread> workThreads;
     std::atomic_uint workGeneration;
     volatile bool runWorkThreads;
     bool useThreadedOutput;
@@ -328,10 +330,11 @@ private:
     // conservative (lowest) rate wins.
     std::map<in_addr_t, unsigned int> perDestPacingRate;
 
-    // local drop diagnostics; the check runs on a short detached thread since
+    // local drop diagnostics; the check runs on a short-lived thread since
     // reading qdisc stats forks tc, which is too slow for the frame path
     int statCheckCounter = 0;
     std::atomic_bool statCheckRunning{ false };
+    std::thread statCheckThread;
     bool statBaselineValid = false;
     bool dropWarningActive = false;
     uint64_t lastSndbufErrors = 0;
