@@ -3898,7 +3898,7 @@ if ($skipHTMLCodeOutput === false) {
                                         <table>
                                             <tr>
                                                 <td>Copy Type:</td>
-                                                <td><select id="backup.Direction" onChange='BackupDirectionChanged();'>
+                                                <td><select id="backup.Direction" class="mw-100" onChange='BackupDirectionChanged();'>
                                                         <option value="TOUSB" selected>Backup To USB</option>
                                                         <option value="FROMUSB">Restore From USB</option>
                                                         <option value="TOLOCAL">Backup To Local FPP Backups Directory
@@ -3950,44 +3950,37 @@ if ($skipHTMLCodeOutput === false) {
                                             <tr>
                                                 <td>What to copy:</td>
                                                 <td>
-                                                    <table id="CopyFlagsTable">
-                                                        <tr>
-                                                            <td>
-                                                                <?php PrintSettingCheckbox('Backup Configuration', 'backup.Configuration', 0, 0, 1, 0, "", "", 1, 'Configuration'); ?><br>
-                                                                <?php PrintSettingCheckbox('Backup Playlists', 'backup.Playlists', 0, 0, 1, 0, "", "", 1, 'Playlists'); ?><br>
-                                                            </td>
-                                                            <td width='10px'></td>
-                                                            <td>
-                                                                <?php PrintSettingCheckbox('Backup Plugins', 'backup.Plugins', 0, 0, 1, 0, "", "", 1, 'Plugins'); ?><br>
-                                                            </td>
-                                                            <td width='10px'></td>
-                                                            <td>
-                                                                <?php PrintSettingCheckbox('Backup Sequences', 'backup.Sequences', 0, 0, 1, 0, "", "", 1, 'Sequences'); ?><span
-                                                                    style="color: #AA0000">*</span><br>
-                                                                <?php PrintSettingCheckbox('Backup Images', 'backup.Images', 0, 0, 1, 0, "", "", 1, 'Images'); ?><br>
-                                                            </td>
-                                                            <td width='10px'></td>
-                                                            <td>
-                                                                <?php PrintSettingCheckbox('Backup Scripts', 'backup.Scripts', 0, 0, 1, 0, "", "", 1, 'Scripts'); ?><br>
-                                                                <?php PrintSettingCheckbox('Backup Effects', 'backup.Effects', 0, 0, 1, 0, "", "", 1, 'Effects'); ?><br>
-                                                            </td>
-                                                            <td width='10px'></td>
-                                                            <td>
-                                                                <?php PrintSettingCheckbox('Backup Music', 'backup.Music', 0, 0, 1, 0, "", "", 1, 'Music'); ?><br>
-                                                                <?php PrintSettingCheckbox('Backup Videos', 'backup.Videos', 0, 0, 1, 0, "", "", 1, 'Videos'); ?><br>
-                                                            </td>
-                                                            <td width='10px'></td>
-                                                            <td valign='top'>
-                                                                <?php
-                                                                $eepromValue = file_exists('/home/fpp/media/config/cape-eeprom.bin') ? 1 : 0;
-                                                                PrintSettingCheckbox('Backup Virtual EEPROM', 'backup.EEPROM', 0, 0, 1, 0, "", "", $eepromValue, 'Virtual EEPROM');
-                                                                ?>
-                                                                <span class='copyBackups'><br><input type='checkbox'
-                                                                        id='backup.Backups'>Backups <span
-                                                                        style="color: #AA0000">*</span></span>
-                                                            </td>
-                                                        </tr>
-                                                    </table>
+                                                    <div id="CopyFlagsTable" class="d-flex flex-wrap column-gap-3">
+                                                        <div>
+                                                            <?php PrintSettingCheckbox('Backup Configuration', 'backup.Configuration', 0, 0, 1, 0, "", "", 1, 'Configuration'); ?><br>
+                                                            <?php PrintSettingCheckbox('Backup Playlists', 'backup.Playlists', 0, 0, 1, 0, "", "", 1, 'Playlists'); ?><br>
+                                                        </div>
+                                                        <div>
+                                                            <?php PrintSettingCheckbox('Backup Plugins', 'backup.Plugins', 0, 0, 1, 0, "", "", 1, 'Plugins'); ?><br>
+                                                        </div>
+                                                        <div>
+                                                            <?php PrintSettingCheckbox('Backup Sequences', 'backup.Sequences', 0, 0, 1, 0, "", "", 1, 'Sequences'); ?><span
+                                                                class="text-danger">*</span><br>
+                                                            <?php PrintSettingCheckbox('Backup Images', 'backup.Images', 0, 0, 1, 0, "", "", 1, 'Images'); ?><br>
+                                                        </div>
+                                                        <div>
+                                                            <?php PrintSettingCheckbox('Backup Scripts', 'backup.Scripts', 0, 0, 1, 0, "", "", 1, 'Scripts'); ?><br>
+                                                            <?php PrintSettingCheckbox('Backup Effects', 'backup.Effects', 0, 0, 1, 0, "", "", 1, 'Effects'); ?><br>
+                                                        </div>
+                                                        <div>
+                                                            <?php PrintSettingCheckbox('Backup Music', 'backup.Music', 0, 0, 1, 0, "", "", 1, 'Music'); ?><br>
+                                                            <?php PrintSettingCheckbox('Backup Videos', 'backup.Videos', 0, 0, 1, 0, "", "", 1, 'Videos'); ?><br>
+                                                        </div>
+                                                        <div>
+                                                            <?php
+                                                            $eepromValue = file_exists('/home/fpp/media/config/cape-eeprom.bin') ? 1 : 0;
+                                                            PrintSettingCheckbox('Backup Virtual EEPROM', 'backup.EEPROM', 0, 0, 1, 0, "", "", $eepromValue, 'Virtual EEPROM');
+                                                            ?>
+                                                            <span class='copyBackups'><br><input type='checkbox'
+                                                                    id='backup.Backups'>Backups <span
+                                                                    class="text-danger">*</span></span>
+                                                        </div>
+                                                    </div>
                                                 </td>
                                             </tr>
                                             <tr class='copyConfigArea' style='display: none;'>

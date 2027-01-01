@@ -2303,7 +2303,7 @@
                                         <div class="description">Default Gateway</div>
                                     </div>
                                     <div class="printSettingFieldCol col-md">
-                                        <input type="text" name="global_gateway" id="global_gateway" size="35"
+                                        <input type="text" name="global_gateway" id="global_gateway" class="mw-100" size="35"
                                             maxlength="15">
                                         <input type="button" class="buttons"
                                             onClick='PingIP($("#global_gateway").val(), 3);' value='Ping'>

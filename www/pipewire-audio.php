@@ -799,7 +799,7 @@
             html += '<div class="group-header">';
             html += '<input type="checkbox" class="form-check-input" onchange="ToggleGroupEnabled(' + index + ', this.checked)"' + enabledChecked + ' title="Enable/Disable group">';
             html += '<input type="text" class="group-name-input" value="' + EscapeAttr(group.name) + '" onchange="UpdateGroupName(' + index + ', this.value)" placeholder="Group Name">';
-            html += '<span class="badge bg-info pipewire-badge">Combine Sink: fpp_group_' + EscapeNodeName(group.name) + '</span>';
+            html += '<span class="badge bg-info pipewire-badge text-wrap text-break">Combine Sink: fpp_group_' + EscapeNodeName(group.name) + '</span>';
             html += '<div style="flex:1"></div>';
             html += '<button class="buttons btn-outline-danger btn-group-action" onclick="DeleteGroup(' + index + ')" title="Delete Group"><i class="fas fa-trash"></i></button>';
             html += '</div>';
@@ -834,7 +834,7 @@
             html += '</div>';
 
             // Members table
-            html += '<table class="member-table">';
+            html += '<div class="table-responsive"><table class="member-table">';
             html += '<thead><tr>';
             html += '<th style="width:30px">#</th>';
             html += '<th>Sound Card' + HelpIcon('The physical ALSA sound card to include in this group. Each card receives a copy of the group audio according to its channel mapping.') + '</th>';
@@ -859,7 +859,7 @@
             }
 
             html += '</tbody>';
-            html += '</table>';
+            html += '</table></div>';
 
             html += '<div style="margin-top:0.75rem; display:flex; gap:0.5rem; align-items:center;">';
             html += '<button class="buttons btn-outline-success btn-group-action" onclick="AddMember(' + index + ')">';

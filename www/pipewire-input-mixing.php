@@ -595,7 +595,7 @@
             // Members table
             var members = ig.members || [];
             if (members.length > 0) {
-                html += '<table class="member-table">';
+                html += '<div class="table-responsive"><table class="member-table">';
                 html += '<thead><tr>';
                 html += '<th>Type</th><th>Source</th><th>Name</th><th>Volume</th><th>Mute</th><th></th>';
                 html += '</tr></thead><tbody>';
@@ -604,7 +604,7 @@
                     html += RenderMember(idx, mi, mbr);
                 });
 
-                html += '</tbody></table>';
+                html += '</tbody></table></div>';
             } else {
                 html += '<div style="text-align:center;padding:1rem;color:#6c757d;">' +
                     '<i class="fas fa-info-circle"></i> No sources added. Click "Add Source" to add audio inputs.' +

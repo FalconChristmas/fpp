@@ -268,7 +268,7 @@
                                 <div class="backdrop">
                                     <div class="row justify-content-between fileDetailsHeader">
                                         <div class="col-auto">
-                                            <h2>Music Files (.mp3/.ogg/.m4a/.flac/.aac/.wav/.m4p)</h2>
+                                            <h2>Music Files (.mp3/.ogg/.m4a/<wbr>.flac/.aac/.wav/.m4p)</h2>
                                         </div>
                                         <div class="col-auto fileCountDetails">
                                             <div class="row">

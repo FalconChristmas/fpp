@@ -27,6 +27,7 @@
 
         .instance-header {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             gap: 0.75rem;
             padding: 0.75rem 1rem;
@@ -753,10 +754,10 @@
                 // Show node names based on mode
                 var mode = inst.mode || 'send';
                 if (mode === 'send' || mode === 'both') {
-                    html += '<span class="badge bg-success aes67-badge"><i class="fas fa-arrow-up"></i> ' + nodeName + '_send</span>';
+                    html += '<span class="badge bg-success aes67-badge text-wrap text-break"><i class="fas fa-arrow-up"></i> ' + nodeName + '_send</span>';
                 }
                 if (mode === 'receive' || mode === 'both') {
-                    html += '<span class="badge bg-info aes67-badge"><i class="fas fa-arrow-down"></i> ' + nodeName + '_recv</span>';
+                    html += '<span class="badge bg-info aes67-badge text-wrap text-break"><i class="fas fa-arrow-down"></i> ' + nodeName + '_recv</span>';
                 }
 
                 html += '<div style="flex:1"></div>';

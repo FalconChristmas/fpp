@@ -518,7 +518,7 @@
             html += '<div class="group-header">';
             html += '<input type="checkbox" class="form-check-input" onchange="ToggleGroupEnabled(' + index + ', this.checked)"' + enabledChecked + ' title="Enable/Disable group">';
             html += '<input type="text" class="group-name-input" value="' + EscapeAttr(group.name || '') + '" onchange="UpdateGroupName(' + index + ', this.value)" placeholder="Group Name">';
-            html += '<span class="badge bg-info pipewire-badge" title="PipeWire node name">' + EscapeAttr(nodeName) + '</span>';
+            html += '<span class="badge bg-info pipewire-badge text-wrap text-break" title="PipeWire node name">' + EscapeAttr(nodeName) + '</span>';
             html += '<div style="flex:1"></div>';
             html += '<button class="buttons btn-outline-danger" onclick="DeleteGroup(' + index + ')" title="Delete Group" style="padding:0.25rem 0.5rem;"><i class="fas fa-trash"></i></button>';
             html += '</div>';
@@ -530,7 +530,7 @@
             html += '<div class="row align-items-center mb-2">';
             html += '<div class="col-auto"><label style="font-weight:600;font-size:0.85rem;">Video Source:</label></div>';
             html += '<div class="col-auto">';
-            html += '<select class="form-select form-select-sm" style="width:auto;" onchange="UpdateGroupSource(' + index + ', this.value)">';
+            html += '<select class="form-select form-select-sm mw-100" style="width:auto;" onchange="UpdateGroupSource(' + index + ', this.value)">';
             html += '<option value=""' + (!group.videoSource ? ' selected' : '') + '>Media Playback (Default)</option>';
             for (var s = 0; s < availableVideoSources.length; s++) {
                 var vs = availableVideoSources[s];
@@ -568,7 +568,7 @@
             }
 
             // Member table
-            html += '<table class="member-table">';
+            html += '<div class="table-responsive"><table class="member-table">';
             html += '<thead><tr>';
             html += '<th>#</th>';
             html += '<th>Output Type</th>';
@@ -586,7 +586,7 @@
                 }
             }
 
-            html += '</tbody></table>';
+            html += '</tbody></table></div>';
 
             // Add member button
             html += '<div style="margin-top:0.5rem;">';

@@ -819,7 +819,7 @@
             html += '<div class="source-header">';
             html += '<input type="checkbox" class="form-check-input" onchange="ToggleSourceEnabled(' + index + ', this.checked)"' + enabledChecked + ' title="Enable/Disable source">';
             html += '<input type="text" class="source-name-input" value="' + EscapeAttr(source.name || '') + '" onchange="UpdateSourceName(' + index + ', this.value)" placeholder="Source Name">';
-            html += '<span class="badge bg-success pipewire-badge" title="PipeWire node name">' + EscapeAttr(nodeName) + '</span>';
+            html += '<span class="badge bg-success pipewire-badge text-wrap text-break" title="PipeWire node name">' + EscapeAttr(nodeName) + '</span>';
             html += '<div class="flex-grow-1"></div>';
             html += '<button class="buttons btn-outline-danger" onclick="DeleteSource(' + index + ')" title="Delete Source"><i class="fas fa-trash"></i></button>';
             html += '</div>';
@@ -936,7 +936,7 @@
                     html += '<div class="row align-items-center mt-2">';
                     html += '<div class="col-auto"><label>RTSP URL:</label></div>';
                     html += '<div class="col-auto">';
-                    html += '<input type="text" class="form-control form-control-sm placeholder-muted" style="width:350px;" value="' + EscapeAttr(source.uri || '') + '" onchange="UpdateSourceField(' + index + ',\'uri\',this.value)" placeholder="rtsp://host:554/path">';
+                    html += '<input type="text" class="form-control form-control-sm placeholder-muted mw-100" style="width:350px;" value="' + EscapeAttr(source.uri || '') + '" onchange="UpdateSourceField(' + index + ',\'uri\',this.value)" placeholder="rtsp://host:554/path">';
                     html += '</div>';
                     html += '</div>';
                     html += '<div class="row align-items-center mt-1">';
@@ -953,7 +953,7 @@
                     html += '<div class="row align-items-center mt-2">';
                     html += '<div class="col-auto"><label>URL:</label></div>';
                     html += '<div class="col-auto">';
-                    html += '<input type="text" class="form-control form-control-sm placeholder-muted" style="width:420px;" value="' + EscapeAttr(source.uri || '') + '" onchange="UpdateSourceField(' + index + ',\'uri\',this.value)" placeholder="https://www.youtube.com/watch?v=... or HLS URL">';
+                    html += '<input type="text" class="form-control form-control-sm placeholder-muted mw-100" style="width:420px;" value="' + EscapeAttr(source.uri || '') + '" onchange="UpdateSourceField(' + index + ',\'uri\',this.value)" placeholder="https://www.youtube.com/watch?v=... or HLS URL">';
                     html += '</div>';
                     html += '</div>';
                     html += '<div class="row align-items-center mt-1">';

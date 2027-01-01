@@ -13,7 +13,7 @@ function PrintSequenceOptions()
 {
 	global $sequenceDirectory;
 	$first = 1;
-	echo "<select id=\"selSequence\" size=\"1\">";
+	echo "<select id=\"selSequence\" class=\"w-100\" size=\"1\">";
 	foreach (scandir($sequenceDirectory) as $seqFile) {
 		if ($seqFile != '.' && $seqFile != '..' && !preg_match('/.eseq$/', $seqFile)) {
 			$seqHtml = htmlspecialchars($seqFile, ENT_QUOTES, 'UTF-8');
@@ -1294,6 +1294,8 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 						// this tab belong to the same fixture so we can set a
 						// min-width that lets the name span the full group width
 						// without being clipped to the first 90px column.
+						// Where the boxes wrap, the span is wider than a row: the
+						// column clips it, so the name starts at the left.
 						if (!prevSameFixture) {
 							var groupSpan = 1;
 							for (var j = i + 1; j <= last; j++) {
@@ -1303,7 +1305,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 							}
 							// Each box is 90px wide; gap between boxes is 8px.
 							var nameMinWidth = groupSpan * 90 + (groupSpan - 1) * 8;
-							fixtureLabel = '<div class="dmxFixtureName" title="' +
+							fixtureLabel = '<div class="dmxFixtureName text-start" title="' +
 								dmxEscapeHtml(fx.model.Name) +
 								'" style="min-width:' + nameMinWidth + 'px">' +
 								dmxEscapeHtml(fx.model.Name) + '</div>';
@@ -2209,7 +2211,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 																	</div>
 																</div>
 
-																<input id='testModeRGBCustomPattern' size='36'
+																<input id='testModeRGBCustomPattern' class='mw-100' size='36'
 																	maxlength='72' type="text"
 																	value='FF000000FF000000FF' onChange='SetTestMode();'
 																	onkeypress='this.onchange();'
@@ -2322,7 +2324,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 																	</div>
 																</div>
 
-																<input id='testModeRGBCycleCustomPattern' size='36'
+																<input id='testModeRGBCycleCustomPattern' class='mw-100' size='36'
 																	maxlength='72' type="text"
 																	value='FF000000FF000000FF' onChange='SetTestMode();'
 																	onkeypress='this.onchange();'
@@ -2527,7 +2529,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 											</div>
 										</div>
 									</div>
-									<div class="col-md-9">
+									<div class="col-md-9 overflow-hidden">
 										<h2>Channel Fader</h2>
 										<div class="callout callout-primary">
 											<p><b>Note:</b> Use this tool to control individual channels for
@@ -2566,10 +2568,10 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 								aria-labelledby="interface-settings-tab">
 								<div>
 									<div>
-										<table border='0' cellspacing='3'>
+										<table class="w-100" border='0' cellspacing='3'>
 											<tr>
 												<td>Sequence:</td>
-												<td><?php PrintSequenceOptions(); ?></td>
+												<td class="w-100"><?php PrintSequenceOptions(); ?></td>
 											</tr>
 											<tr>
 												<td>Start Time:</td>
