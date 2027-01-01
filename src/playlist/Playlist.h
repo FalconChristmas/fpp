@@ -141,9 +141,9 @@ public:
     // Number of playlists on the chain: 1 plus each one an insertion
     // interrupted (the m_parent chain).
     int GetLevelCount();
+    void GetParentPlaylistNames(std::list<std::string>& names);
 
 private:
-    void GetParentPlaylistNames(std::list<std::string>& names);
     int ReloadPlaylist(void);
     void ReloadIfNeeded(void);
     void SwitchToMainPlaylist(void);
