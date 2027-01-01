@@ -2112,7 +2112,8 @@ function SetupMultiSelectTableRows (info) {
 				return;
 
 			var row = $(this);
-			if ($(event.target).is('input, select, textarea')) {
+			// option: Firefox sends a mousedown on it when one is picked
+			if ($(event.target).is('input, select, option, textarea')) {
 				if (!row.hasClass('selectedEntry')) {
 					if (!event.ctrlKey && !event.metaKey)
 						row.siblings().removeClass('selectedEntry');
