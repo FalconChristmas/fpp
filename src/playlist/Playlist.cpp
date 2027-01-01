@@ -489,6 +489,7 @@ int Playlist::Load(Json::Value& config) {
     std::vector<int> leadInRows;
     std::vector<int> mainRows;
     std::vector<int> leadOutRows;
+    bool randomSingle = false;
 
     try {
         if (config.isMember("name"))
@@ -520,7 +521,7 @@ int Playlist::Load(Json::Value& config) {
         // the pick: the lead-in used to load first and take the single slot, so
         // a playlist with a lead-in always "randomly" played its first lead-in
         // item.
-        bool randomSingle = (m_loadStartPos == -2) && (m_loadEndPos == 0);
+        randomSingle = (m_loadStartPos == -2) && (m_loadEndPos == 0);
 
         if (!randomSingle && config.isMember("leadIn") && config["leadIn"].size()) {
             LogDebug(VB_PLAYLIST, "Loading LeadIn:\n");
@@ -634,6 +635,18 @@ int Playlist::Load(Json::Value& config) {
         a->SetPositionInPlaylist(curPos);
         ++curPos;
     }
+
+    // Given an end item, only the items up to it were loaded: stop at the last
+    // entry.  Not at the item's own number, as a sub-playlist is one item but
+    // several entries.  One random item is one entry, also of a sub-playlist.
+    // An end item that loaded no entry (past the end, or an empty sub-playlist)
+    // is never played: the range just ends, and a Branch before it is followed.
+    if (randomSingle)
+        m_stopAtPos = 0;
+    else if ((m_loadEndPos >= 0) && (FileRowToPosition(m_loadEndPos) < curPos))
+        m_stopAtPos = curPos - 1;
+    else
+        m_stopAtPos = -1;
 
     m_sectionPosition = 0;
     m_currentSection = nullptr;
@@ -2628,10 +2641,7 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
     Load(filename);
 
     if (tmpStartPos >= 0) {
-        // Load() would have trimmed our internal copy of the playlist, so adjust our values
-        if (tmpEndPos >= 0)
-            tmpEndPos -= tmpStartPos;
-
+        // Load() would have trimmed our internal copy of the playlist, so adjust our value
         tmpStartPos = 0;
     }
 
@@ -2639,15 +2649,6 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
     if (startRow > 0) {
         // A row past the end maps to the end, which Start() wraps to the start.
         p = FileRowToPosition(startRow);
-    }
-
-    if ((tmpStartPos == 0 || tmpStartPos == -1) && (m_random > 0)) {
-        int mainPos = p - (int)m_leadIn.size();
-        if ((startRow > 0) && (mainPos >= 0) && (mainPos < (int)m_mainPlaylist.size())) {
-            p = ShuffleMainPlaylistFrom(p);
-        } else {
-            RandomizeMainPlaylist();
-        }
     }
 
     if (p == -2) {
@@ -2658,13 +2659,22 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
             p = p + m_leadIn.size();
         }
     }
+
+    if (m_random > 0) {
+        // Starting at an item, chosen or random: that one first, then the rest.
+        bool atItem = (startRow > 0) || (tmpStartPos == -2);
+        int mainPos = p - (int)m_leadIn.size();
+        if (atItem && (mainPos >= 0) && (mainPos < (int)m_mainPlaylist.size())) {
+            p = ShuffleMainPlaylistFrom(p);
+        } else {
+            RandomizeMainPlaylist();
+        }
+    }
     if (p >= 0)
         SetPosition(p);
 
     if (repeat >= 0)
         SetRepeat(repeat);
-
-    m_stopAtPos = tmpEndPos;
 
     // Deliberately not setting m_status here. Start() tells a fresh start from
     // a restart by reading m_status before it flips to PLAYING, and it sets
