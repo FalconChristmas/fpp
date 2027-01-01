@@ -315,17 +315,21 @@ error_reporting(E_ALL);
                 $(item).parent().parent().find('.dayMask').hide();
         }
 
+        // A date has only digits, '-' and '/' in it, else it is a holiday's short
+        // name, which can start with a digit: 4thofJuly.  As fppd reads it.
+        function IsHolidayName(date) {
+            return /[^-\/0-9]/.test(date || '');
+        }
+
         function SetRowDateTimeFieldVisibility(row) {
-            var startDate = row.find('.schStartDate').val().replace(/[-0-9]/g, '');
-            if (startDate != '') {
+            if (IsHolidayName(row.find('.schStartDate').val())) {
                 row.find('.schStartDate').hide();
                 row.find('.holStartDate').show();
                 row.find('.startDateOffset').show();
             } else {
                 row.find('.startDateOffset').hide();
             }
-            var endDate = row.find('.schEndDate').val().replace(/[-0-9]/g, '');
-            if (endDate != '') {
+            if (IsHolidayName(row.find('.schEndDate').val())) {
                 row.find('.schEndDate').hide();
                 row.find('.holEndDate').show();
                 row.find('.endDateOffset').show();
@@ -460,7 +464,7 @@ error_reporting(E_ALL);
 
             // Remove previous warnings
             var hadWarning = $(row).find('.schPlaylistWarning, .schDateTimeWarning').remove().length > 0;
-            $(row).find('.schPlaylist, .schSequence, .cmdTmplCommand, .schEndDate, .schEndTime').removeClass('inputWarning');
+            $(row).find('.schPlaylist, .schSequence, .cmdTmplCommand, .schEndDate, .schEndTime, .holidays').removeClass('inputWarning');
 
             if (schType == 'playlist') {
                 var playlistVal = $(row).find('.schPlaylist').val();
@@ -535,6 +539,11 @@ error_reporting(E_ALL);
                 // A disabled expired row is usually last season's, kept on purpose.
                 problems.push({ field: '.schEndDate', text: 'End Date has passed, so this will not run again.' });
             }
+
+            ['.holStartDate', '.holEndDate'].forEach(function (field) {
+                if ($(row).find(field + ' option:selected').attr('data-missing'))
+                    problems.push({ field: field, text: 'This holiday is not in the list any more, so this does not run. Choose another date, or add the holiday again.' });
+            });
 
             // Equal Start/End Time = zero-length window, never plays
             // (Scheduler.cpp endTime <= now).  Both fields share one format,
@@ -727,15 +736,24 @@ error_reporting(E_ALL);
             result += "<option value='SpecifyDate'>Specify Date</option>";
 
             var allHolidays = GetAllHolidays();
+            var found = false;
             for (var i = 0; i < allHolidays.length; i++) {
                 var holiday = allHolidays[i];
 
                 result += "<option value='" + EscapeHtmlAttr(holiday['shortName']) + "'";
 
-                if (holiday['shortName'] == userKey)
+                if (holiday['shortName'] == userKey) {
                     result += " selected";
+                    found = true;
+                }
 
-                result += ">" + holiday['name'] + "</option>";
+                result += ">" + EscapeHtml(holiday['name']) + "</option>";
+            }
+
+            // Like a missing playlist: kept as a choice, for ValidateScheduleRow to flag.
+            if (!found && IsHolidayName(userKey)) {
+                result += "<option value='" + EscapeHtmlAttr(userKey) + "' data-missing='1' selected>" +
+                    EscapeHtml(userKey) + " (missing)</option>";
             }
 
             result += "</select>";
@@ -777,8 +795,8 @@ error_reporting(E_ALL);
             }
 
             var row = '<tr>' +
-                '<td><input type="text" class="form-control form-control-sm holName" value="' + name + '" placeholder="e.g., My Holiday"></td>' +
-                '<td><input type="text" class="form-control form-control-sm holShortName" value="' + shortName + '" placeholder="e.g., MyHoliday"></td>' +
+                '<td><input type="text" class="form-control form-control-sm holName" value="' + EscapeHtmlAttr(name) + '" placeholder="e.g., My Holiday"></td>' +
+                '<td><input type="text" class="form-control form-control-sm holShortName" value="' + EscapeHtmlAttr(shortName) + '" placeholder="e.g., MyHoliday"></td>' +
                 '<td><select class="form-select form-select-sm holMonth">' + monthOptions + '</select></td>' +
                 '<td><select class="form-select form-select-sm holDay">' + dayOptions + '</select></td>' +
                 '<td><button type="button" class="btn btn-sm btn-danger" onclick="DeleteHolidayRow(this);"><i class="fas fa-trash"></i></button></td>' +
@@ -937,10 +955,33 @@ error_reporting(E_ALL);
             }
 
             // The page reloads next; the notice is shown once it is back.
-            function renameNotSaved() {
+            function noticeAfterReload(text) {
                 try {
-                    sessionStorage.setItem('schedulerNotice', 'Holidays saved, but could not update schedule entries using a renamed holiday. Re-select their dates.');
+                    var earlier = sessionStorage.getItem('schedulerNotice');
+                    sessionStorage.setItem('schedulerNotice', earlier ? earlier + ' ' + text : text);
                 } catch (e) { }
+            }
+
+            function renameNotSaved() {
+                noticeAfterReload('Holidays saved, but could not update schedule entries using a renamed holiday. Re-select their dates.');
+            }
+
+            // fppd works out the holidays' dates when it loads the schedule.
+            function reloadPlayerSchedule(callback) {
+                $.ajax({
+                    url: 'api/schedule/reload',
+                    type: 'POST',
+                    contentType: 'application/json',
+                    success: function () {
+                        callback();
+                    },
+                    error: function (xhr) {
+                        noticeAfterReload('Schedule not reloaded: the holidays were saved, but fppd did not confirm the reload (' +
+                            (xhr.status ? xhr.status + ' ' + xhr.statusText : 'no answer') +
+                            '). If fppd is running it may still pick them up; if not, they take effect when fppd starts.');
+                        callback();
+                    }
+                });
             }
 
             $.ajax({
@@ -954,15 +995,17 @@ error_reporting(E_ALL);
 
                     // Update schedule entries with renamed holidays
                     updateScheduleWithRenamedHolidays(function () {
-                        $.jGrowl('User holidays saved', { themeState: 'success' });
+                        reloadPlayerSchedule(function () {
+                            $.jGrowl('User holidays saved', { themeState: 'success' });
 
-                        var modal = bootstrap.Modal.getInstance(document.getElementById('holidayEditorModal'));
-                        if (modal) {
-                            modal.hide();
-                        }
+                            var modal = bootstrap.Modal.getInstance(document.getElementById('holidayEditorModal'));
+                            if (modal) {
+                                modal.hide();
+                            }
 
-                        // Refresh schedule display to show new holidays
-                        ReloadSchedule();
+                            // Refresh schedule display to show new holidays
+                            ReloadSchedule();
+                        });
                     });
                 },
                 error: function () {

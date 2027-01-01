@@ -529,6 +529,12 @@ std::string ScheduleEntry::DateFromLocaleHoliday(Json::Value& holiday, int refYe
     return result;
 }
 
+// A start or end date is a date, or the short name of a holiday.  A name can
+// start with a digit too: "4th of July" is 4thofJuly.
+static bool IsHolidayName(const std::string& date) {
+    return date.find_first_not_of("0123456789-/") != std::string::npos;
+}
+
 std::string ScheduleEntry::CheckHoliday(std::string date, int refYear) {
     Json::Value locale = LocaleHolder::GetLocale();
     std::string result;
@@ -536,7 +542,7 @@ std::string ScheduleEntry::CheckHoliday(std::string date, int refYear) {
     if (!locale.isMember("holidays"))
         return date;
 
-    if (isdigit(date.c_str()[0]))
+    if (!IsHolidayName(date))
         return date;
 
     for (int i = 0; i < locale["holidays"].size(); i++) {
@@ -600,7 +606,7 @@ static std::string ApplyDateOffset(const std::string& date, int offsetDays, int 
  * apply the offset, and only roll to next year if the *offset* date has passed.
  */
 std::string ScheduleEntry::ResolveDate(const std::string& date, int offsetDays, int refYear) {
-    if (date.empty() || isdigit((unsigned char)date[0]))
+    if (!IsHolidayName(date))
         return date;
 
     if ((refYear != 0) || (offsetDays == 0))
@@ -1070,6 +1076,25 @@ void ScheduleEntry::GetTimeFromSun(time_t& when, const std::string info,
               local.tm_mon + 1, local.tm_mday, local.tm_year + 1900, h, m, s);
 }
 
+// Whether the start or end date 'name' is a holiday that has no date here: one
+// the user deleted, one this Locale doesn't have, or one whose date can't be
+// worked out.  The entry can't run on the days it was meant for, so it is left
+// out and, if enabled, warned about.
+static bool IsUndatedHoliday(const ScheduleEntry& entry, const std::string& name, const std::string& resolved) {
+    if (!IsHolidayName(name) || (DateStrToInt(resolved.c_str()) != 0))
+        return false;
+
+    if (entry.enabled) {
+        const std::string& what = entry.playlist.empty() ? entry.command : entry.playlist;
+        // CheckHoliday() hands back a name that isn't in the list as it is.
+        const std::string problem = (resolved == name) ? "unknown holiday '" + name + "'"
+                                                       : "holiday '" + name + "' has no date";
+        LogErr(VB_SCHEDULE, "%s, skipping the entry for '%s'\n", problem.c_str(), what.c_str());
+        ScheduleLoadWarning(47, "Schedule: " + problem + ", so '" + what + "' is not scheduled");
+    }
+    return true;
+}
+
 int ScheduleEntry::LoadFromJson(Json::Value& entry) {
     enabled = entry["enabled"].asInt();
     playlist = entry["playlist"].asString();
@@ -1173,7 +1198,19 @@ int ScheduleEntry::LoadFromJson(Json::Value& entry) {
         entry["startDate"] = "2019-01-01";
     }
     startDateStr = entry["startDate"].asString();
+    if (!entry.isMember("endDate") || (entry["endDate"].asString() == "")) {
+        entry["endDate"] = "2099-12-31";
+    }
+    endDateStr = entry["endDate"].asString();
+
+    // Both before returning: with two holidays missing, the warnings name both.
     std::string tempStr = ResolveDate(startDateStr, startDateOffset);
+    std::string endTempStr = ResolveDate(endDateStr, endDateOffset);
+    bool undated = IsUndatedHoliday(*this, startDateStr, tempStr);
+    if (endDateStr != startDateStr)
+        undated = IsUndatedHoliday(*this, endDateStr, endTempStr) || undated;
+    if (undated)
+        return 0;
 
     if (tempStr.length() == 10) {
         startDate = DateStrToInt(tempStr.c_str());
@@ -1182,14 +1219,8 @@ int ScheduleEntry::LoadFromJson(Json::Value& entry) {
         startDateStr = "20190101";
     }
 
-    if (!entry.isMember("endDate") || (entry["endDate"].asString() == "")) {
-        entry["endDate"] = "2099-12-31";
-    }
-    endDateStr = entry["endDate"].asString();
-    tempStr = ResolveDate(endDateStr, endDateOffset);
-
-    if (tempStr.length() == 10) {
-        endDate = DateStrToInt(tempStr.c_str());
+    if (endTempStr.length() == 10) {
+        endDate = DateStrToInt(endTempStr.c_str());
     } else {
         endDate = 20991231;
         endDateStr = "20991231";
