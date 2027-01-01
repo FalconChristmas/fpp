@@ -4,7 +4,7 @@
 <h4>Top controls and table columns</h4>
 <ul>
     <li><b>Add</b> (green plus) — Appends a blank row. A new row starts as <b>Active</b> checked, Type = Channel Remaps, and an empty Description.</li>
-    <li><b>Delete</b> (red outline, disabled until one or more rows are selected by clicking them) — Removes the selected rows. You must still Save.</li>
+    <li><b>Delete</b> (red outline, disabled until one or more rows are selected) — Removes the selected rows. Click a row or one of its fields to select it, or press Space on a row reached with Tab; Ctrl adds a row, and Shift adds a range when you click outside the fields. You must still Save.</li>
     <li><b>Save</b> (green) — Collects every row, builds <code>{outputProcessors: [...]}</code> and saves to the processors JSON via the API. Failures show “Save Failed”.</li>
     <li><b>Active</b> (checkbox) — When unchecked the processor stays in the config but is skipped.</li>
     <li><b>#</b> — Row number, updated automatically after reorder or delete.</li>

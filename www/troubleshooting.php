@@ -120,7 +120,7 @@
     <?php include 'common/footer.inc'; ?>
     </div>
     <button type="button"
-        class="back2top btn btn-danger fw-bold rounded-pill position-fixed bottom-0 end-0 m-3 z-3 opacity-50">Back to
+        class="back2top btn btn-danger fw-bold rounded-pill position-fixed bottom-0 end-0 m-3 mb-5 z-3 opacity-50">Back to
         top</button>
 
     <script type="application/javascript">

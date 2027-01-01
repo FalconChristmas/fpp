@@ -1040,11 +1040,18 @@ html .ui-button.ui-state-disabled:active {
 #scrollTopButton {
 	display: none;
 	position: fixed;
-	top: 72px;
+	bottom: 5px;
 	right: 5px;
 	z-index: 9999;
 	background-color: red;
 	color: white;
+}
+
+/* The AES67, Opus RTP and VBAN pages pin a toolbar to the bottom of the window,
+   with Save & Apply at its right end. The other PipeWire pages use the same id
+   for a toolbar that is not pinned, so the button sits higher there too. */
+body:has(#bottomToolbar) #scrollTopButton {
+	bottom: 90px;
 }
 
 #scrollTopButton:hover {
@@ -3691,10 +3698,6 @@ i.text-warning {
 @media all and (max-width: 990px) {
 	.header {
 		padding-right: 56px;
-	}
-
-	#scrollTopButton {
-		top: 5px;
 	}
 
 	[class*='navbar-expand-'] > .container,

@@ -203,6 +203,9 @@ error_reporting(E_ALL);
 
             ValidateScheduleRow(row);
             SetupDatePicker(row);
+
+            if (newEntry)
+                ShowAddedTableRow(row);
         }
         function formatDate(date) {
             var d = new Date(date),
@@ -281,7 +284,7 @@ error_reporting(E_ALL);
                     }
 
                     if (checkTimes)
-                        SetSetting('ScheduleSeconds', ScheduleSeconds, 0, 0);
+                        SetSetting('ScheduleSeconds', ScheduleSeconds, 0, 0, true);
 
                     SetScheduleInputNames();
                 } catch (e) {

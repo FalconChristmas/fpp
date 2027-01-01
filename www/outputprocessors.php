@@ -129,7 +129,7 @@
                 var type = output.type;
 
                 var html =
-                    "<tr id='row" + i + "' class='fppTableRow'>" +
+                    "<tr id='row" + i + "' class='fppTableRow' tabindex='0'>" +
                     "<td>" + (i + 1) + "</td>" +
                     "<td><input class='active' type='checkbox'";
 
@@ -145,6 +145,7 @@
 
                 $('#outputProcessors tbody').append(html);
             }
+            UpdateSelectedRowButtons(tableInfo);
         }
 
         function GetOutputProcessors(models) {
@@ -485,7 +486,7 @@
             var currentRows = $("#outputProcessors > tbody > tr").length
 
             $('#outputProcessors tbody').append(
-                "<tr id='row" + currentRows + "' class='fppTableRow'>" +
+                "<tr id='row" + currentRows + "' class='fppTableRow' tabindex='0'>" +
                 "<td>" + (currentRows + 1) + "</td>" +
                 "<td><input class='active' type='checkbox' checked></td>" +
                 "<td><select class='type' onChange='ProcessorTypeSelected(this);'>" +
@@ -508,9 +509,7 @@
 
         var tableInfo = {
             tableName: "outputProcessors",
-            selected: -1,
-            enableButtons: ["btnDelete"],
-            disableButtons: []
+            enableButtons: ["btnDelete"]
         };
 
         function RenumberColumns(tableName) {
@@ -523,12 +522,9 @@
             });
         }
         function DeleteSelectedProcessor() {
-            if (tableInfo.selected >= 0) {
-                $('#outputProcessors .selectedEntry').remove();
-                tableInfo.selected = -1;
-                SetButtonState("#btnDelete", "disable");
-                RenumberColumns("outputProcessors");
-            }
+            $('#outputProcessors .selectedEntry').remove();
+            UpdateSelectedRowButtons(tableInfo);
+            RenumberColumns("outputProcessors");
         }
 
         var models = [];
@@ -541,12 +537,12 @@
                 success: function (data) {
                     data.unshift("<Use Start Channel>");
                     models = data;
-                    SetupSelectableTableRow(tableInfo);
+                    SetupMultiSelectTableRows(tableInfo);
                     GetOutputProcessors(models);
                 },
                 error: function () {
                     models.unshift("<Use Start Channel>");
-                    SetupSelectableTableRow(tableInfo);
+                    SetupMultiSelectTableRows(tableInfo);
                     GetOutputProcessors(models);
                 }
             });
@@ -560,20 +556,6 @@
                 }).disableSelection();
             }
 
-        });
-
-        $(function () {
-            $('#outputProcessorsBody').on('mousedown', 'tr', function (event, ui) {
-                HandleTableRowMouseClick(event, $(this));
-
-                console.log(event.target.nodeName);
-
-                if ($('#outputProcessorsBody > tr.selectedEntry').length > 0) {
-                    EnableButtonClass('btnDelete');
-                } else {
-                    DisableButtonClass('btnDelete');
-                }
-            });
         });
 
     </script>

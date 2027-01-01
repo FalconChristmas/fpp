@@ -2044,6 +2044,13 @@ function AddTableRowFromTemplate (table) {
 	return $('#' + table + ' > tr').last();
 }
 
+// After an Add button: the new row is the last one, which a long list has far
+// below the window. Shows it, with the focus in its first field.
+function ShowAddedTableRow (row) {
+	row.find('input, select').filter(':visible').first().trigger('focus');
+	row[0].scrollIntoView({ block: 'center' });
+}
+
 function HandleTableRowMouseClick (event, row) {
 	if (
 		event.target.nodeName == 'INPUT' ||
@@ -2087,6 +2094,48 @@ function HandleTableRowMouseClick (event, row) {
 		}
 
 		row.addClass('selectedEntry');
+	}
+}
+
+// For tables whose rows are mostly fields: like HandleTableRowMouseClick, but a
+// click in a field selects its row as well, and so does Space on a row that has
+// the keyboard focus (which needs tabindex='0' on the row).
+function SetupMultiSelectTableRows (info) {
+	$('#' + info.tableName + ' > tbody').on(
+		'mousedown keydown',
+		'> tr',
+		function (event) {
+			if (
+				event.type == 'keydown' &&
+				(event.key != ' ' || event.target != this)
+			)
+				return;
+
+			var row = $(this);
+			if ($(event.target).is('input, select, textarea')) {
+				if (!row.hasClass('selectedEntry')) {
+					if (!event.ctrlKey && !event.metaKey)
+						row.siblings().removeClass('selectedEntry');
+					row.addClass('selectedEntry');
+				}
+			} else {
+				HandleTableRowMouseClick(event, row);
+			}
+
+			UpdateSelectedRowButtons(info);
+		}
+	);
+}
+
+// Enables the table's buttons only while one of its rows is selected. Also for
+// code that removes rows or fills the table again.
+function UpdateSelectedRowButtons (info) {
+	var state =
+		$('#' + info.tableName + ' > tbody > .selectedEntry').length > 0 ?
+			'enable'
+		:	'disable';
+	for (var i = 0; i < info.enableButtons.length; i++) {
+		SetButtonState('#' + info.enableButtons[i], state);
 	}
 }
 
@@ -8550,6 +8599,18 @@ function PopulatePlaylists (sequencesAlso, options) {
 			}
 			$('#playlistSelect').html(playlistOptionsText);
 
+			// The status page's updates set the picker only when the playing
+			// entry changes, which can be before the list is in.
+			if (sequencesAlso) {
+				let playing = lastStatusJSON?.current_playlist?.playlist;
+				$('#playlistSelect option')
+					.filter(function () {
+						return playing && this.value === playing;
+					})
+					.first()
+					.prop('selected', true);
+			}
+
 			// Call callback if provided
 			onPlaylistArrayLoaded();
 
@@ -10979,9 +11040,15 @@ function ReportCrashUploadResults (tally, title) {
 
 function SetupSelectableTableRow (info) {
 	$('#' + info.tableName + ' > tbody').on(
-		'mousedown',
+		'mousedown keydown',
 		'tr',
 		function (event, ui) {
+			// By keyboard: Space on a row that has the focus (tabindex='0')
+			if (event.type == 'keydown') {
+				if (event.key != ' ' || event.target != this) return;
+				event.preventDefault();
+			}
+
 			var enabledButtonState;
 			var disabledButtonState;
 
@@ -11012,6 +11079,10 @@ function SetupSelectableTableRow (info) {
 		}
 	);
 
+	SetupSortableTableRows(info);
+}
+
+function SetupSortableTableRows (info) {
 	if (info.hasOwnProperty('sortable') && info.sortable) {
 		sortableOptions = {
 			update: function (event, ui) {

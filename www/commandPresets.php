@@ -34,8 +34,9 @@
 
         function AddCommand(cmd = {}) {
             var row = AddTableRowFromTemplate('tblCommandsBody');
+            var newEntry = !cmd.hasOwnProperty('command');
 
-            if (!cmd.hasOwnProperty('command')) {
+            if (newEntry) {
                 cmd.command = '';
                 cmd.args = [];
                 cmd.multisyncCommand = false;
@@ -43,6 +44,9 @@
             }
 
             FillInCommandTemplate(row, cmd);
+
+            if (newEntry)
+                ShowAddedTableRow(row);
         }
 
         function GetNamedCommandTemplateData(row) {

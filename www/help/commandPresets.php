@@ -3,7 +3,7 @@
 
 <h4>Header and buttons</h4>
 <ul>
-    <li><b>Add Preset</b> (green plus, top right) — Opens the preset editor for a new entry.</li>
+    <li><b>Add Preset</b> (green plus, top right) — Adds a row at the end of the table and scrolls to it.</li>
     <li><b>Save</b> (green) — Writes the whole preset table to <code>api/commandPresets</code> and refreshes the list. Deletions and reorders are staged until Save.</li>
     <li><b>Delete</b> (red outline, disabled until a row is selected) — Removes the selected preset rows. Requires Save to make permanent.</li>
     <li><b>Reorder</b> — Drag the grip handle on a row to move it. In slot-triggered workflows the slot number follows the row’s position; reordering changes which slot triggers which preset, so update any triggers that reference slots.</li>

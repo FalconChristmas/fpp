@@ -16,7 +16,7 @@
     <li><b>OS Select dropdown</b> — Lists <code>.fppos</code> images filtered to this device. Filtering uses <code>matchesDeviceOSBuild()</code>: Pi vs Pi64 and BBB vs BB64 prefixes are enforced, and filenames containing <code>64</code>/<code>32</code> markers are excluded on the wrong architecture. Locally cached files from <code>/upload/*.fppos</code> are merged in. Options are sorted version-aware via <code>compareOSFilenames()</code>: nightlies first, then major → minor → patch descending, final over prerelease (alpha &lt; beta &lt; rc), rebuild over original, then platform order Pi64 &gt; Pi &gt; BB64 &gt; BBB, then date descending.</li>
     <li><b>Show All Platforms / Show Legacy OS</b> (Advanced) — When unchecked, images for other platforms and “legacy” images matching <code>[-_]v?[0-8]\.</code> are hidden. When checked they reappear with a <b>Legacy OS Warning</b> callout.</li>
     <li><b>Download vs Local</b> — Entries ending with <code> (download) from &lt;source&gt;</code> are not yet on disk; the map <code>osAssetMap[asset_id].downloaded</code> tracks this. The <code>(download)</code> suffix is cosmetic — the upgrade logic checks the map, not the label.</li>
-    <li><b>Upgrade OS / Download OS</b> (right side) — Yellow when an OS upgrade is available, gray otherwise. The subtitle explains: “A new OS image is available…”, “Required to install FPP X. Your settings and media are preserved”, or “OS is current.”</li>
+    <li><b>Upgrade OS / Download OS</b> (right side) — Yellow when an OS upgrade is available, gray otherwise. The subtitle explains: “A new OS image is available…”, “Required to install FPP X. Your settings and media are preserved”, “OS is current.”, or that the list of OS images could not be loaded.</li>
     <li><b>Reboot warning</b> — Shown whenever an OS upgrade is either available or a specific image is selected, reminding you the device will reboot.</li>
 </ul>
 
@@ -24,7 +24,7 @@
 <ul>
     <li><b>Upgrade Recommendation Banner</b> — When both FPP and OS upgrades exist (non-major), it reads <b>Recommended: Upgrade OS First</b> because the OS image already contains a fresh FPP. On major upgrades the banner is hidden and the OS card is directly recommended.</li>
     <li><b>Card highlighting</b> — The recommended card gets an amber border (<code>is-recommended</code>) and the other card is faded (<code>is-disabled</code>) — except that the FPP card stays unfaded while it offers <b>Update to latest &lt;current version&gt;</b>, driven by <code>getRecommendedPath()</code> → <code>setCoordinatedCards()</code>. Until the update check answers, fading is suppressed so the page does not falsely claim “Up to Date”.</li>
-    <li><b>End-of-Life banner</b> — When <code>isEndOfLife</code> is true, both cards explain that the current major version is unsupported and an OS upgrade is the only path, even if no matching image is yet listed.</li>
+    <li><b>End-of-Life banner</b> — When <code>isEndOfLife</code> is true, both cards explain that the current major version is unsupported and an OS upgrade is the only path, even if no matching image is yet listed or the list of images could not be loaded.</li>
 </ul>
 
 <h4>Progress dialogs and update check</h4>
