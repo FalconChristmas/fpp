@@ -20,7 +20,9 @@
 #include <string.h>
 #include <string>
 
-#define MAX_LEDS 1024 * 64
+// The most that fits the uint16_t lengths: one more would be a length of 0, and
+// the 2D map of a 256 x 256 model would be written past its end.
+#define MAX_LEDS 65535
 #define MAX_LEDS_PER_BUS MAX_LEDS
 #define MAX_LED_MEMORY (MAX_LEDS * 3)
 

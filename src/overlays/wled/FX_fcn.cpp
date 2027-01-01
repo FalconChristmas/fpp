@@ -94,8 +94,8 @@ uint16_t      Segment::_transitionprogress  = 0xFFFF;
 bool Segment::_modeBlend = false;
 uint16_t Segment::_clipStart = 0;
 uint16_t Segment::_clipStop = 0;
-uint8_t  Segment::_clipStartY = 0;
-uint8_t  Segment::_clipStopY = 1;
+uint16_t Segment::_clipStartY = 0;
+uint16_t Segment::_clipStopY = 1;
 #endif
 
 // copy constructor
