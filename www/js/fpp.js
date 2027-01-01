@@ -11789,13 +11789,14 @@ var CONDITION_SOURCE_HELP = {
 	// one - no need to type "=" or wrap anything in "%%...%%" by hand.
 	// HTML, not plain text (see the html-vs-EscapeHtml branch in
 	// RenderConditionFields below) - broken into bullets since this is the
-	// one help entry dense enough (3 examples + a tip) that a single
+	// one help entry dense enough (4 examples + a tip) that a single
 	// run-on sentence was hard to scan.
 	Expression: 'Type a Variable\'s exact name for a plain lookup, or a formula to compute one.' +
 		'<ul class="mb-1 ps-3">' +
 		'<li>Plain lookup: Name = "myCounter", Is = equal to, Value = "5"</li>' +
 		'<li>Formula: Name = "myCounter * 2", Is = greater than, Value = "10"</li>' +
 		'<li>MQTT variable: Name = "mqtt-homeassistant/sensor/outside_temperature/state", Is = equal to, Value = "20"</li>' +
+		'<li>Playlist, sequence or song name: Name = "fpp_current_song", Is = equal to, Value = "Artist - Title.mp3". The Value is the name as it is, dashes and brackets included. To compare with a variable, use its exact name alone, or %%name%% within text.</li>' +
 		'</ul>' +
 		'Tip: every dedicated Source below (Time, Day, Player Status, etc.) is really just a shortcut for one of the read-only fpp_ variables on the Variables page - anything not listed as its own Source (fpp_volume, fpp_warning_count, and more) is still reachable this way, by name.',
 	Time: 'Compares the current wall-clock time (HH:MM, 24 hour). Example: Is = greater than, Value = "18:00" (after 6pm). Is = between, Value = "22:00,02:00" runs past midnight.',
@@ -11810,8 +11811,8 @@ var CONDITION_SOURCE_HELP = {
 	Sun: 'Compares today’s sunrise or sunset time (HH:MM), based on FPP’s configured location - pick Sunrise or Sunset below. Example: Sunset, Is = greater than, Value = "20:30".',
 	'Player Status': 'Compares the player’s current status (as text). Example: Is = equal to, Value = "playing".',
 	'Is Playing': 'Compares whether a playlist is currently playing ("1") or not ("0"). Example: Is = equal to, Value = "1".',
-	'Current Playlist': 'Compares the name of the currently loaded playlist (empty if none). Example: Is = equal to, Value = "Halloween Show".',
-	'Current Song': 'Compares the filename of the currently playing media (empty if none). Example: Is = contains, Value = "Jingle".'
+	'Current Playlist': 'Compares the name of the currently loaded playlist (empty if none). Example: Is = equal to, Value = "Halloween Show". The Value is the name as it is, dashes and brackets included. To compare with a variable, use its exact name alone, or %%name%% within text.',
+	'Current Song': 'Compares the filename of the currently playing media (empty if none). Example: Is = contains, Value = "Jingle". The Value is the name as it is, dashes and brackets included. To compare with a variable, use its exact name alone, or %%name%% within text.'
 };
 
 // Suggests real, currently-known names for the Name field via a <datalist>,
@@ -11822,6 +11823,7 @@ var CONDITION_SOURCE_HELP = {
 // row render, and RenderConditionFields() re-renders on every source-dropdown
 // change.
 var CONDITION_NAME_OPTIONS_CACHE = {};
+var conditionVariableNamesRequest = null; // while one is under way, for all who ask meanwhile
 function FetchConditionNameOptions (source, callback) {
 	if (CONDITION_NAME_OPTIONS_CACHE[source]) {
 		callback(CONDITION_NAME_OPTIONS_CACHE[source]);
@@ -11851,21 +11853,26 @@ function FetchConditionNameOptions (source, callback) {
 		// alphabetically. Browsers show <datalist> suggestions in source
 		// order when filtering by what's typed so far (verified in Chrome/
 		// Firefox), so this grouping survives into what the user sees.
-		$.when(
-			$.ajax({ url: 'api/variables', dataType: 'json' }),
-			$.ajax({ url: 'api/variables?fpp=true', dataType: 'json' }),
-			$.ajax({ url: 'api/variables?mqtt=true', dataType: 'json' })
-		)
-			.done(function (r1, r2, r3) {
-				var names = Object.keys(r1[0] || {}).sort()
-					.concat(Object.keys(r2[0] || {}).sort())
-					.concat(Object.keys(r3[0] || {}).sort());
-				CONDITION_NAME_OPTIONS_CACHE[source] = names;
-				callback(names);
-			})
-			.fail(function () {
-				done([]);
-			});
+		if (!conditionVariableNamesRequest) {
+			conditionVariableNamesRequest = $.when(
+				$.ajax({ url: 'api/variables', dataType: 'json' }),
+				$.ajax({ url: 'api/variables?fpp=true', dataType: 'json' }),
+				$.ajax({ url: 'api/variables?mqtt=true', dataType: 'json' })
+			)
+				.then(function (r1, r2, r3) {
+					var names = Object.keys(r1[0] || {}).sort()
+						.concat(Object.keys(r2[0] || {}).sort())
+						.concat(Object.keys(r3[0] || {}).sort());
+					CONDITION_NAME_OPTIONS_CACHE[source] = names;
+					return names;
+				})
+				.always(function () {
+					conditionVariableNamesRequest = null;
+				});
+		}
+		conditionVariableNamesRequest.done(callback).fail(function () {
+			callback([]); // not kept: fppd may only be restarting
+		});
 		return;
 	}
 	if (source === 'GPIO Pin') {
@@ -12406,9 +12413,9 @@ function SummarizeConditionItemHtml (item) {
 	var s = '<span class="text-info">' + lhs + '</span>';
 	s += ' <span class="text-muted">' + EscapeHtml(item.comparator || 'equal to') + '</span>';
 	if (item.value !== '') {
-		// Value is unconditionally run through the same expression evaluator
-		// as an Expression Source (Condition.cpp's LeafNode::evaluate() calls
-		// EvaluateConditionExpression() on it regardless of Source) - shown as
+		// Value can hold a variable or an expression whatever the Source is, as
+		// an Expression Source's Name can (Condition.cpp's
+		// EvaluateNameOrExpression()) - shown as
 		// "Expression(...)" here too, not quoted like a literal, so the
 		// summary doesn't imply Value is somehow just fixed text while the
 		// left side is "the real expression". Comparator stays outside both -
@@ -12661,6 +12668,24 @@ function SummarizeConditionItem (item) {
 	return s;
 }
 
+// Is this Check's Value compared as the name it is, not tried as a formula?
+// Mirrors Condition.cpp's SourceIsName() and the explicit syntax that still
+// counts there. A Value that is exactly a variable's name is still looked up;
+// callers check that first.
+function ConditionValueIsName (cond) {
+	var value = cond.value || '';
+	if (value.indexOf('=') === 0 || value.indexOf('%%') !== -1 || value.indexOf('==') !== -1) {
+		return false;
+	}
+	if (cond.source === 'Current Playlist' || cond.source === 'Current Song') {
+		return true;
+	}
+	return (
+		cond.source === 'Expression' &&
+		['fpp_current_playlist', 'fpp_current_song', 'fpp_current_sequence', 'fpp_next_playlist'].indexOf((cond.name || '').trim()) !== -1
+	);
+}
+
 // Renders the Source/Name/Comparator/Value fields for one condition into
 // $container - used both for the sole-inline-condition case and inside a
 // per-condition modal. When Source is "Expression", Name gets the same
@@ -12704,7 +12729,10 @@ function RenderConditionFields ($container, cond, onChange) {
 	// for what's still genuinely broken: a real variable name embedded in
 	// otherwise-literal, non-formula text (e.g. "Status: fpp_mode_name"),
 	// where nothing auto-substitutes it.
-	function FindUnwrappedVariableReference (text) {
+	// A Value that is a name (ConditionValueIsName()) is never a formula, and
+	// the characters right after a variable's name in it can be anything: there
+	// it takes a known name, standing by itself.
+	function FindUnwrappedVariableReference (text, isName) {
 		if (!text) {
 			return null;
 		}
@@ -12716,13 +12744,30 @@ function RenderConditionFields ($container, cond, onChange) {
 		if (text.indexOf('=') === 0 || text.indexOf('%%') !== -1 || text.indexOf('==') !== -1) {
 			return null; // already using explicit syntax
 		}
+		var sortedNames = knownNames.slice().sort(function (a, b) {
+			return b.length - a.length;
+		});
+		if (isName) {
+			return (
+				sortedNames.find(function (n) {
+					if (!/^(fpp_|mqtt-)/.test(n)) {
+						return false;
+					}
+					for (var at = text.indexOf(n); at !== -1; at = text.indexOf(n, at + 1)) {
+						var next = text.charAt(at + n.length);
+						// "mqtt-house/door" is another topic than "mqtt-house".
+						if (!/\w/.test(text.charAt(at - 1) + next) && !(next === '/' && n.indexOf('mqtt-') === 0)) {
+							return true;
+						}
+					}
+					return false;
+				}) || null
+			);
+		}
 		// Mirrors Condition.cpp's LooksLikeFormula(): strip every known
 		// variable name out as a substring (longest-first), then check
 		// what's left for a math/comparison operator character.
 		var remaining = text;
-		var sortedNames = knownNames.slice().sort(function (a, b) {
-			return b.length - a.length;
-		});
 		for (var i = 0; i < sortedNames.length; i++) {
 			var n = sortedNames[i];
 			if (!n) {
@@ -12745,9 +12790,11 @@ function RenderConditionFields ($container, cond, onChange) {
 		// every other Source (Variable, GPIO Pin, Sun) it's a plain exact-match
 		// lookup key (Variables::getVariable(name, "") etc.), so a bare
 		// "fpp-..."/"mqtt-..." there is completely correct, not a mistake.
-		// Value is unconditionally expression-evaluated regardless of Source,
-		// so it's always worth checking.
-		var hit = (cond.source === 'Expression' ? FindUnwrappedVariableReference(cond.name) : null) || FindUnwrappedVariableReference(cond.value);
+		// Value can name a variable whatever the Source, so it's always worth
+		// checking.
+		var hit =
+			(cond.source === 'Expression' ? FindUnwrappedVariableReference(cond.name) : null) ||
+			FindUnwrappedVariableReference(cond.value, ConditionValueIsName(cond));
 		if (!hit) {
 			$warning.hide();
 			return;
@@ -12763,13 +12810,14 @@ function RenderConditionFields ($container, cond, onChange) {
 			)
 			.show();
 	}
-	RefreshConditionWarning();
+	// The hint goes by the names there are: at once, or when they have come in.
+	FetchConditionNameOptions('Variable', RefreshConditionWarning);
 	$container.append($warning);
 
 	var innerOnChange = onChange;
 	onChange = function () {
 		RefreshConditionPreview();
-		RefreshConditionWarning();
+		FetchConditionNameOptions('Variable', RefreshConditionWarning);
 		innerOnChange();
 	};
 
@@ -12823,6 +12871,8 @@ function RenderConditionFields ($container, cond, onChange) {
 			.on('input', function () {
 				cond.name = $(this).val();
 				DebounceValidateExpression(this, fieldId + '_kindBadge', true);
+				// Value is read as a name or as a formula by what Name reads.
+				DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true, cond);
 				onChange();
 			});
 		// No trailing valid/invalid icon here anymore - see the matching
@@ -12882,12 +12932,10 @@ function RenderConditionFields ($container, cond, onChange) {
 		onChange();
 	});
 
-	// Value is always run through the same tinyexpr engine as Source ==
-	// "Expression" (Condition.cpp's LeafNode::evaluate() now calls
-	// EvaluateConditionExpression() unconditionally) - a plain literal like
-	// "1" or "ON" compiles to itself unchanged, so this is a strict superset
-	// of the old fixed-Value behavior, not a separate mode needing its own
-	// toggle.
+	// Value is read as an Expression's Name is (Condition.cpp's
+	// EvaluateNameOrExpression()), whatever the Source - a plain literal like
+	// "1" or "ON" stays itself, and so does any name with a Source that gives
+	// one (ConditionValueIsName()), so this needs no toggle of its own.
 	var valueFieldId = 'condValue_' + ++conditionFieldIdSeq;
 	// textarea for the same reason as Name/Expression above - this field is
 	// unconditionally expression-capable for every Source, not just
@@ -12900,7 +12948,7 @@ function RenderConditionFields ($container, cond, onChange) {
 		.val(cond.value)
 		.on('input', function () {
 			cond.value = $(this).val();
-			DebounceValidateExpression(this, valueFieldId + '_kindBadge', true);
+			DebounceValidateExpression(this, valueFieldId + '_kindBadge', true, cond);
 			onChange();
 		});
 	// No trailing valid/invalid icon here anymore - what kind of thing this
@@ -12911,7 +12959,7 @@ function RenderConditionFields ($container, cond, onChange) {
 	var $valueWrap = $("<div class='d-flex flex-column' style='width:260px'></div>");
 	$valueWrap.append($("<div class='d-flex align-items-center'></div>").append(valInp));
 	if (cond.value) {
-		DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true);
+		DebounceValidateExpression(valInp[0], valueFieldId + '_kindBadge', true, cond);
 	}
 	// Day/Month/Player Status only have a handful of valid answers - a
 	// <datalist> would be the usual way to suggest them (see the Name
@@ -13139,6 +13187,9 @@ function RenderSharedExpressionValueHelper ($container, nameInp, valInp, nameFie
 			$.each(names, function (i, n) {
 				$datalist.append("<option value='" + EscapeHtml(n) + "'>");
 			});
+			if (!names.length) {
+				$datalist.remove(); // the next field tries again
+			}
 		});
 	}
 
@@ -13251,6 +13302,9 @@ function ShowConditionEvaluationPopup (cond) {
 	// report the final post-computation LHS/RHS number, which doesn't say
 	// what fed into it.
 	var varValues = $.Deferred();
+	// A name keeps what is in it: only one that is exactly a variable's name
+	// stands for that variable's value.
+	var valueIsName = ConditionValueIsName(cond);
 	FetchConditionNameOptions('Variable', function (knownNames) {
 		// Classified per field, not concatenated together - an exact-match
 		// check (see FindReferencedVariableNames) needs to see each field's
@@ -13259,6 +13313,9 @@ function ShowConditionEvaluationPopup (cond) {
 		// always fall through to the (less precise) substring scan instead.
 		var nameRefs = FindReferencedVariableNames(cond.name || '', knownNames);
 		var valueRefs = FindReferencedVariableNames(cond.value || '', knownNames);
+		if (valueIsName && valueRefs[0] !== (cond.value || '').trim()) {
+			valueRefs = [];
+		}
 		var refs = nameRefs.concat(
 			valueRefs.filter(function (r) {
 				return nameRefs.indexOf(r) === -1;
@@ -13322,7 +13379,10 @@ function ShowConditionEvaluationPopup (cond) {
 		// "(not found)" placeholder instead of its actual value.
 		var lhsFound = !!data.found;
 		var lhsSubstituted = cond.source === 'Expression' ? SubstituteVariableValues(cond.name || '', valueMap) : cond.name || '';
-		var rhsSubstituted = SubstituteVariableValues(cond.value || '', valueMap);
+		var rhsSubstituted = cond.value || '';
+		if (!valueIsName || rhsSubstituted.trim() in valueMap) {
+			rhsSubstituted = SubstituteVariableValues(rhsSubstituted, valueMap);
+		}
 		var lhsDisplay = cond.source === 'Expression' ? 'Expression(' + EscapeHtml(lhsSubstituted) + ')' : EscapeHtml(cond.source) + (cond.name ? ' ' + EscapeHtml(lhsSubstituted) : '');
 
 		if (!lhsFound) {
@@ -13456,7 +13516,9 @@ var expressionValidateSeq = {};
 // still used by the generic "expression" CommandArg widget (e.g. Set
 // Variable's Expression field), which validates via a bare
 // ExpressionProcessor::compile() call with no such classification.
-function DebounceValidateExpression (inputEl, targetId, conditionExpr) {
+// cond, for a Check's Value field, is that Check: a Value compared with a
+// playlist or song name is a name itself, whatever characters it holds.
+function DebounceValidateExpression (inputEl, targetId, conditionExpr, cond) {
 	var value = inputEl.value;
 	clearTimeout(expressionValidateTimers[targetId]);
 	if (!value) {
@@ -13475,7 +13537,11 @@ function DebounceValidateExpression (inputEl, targetId, conditionExpr) {
 		expressionValidateSeq[targetId] = seq;
 		$.ajax({
 			dataType: 'json',
-			url: 'api/variables?validateExpression=' + encodeURIComponent(value) + (conditionExpr ? '&conditionExpr=true' : ''),
+			url:
+				'api/variables?validateExpression=' +
+				encodeURIComponent(value) +
+				(conditionExpr ? '&conditionExpr=true' : '') +
+				(cond ? '&source=' + encodeURIComponent(cond.source) + '&name=' + encodeURIComponent(cond.name || '') : ''),
 			success: function (data) {
 				if (expressionValidateSeq[targetId] !== seq) {
 					return;
@@ -13566,6 +13632,9 @@ function PopulateExpressionVarHelpers () {
 			$.each(names, function (i, n) {
 				$datalist.append("<option value='" + EscapeHtml(n) + "'>");
 			});
+			if (!names.length) {
+				$datalist.remove(); // the next field tries again
+			}
 		});
 	}
 	$helpers.each(function () {

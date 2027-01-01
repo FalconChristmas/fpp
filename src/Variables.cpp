@@ -593,6 +593,8 @@ void Variables::reportMqttVariables(Json::Value& root) {
  * @param boolean conditionExpr If "true" alongside validateExpression, classify it the way the If
  *   Check editor's Name/Value fields actually evaluate it (exact variable match / formula / inert
  *   literal text) instead of a bare compile check.
+ * @param string source With conditionExpr, for a Check's Value field: that Check's Source. A Value compared with a playlist, sequence or song name is a name itself, not a formula.
+ * @param string name With source, that Check's Name field.
  * @param boolean fpp If "true", list the read-only fpp- status variables instead of User Variables.
  * @param boolean mqtt If "true", list the read-only mqtt-<topic> variables (MQTT's own last-message-
  *   per-topic cache) instead of User Variables.
@@ -657,7 +659,8 @@ HttpResponsePtr Variables::render_GET(const HttpRequestPtr& req) {
         // unmatched name apart the way the Check editor's icon needs to.
         if (getRequestArg(req, "conditionExpr") == "true") {
             bool compileOk = true;
-            auto kind = ConditionNode::ClassifyNameOrExpression(exprArg, compileOk);
+            auto kind = ConditionNode::ClassifyNameOrExpression(
+                exprArg, compileOk, ConditionNode::SourceIsName(getRequestArg(req, "source"), getRequestArg(req, "name")));
             result["valid"] = compileOk;
             result["kind"] = kind == ConditionNode::ExpressionKind::Variable ? "variable" : (kind == ConditionNode::ExpressionKind::Formula ? "formula" : "literal");
         } else {

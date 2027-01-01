@@ -191,7 +191,11 @@ static bool ReadsAsWords(const std::string& text) {
 // An "=" formula, template or bare formula that doesn't compile sets compiled
 // false: its value is no value, so callers treat it as not found. A bare one
 // that ReadsAsWords() is the literal text after all ("on-air").
-static std::string EvaluateNameOrExpression(const std::string& text, bool& compiled) {
+//
+// asName (a Value compared with a playlist, sequence or song name, see
+// SourceIsName()) leaves out step 3: "Artist - Title.mp3", "Finale (Remix)"
+// and "12-24" are names, and a bare formula only ever gives a number.
+static std::string EvaluateNameOrExpression(const std::string& text, bool& compiled, bool asName = false) {
     compiled = true;
     size_t start = text.find_first_not_of(" \t");
     if (start != std::string::npos) {
@@ -207,7 +211,7 @@ static std::string EvaluateNameOrExpression(const std::string& text, bool& compi
         text.find("==") != std::string::npos) {
         return EvaluateConditionExpression(text, &compiled);
     }
-    if (LooksLikeFormula(text)) {
+    if (!asName && LooksLikeFormula(text)) {
         std::string v = EvaluateConditionExpression("=" + text, &compiled);
         if (!compiled && ReadsAsWords(text)) {
             compiled = true;
@@ -224,7 +228,7 @@ static std::string EvaluateNameOrExpression(const std::string& text, bool& compi
 // snapshot round-tripped through it) - compileOk only means something for
 // Formula (a real ExpressionProcessor::compile() happened); it's always true
 // for Variable/Literal since neither one runs the compiler at all.
-ConditionNode::ExpressionKind ConditionNode::ClassifyNameOrExpression(const std::string& text, bool& compileOk) {
+ConditionNode::ExpressionKind ConditionNode::ClassifyNameOrExpression(const std::string& text, bool& compileOk, bool asName) {
     compileOk = true;
     size_t start = text.find_first_not_of(" \t");
     if (start != std::string::npos) {
@@ -237,7 +241,7 @@ ConditionNode::ExpressionKind ConditionNode::ClassifyNameOrExpression(const std:
         }
     }
     bool explicitExpr = (!text.empty() && text[0] == '=') || text.find("%%") != std::string::npos || text.find("==") != std::string::npos;
-    if (explicitExpr || LooksLikeFormula(text)) {
+    if (explicitExpr || (!asName && LooksLikeFormula(text))) {
         ExpressionProcessor proc;
         std::map<std::string, ExpressionProcessor::ExpressionVariable> boundVars;
         for (auto const& varName : Variables::INSTANCE.getAllVariableNames()) {
@@ -377,6 +381,19 @@ static std::string TrimSpaces(const std::string& s) {
         return "";
     }
     return s.substr(start, s.find_last_not_of(" \t") - start + 1);
+}
+
+bool ConditionNode::SourceIsName(const std::string& source, const std::string& name) {
+    if (source == "Current Playlist" || source == "Current Song") {
+        return true;
+    }
+    // The same values read by their variables' names.
+    if (source != "Expression") {
+        return false;
+    }
+    std::string var = TrimSpaces(name);
+    return var == "fpp_current_playlist" || var == "fpp_current_song" ||
+           var == "fpp_current_sequence" || var == "fpp_next_playlist";
 }
 
 // Time of day, day of week and month are cyclic: their order wraps (23:59 ->
@@ -577,13 +594,14 @@ public:
         // Same auto-detecting path as the merged Variable/Expression Source
         // (EvaluateNameOrExpression, above): an exact match to a real
         // variable name is a plain lookup, a bare formula like
-        // "fpp_next_playlist_start+1" is computed automatically, and
+        // "fpp_next_playlist_start+1" is computed automatically (but not where
+        // it is compared with a name, see SourceIsName()), and
         // anything else (e.g. a fixed literal like "1" or "ON") passes
         // through unchanged - so Value can reference variables/math (e.g.
         // comparing one computed value against another) without needing any
         // manual "=" or "%%...%%" syntax.
         bool rhsCompiled;
-        std::string rhs = EvaluateNameOrExpression(value, rhsCompiled);
+        std::string rhs = EvaluateNameOrExpression(value, rhsCompiled, SourceIsName(source, name));
         if (!rhsCompiled) {
             WarnFormulaOnce(value);
             bool result = negate; // not found, as above
@@ -615,7 +633,7 @@ void ConditionNode::PreviewLeafResult(const std::string& source, const std::stri
     lhsFound = true;
     lhsValue = ReadConditionSourceValue(source, name, lhsFound);
     bool rhsCompiled;
-    rhsValue = EvaluateNameOrExpression(value, rhsCompiled);
+    rhsValue = EvaluateNameOrExpression(value, rhsCompiled, SourceIsName(source, name));
     if (!lhsFound || !rhsCompiled) {
         result = negate;
         return;
