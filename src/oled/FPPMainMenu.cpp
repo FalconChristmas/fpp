@@ -63,8 +63,9 @@ public:
     RebootPromptPage(OLEDPage* p) :
         PromptOLEDPage("Reboot?", "Reboot FPPD?", "", { "OK", "Cancel" }),
         parent(p) {}
-    RebootPromptPage(const std::string& msg1, const std::string& msg2, OLEDPage* p) :
-        PromptOLEDPage("Reboot?", msg1, msg2, { "OK", "Cancel" }),
+    RebootPromptPage(const std::string& msg1, const std::string& msg2, OLEDPage* p,
+                     const std::vector<std::string>& buttons = { "OK", "Cancel" }) :
+        PromptOLEDPage("Reboot?", msg1, msg2, buttons),
         parent(p) {}
     virtual ~RebootPromptPage() {};
 
@@ -218,8 +219,22 @@ public:
             LogInfo(VB_GENERAL, "Areas: %s\n", areas.c_str());
             std::string url = getLocalWebURL("/resetConfig.php?areas=") + areas;
             LogInfo(VB_GENERAL, "Reset URL: %s\n", url.c_str());
-            std::string d = doCurlPost(url, 10000);
+            clearDisplay();
+            printString(4, 17, "Resetting...");
+            flushDisplay();
+            std::string d = doCurlPost(url, 60000);
             LogInfo(VB_GENERAL, "%s\n", d.c_str());
+
+            // No answer at all: the web server is down and nothing was reset
+            if (!d.empty()) {
+                // Set after the reset, which may delete the settings file the flag is in
+                urlPut(getLocalWebURL("/api/settings/rebootFlag"), "1", d);
+                // Cancel first: a button pressed again during the reset must not reboot
+                RebootPromptPage* pg = new RebootPromptPage("Reboot Required", "Reboot FPPD?", parent, { "Cancel", "OK" });
+                pg->autoDelete();
+                SetCurrentPage(pg);
+                return;
+            }
         }
         SetCurrentPage(parent);
     }
