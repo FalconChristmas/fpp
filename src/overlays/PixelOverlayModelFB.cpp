@@ -52,9 +52,10 @@ void PixelOverlayModelFB::doOverlay(uint8_t* channels) {
     if (!hasChildren() && !dirtyBuffer)
         return;
 
+    // Before the copy: what changes during it goes out with the next frame.
+    dirtyBuffer = false;
     fb->FBCopyData(channelData);
     fb->FBStartDraw();
-    dirtyBuffer = false;
 }
 
 void PixelOverlayModelFB::setData(const uint8_t* data) {

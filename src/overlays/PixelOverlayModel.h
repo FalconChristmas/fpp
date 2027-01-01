@@ -169,6 +169,9 @@ public:
     static bool isPlainImageFileName(const std::string& f);
     virtual void setData(const uint8_t* data); // full pixel data, width*height*bytesPerPixel
     virtual void setData(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st = PixelOverlayState(PixelOverlayState::Enabled));
+    // The same for a rectangle that lies inside the model, without marking the
+    // model as changed: for a submodel, which has its parent drawn itself.
+    void drawRect(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st);
 
     // Blit externally supplied pixel data onto the model. src is srcW*srcH
     // pixels of srcBpp bytes each (1 = greyscale, 3 = RGB, 4 = RGBW); it is

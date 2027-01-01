@@ -42,6 +42,16 @@ public:
     // SendData(): drawsToFramebuffer(), saying once why not when it is not.
     bool readyForPassThrough();
 
+    // For PixelOverlayManager::doOverlays().
+    // The parent, or nullptr if this one can't be drawn into it.
+    PixelOverlayModel* drawsInto();
+    // A number that is higher the later it was drawn, among all submodels.
+    uint64_t lastDrawn() const { return drawn; }
+    // Draws this into its parent p, which is left to the caller to draw.  p is
+    // not made dirty, so if it is, that is a change of its own.  False if this
+    // was not drawn.
+    bool drawIntoParent(PixelOverlayModel* p, bool wasDirty, bool active);
+
 protected:
     // Grid submodels and groups SCATTER: a buffer cell lands on an arbitrary
     // parent/member channel rather than at a fixed offset from a start channel,
@@ -51,6 +61,7 @@ protected:
 
 private:
     bool foundParent();
+    void draw(PixelOverlayModel* p, const PixelOverlayState& st);
 
     // `parent` is what doOverlay() draws through; `parentRef` owns a share
     // of the same model, so setState() can call into it from any thread
@@ -71,6 +82,10 @@ private:
 
     int xOffset = 0;
     int yOffset = 0;
+
+    // Only for the thread that prepares and sends the frames.
+    uint64_t drawn = 0; // the value of `draws` at the last draw
+    static inline uint64_t draws = 0; // of all submodels
 
     // Grid-mode (xLights submodel) support.  When set, the submodel is a sparse
     // subset of its parent's nodes defined by a grid of parent node numbers.

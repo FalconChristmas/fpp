@@ -967,13 +967,15 @@ const PolarBufferMap* PixelOverlayModel::getPolarMap(PolarMode mode) {
 
 void PixelOverlayModel::doOverlay(uint8_t* channels) {
     int st = getState().getState();
+    // Before the copy: what changes during it goes out with the next frame.
+    // After the state was read: setState() may go on once this is clean.
+    dirtyBuffer = false;
     uint8_t* dst = &channels[startChannel];
     if (st == 0 && hasChildren()) {
         // this model is disable, but we have children that are
         // enabled.  Thus, we need to apply their blending
         // to the channel data.
         flushChildren(dst);
-        dirtyBuffer = false;
         return;
     }
     if (((st == 2) || (st == 3)) &&
@@ -1014,8 +1016,6 @@ void PixelOverlayModel::doOverlay(uint8_t* channels) {
         }
         break;
     }
-
-    dirtyBuffer = false;
 }
 
 void PixelOverlayModel::setData(const uint8_t* data) {
@@ -1044,7 +1044,11 @@ void PixelOverlayModel::setData(const uint8_t* data, int xOffset, int yOffset, i
         setData(data);
         return;
     }
+    drawRect(data, xOffset, yOffset, w, h, st);
+    dirtyBuffer = true;
+}
 
+void PixelOverlayModel::drawRect(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st) {
     int cst = st.getState();
     int rowWrap = (width - w) * bytesPerPixel;
     int s = 0;
@@ -1082,7 +1086,6 @@ void PixelOverlayModel::setData(const uint8_t* data, int xOffset, int yOffset, i
         }
         c += rowWrap;
     }
-    dirtyBuffer = true;
 }
 
 // Clip a srcW x srcH rect placed at (xOffset, yOffset) against a w x h model.
