@@ -384,7 +384,7 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
                 if (ChannelCountPerNode == undefined) {
                     ChannelCountPerNode = 3;
                 }
-                postr = "<tr id='row'" + i + " class='fppTableRow' tabindex='0'>" +
+                postr = "<tr id='row'" + i + " class='fppTableRow'" + (model.autoCreated ? "" : " tabindex='0'") + ">" +
                     "<td class='center' valign='middle'>";
 
                 var attr = " ";
