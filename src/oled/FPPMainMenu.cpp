@@ -195,7 +195,7 @@ public:
             if (items[x][0] == '*') {
                 std::string i = items[x].substr(2);
                 if (i == "Networking") {
-                    areas += "networking,";
+                    areas += "network,";
                 } else if (i == "Configuration") {
                     areas += "config,";
                 } else if (i == "Outputs") {
