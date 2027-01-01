@@ -1455,17 +1455,18 @@ int Playlist::IsPlaying(void) {
 }
 
 /*
- *
+ * The time of a playlist file that was saved after the copy loaded at
+ * fileTime, 0 if it was not.
  */
-int Playlist::FileHasBeenModified(void) {
-    if ((endsWith(m_filename, ".fseq")) ||
-        (IsExtensionAudio(GetFileExtension(m_filename))) ||
-        (IsExtensionVideo(GetFileExtension(m_filename)))) {
+static time_t EditedTime(const std::string& filename, time_t fileTime) {
+    if ((endsWith(filename, ".fseq")) ||
+        (IsExtensionAudio(GetFileExtension(filename))) ||
+        (IsExtensionVideo(GetFileExtension(filename)))) {
         return 0;
     }
 
     struct stat attr;
-    if (stat(m_filename.c_str(), &attr) != 0) {
+    if (stat(filename.c_str(), &attr) != 0) {
         // The file is momentarily unstat-able -- a non-atomic UI save (write a
         // temp then rename, or a slow write) makes it briefly absent.  attr is
         // uninitialized on failure, so comparing attr.st_mtime would read stack
@@ -1475,13 +1476,14 @@ int Playlist::FileHasBeenModified(void) {
         return 0;
     }
 
-    char timeBuf[32];
-    LogDebug(VB_PLAYLIST, "Playlist Last Modified: %s\n", ctime_r(&attr.st_mtime, timeBuf));
+    return (attr.st_mtime > fileTime) ? attr.st_mtime : 0;
+}
 
-    if (attr.st_mtime > m_fileTime)
-        return 1;
-
-    return 0;
+/*
+ *
+ */
+int Playlist::FileHasBeenModified(void) {
+    return EditedTime(m_filename, m_fileTime) ? 1 : 0;
 }
 
 // Process() used to re-enter itself on this thread: after switching to an
@@ -2566,6 +2568,9 @@ int Playlist::PlayImpl(const std::string& filename, const int position, const in
                 entry->Stop();
             }
 
+            // The position asked for is one of the file as it is now.
+            ReloadIfNeeded();
+
             m_sectionPosition = 0;
             // position is a row of the playlist file; the loaded copy counts
             // a sub-playlist row's entries separately.
@@ -3472,6 +3477,7 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
         result["current_playlist"]["index"] = "0";
         result["current_playlist"]["type"] = "";
         result["current_playlist"]["generated"] = false;
+        result["current_playlist"]["editedTime"] = 0;
 
         result["current_sequence"] = "";
         result["current_song"] = "";
@@ -3539,6 +3545,9 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
     result["current_playlist"]["playlist"] = plname;
     result["current_playlist"]["type"] = type;
     result["current_playlist"]["generated"] = m_generatedOnTheFly;
+    // Not 0: the file was saved since, and the index above and
+    // /fppd/playlist/config are still of the version before that.
+    result["current_playlist"]["editedTime"] = (Json::Int64)EditedTime(m_filename, m_fileTime);
 
     if (ple) {
         // Check if we're currently in a global pause - if so, show pause progress instead of item progress

@@ -1545,7 +1545,8 @@ function SystemGetAudio()
  *     "playlist": "Test1",
  *     "type": "pause",
  *     "index": "2",
- *     "generated": false
+ *     "generated": false,
+ *     "editedTime": 0
  *   },
  *   "volume": 70,
  *   "wifi": [],

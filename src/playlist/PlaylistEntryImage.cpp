@@ -26,6 +26,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <mutex>
 using namespace std::filesystem;
 
 #include <Magick++.h>
@@ -35,6 +37,23 @@ using namespace Magick;
 #include "overlays/PixelOverlayEffects.h" // ScaleOverlayImage - shared sizing
 
 void StartPrepLoopThread(PlaylistEntryImage* fb);
+
+// The image entries that hold each overlay model that was off before the first
+// of them turned it on.  The last one to go turns it off again.  An entry can't
+// know by itself: a new one (the playlist was reloaded, or another started) is
+// loaded before the old one is deleted, so it finds the model on, and the old
+// one then turned it off under it.
+struct TurnedOnModel {
+    std::vector<PlaylistEntryImage*> holders; // in the order they were loaded
+    // The entry whose image is on the model, nullptr once that entry is gone.
+    PlaylistEntryImage* drawnBy = nullptr;
+    // drawnBy is gone and its image is still on the model.
+    bool leftover = false;
+};
+// Entries are loaded, drawn and deleted on more than one thread; the lock
+// covers the change to the model too.
+static std::mutex s_turnedOnLock;
+static std::map<std::string, TurnedOnModel> s_turnedOn;
 
 /*
  *
@@ -78,13 +97,32 @@ PlaylistEntryImage::~PlaylistEntryImage() {
     // delete[] is a safe no-op on an entry that failed (or never ran) Init.
     delete[] m_buffer;
 
-    if (m_modelOrigState == PixelOverlayState::PixelState::Disabled) {
-        m_model = PixelOverlayManager::INSTANCE.getModelShared(m_modelName);
-
-        if (m_model) {
-            m_model->clear();
-            m_model->setState(PixelOverlayState(PixelOverlayState::PixelState::Disabled));
+    if (m_holdsModel) {
+        std::lock_guard<std::mutex> lock(s_turnedOnLock);
+        auto it = s_turnedOn.find(m_modelName);
+        TurnedOnModel& on = it->second;
+        // The oldest entry goes when its playlist ended, was reloaded or was
+        // replaced: whatever it or an entry before it drew goes too.  An
+        // inserted playlist's entries are newer than those of the playlist it
+        // interrupted, and its image stays until that one draws or ends.
+        const bool oldest = on.holders.front() == this;
+        std::erase(on.holders, this);
+        if (on.drawnBy == this) {
+            on.drawnBy = nullptr;
+            on.leftover = true;
         }
+        const bool last = on.holders.empty();
+        if (last || (oldest && on.leftover)) {
+            on.leftover = false;
+            m_model = PixelOverlayManager::INSTANCE.getModelShared(m_modelName);
+            if (m_model) {
+                m_model->clear();
+                if (last)
+                    m_model->setState(PixelOverlayState(PixelOverlayState::PixelState::Disabled));
+            }
+        }
+        if (last)
+            s_turnedOn.erase(it);
     }
 }
 
@@ -110,10 +148,17 @@ int PlaylistEntryImage::Init(Json::Value& config) {
     }
     m_width = m_model->getWidth();
     m_height = m_model->getHeight();
-    m_modelOrigState = m_model->getState().getState();
 
-    if (m_modelOrigState == PixelOverlayState::PixelState::Disabled)
-        m_model->setState(PixelOverlayState(PixelOverlayState::PixelState::Enabled));
+    {
+        std::lock_guard<std::mutex> lock(s_turnedOnLock);
+        bool off = m_model->getState().getState() == PixelOverlayState::PixelState::Disabled;
+        if (off || s_turnedOn.contains(m_modelName)) {
+            m_holdsModel = true;
+            s_turnedOn[m_modelName].holders.push_back(this);
+        }
+        if (off)
+            m_model->setState(PixelOverlayState(PixelOverlayState::PixelState::Enabled));
+    }
 
     if (!config.isMember("imagePath")) {
         LogErr(VB_PLAYLIST, "Missing imagePath\n");
@@ -412,8 +457,16 @@ void PlaylistEntryImage::Draw(void) {
             // own pixel size -- 4 bytes on an RGBW model, a third past the end
             // of this buffer -- and assumes the model is still the size it was
             // at Init().  blitData() converts to the model's format and clips.
-            m_model->blitData(m_buffer, m_width, m_height, 3, 0, 0,
-                              PixelOverlayState(PixelOverlayState::Enabled));
+            {
+                std::lock_guard<std::mutex> onLock(s_turnedOnLock);
+                m_model->blitData(m_buffer, m_width, m_height, 3, 0, 0,
+                                  PixelOverlayState(PixelOverlayState::Enabled));
+                if (m_holdsModel) {
+                    TurnedOnModel& on = s_turnedOn[m_modelName];
+                    on.drawnBy = this;
+                    on.leftover = false;
+                }
+            }
             // Reported as imageFilename in status; it was never set.
             m_curFileName = m_nextFileName;
         }

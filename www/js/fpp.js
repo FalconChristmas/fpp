@@ -10,6 +10,8 @@ gblCurrentPlaylistIndex = 0;
 gblCurrentPlaylistEntryType = '';
 gblCurrentPlaylistEntrySeq = '';
 gblCurrentPlaylistEntrySong = '';
+gblCurrentPlaylistEditedTime = 0;
+gblCurrentPlaylistRowsPlaying = false; // the rows are of the copy fppd plays
 gblCurrentLoadedPlaylist = '';
 gblCurrentLoadedPlaylistCount = 0;
 gblNavbarMenuVisible = 0;
@@ -7521,7 +7523,10 @@ function parseStatus (jsonStatus) {
 					"<strong>'" + EscapeHtml(jsonStatus.current_sequence) + "'</strong>";
 			}
 			var repeatMode = jsonStatus.repeat_mode;
+			// Set when the playlist was saved since fppd loaded it.
+			var editedTime = currentPlaylist.editedTime || 0;
 			if (
+				gblCurrentPlaylistEditedTime != editedTime ||
 				gblCurrentLoadedPlaylist != currentPlaylist.playlist ||
 				gblCurrentPlaylistIndex != currentPlaylist.index ||
 				gblCurrentPlaylistEntryType != currentPlaylist.type ||
@@ -7529,11 +7534,21 @@ function parseStatus (jsonStatus) {
 				gblCurrentPlaylistEntrySong != jsonStatus.current_song
 			) {
 				$('#playlistSelect').val(currentPlaylist.playlist);
-				PopulatePlaylistDetailsEntries(false, currentPlaylist.playlist);
+				PopulatePlaylistDetailsEntries(
+					false,
+					currentPlaylist.playlist,
+					editedTime != 0
+				);
 
+				gblCurrentPlaylistEditedTime = editedTime;
 				gblCurrentPlaylistEntryType = currentPlaylist.type;
 				gblCurrentPlaylistEntrySeq = jsonStatus.current_sequence;
 				gblCurrentPlaylistEntrySong = jsonStatus.current_song;
+			}
+			// Nothing is selected when the list of playlists came in after the
+			// rows, and Play then had nothing to start.
+			if (!$('#playlistSelect').val()) {
+				$('#playlistSelect').val(currentPlaylist.playlist);
 			}
 
 			SetButtonState('#btnPlay', 'enable');
@@ -7593,7 +7608,11 @@ function parseStatus (jsonStatus) {
 			// FIXME, somehow this doesn't refresh on the first page load, so refresh
 			// every time for now
 			if (1) {
-				UpdateCurrentEntryPlaying(currentPlaylist.index);
+				// The index counts fppd's copy.  While the rows are those of a newer
+				// file it can be another row, so none is marked.
+				UpdateCurrentEntryPlaying(
+					editedTime && !gblCurrentPlaylistRowsPlaying ? -1 : currentPlaylist.index
+				);
 				gblCurrentPlaylistIndex = currentPlaylist.index;
 			}
 
@@ -9298,7 +9317,11 @@ function PopulatePlaylistDetails (data, editMode, name = '', issues = {}) {
 	}
 }
 
-function PopulatePlaylistDetailsEntries (playselected, playList) {
+function PopulatePlaylistDetailsEntries (
+	playselected,
+	playList,
+	edited = false
+) {
 	var pl;
 	var fromMemory = '';
 	var url = '';
@@ -9312,7 +9335,11 @@ function PopulatePlaylistDetailsEntries (playselected, playList) {
 		url = 'api/playlist/' + encodeURIComponent(pl) + '?mergeSubs=1';
 	} else {
 		pl = playList;
-		url = 'api/fppd/playlist/config/'; // In Memory URL
+		// Play starts the selected row of the saved playlist, so that is the
+		// one to list when fppd plays an older copy.
+		url = edited ?
+				'api/playlist/' + encodeURIComponent(pl) + '?mergeSubs=1'
+			:	'api/fppd/playlist/config/'; // In Memory URL
 	}
 
 	PlayEntrySelected = 1;
@@ -9322,7 +9349,15 @@ function PopulatePlaylistDetailsEntries (playselected, playList) {
 		dataType: 'json',
 		success: function (data, reqStatus, xhr) {
 			PopulatePlaylistDetails(data, 0, pl);
+			gblCurrentPlaylistRowsPlaying = !playselected && !edited;
+			// The name in the file can be another one.  The status has pl, and
+			// lists the rows again for as long as this is not the same.
+			if (edited) gblCurrentLoadedPlaylist = pl;
 			VerbosePlaylistItemDetailsToggled();
+		},
+		error: function () {
+			// The saved file can't be read: fppd goes on with its copy.
+			if (edited) PopulatePlaylistDetailsEntries(false, playList);
 		}
 	});
 }
