@@ -297,8 +297,9 @@ Step 4: PipeWire applies volume scaling to combine-stream sink
   All audio passing through the combine-stream is attenuated
   → All downstream outputs (SB, AES67, ICUSBAUDIO7D) hear the change
 
-Note: GStreamer's volume element is NOT used for user volume (prevents double attenuation).
-      It IS used for per-track volumeAdjust (dB offset for individual media files).
+Note: GStreamer's volume element is NOT used for the master volume (prevents double attenuation).
+      It IS used for the stream slot's own volume, the file's Normalize gain and
+      Play Media's Volume Adjust (dB offset).
 ```
 
 ### Example 3: Track Change (Song Ends, Next Starts)
@@ -569,9 +570,9 @@ setVolume(43) in mediaoutput.cpp
   │     NO (ALSA fallback):
   │           amixer set -c N 'Speaker' -- 43%
   │
-  └── Per-track dB adjustment (volumeAdjust):
-        GStreamer volume element in pipeline
-        g_object_set(m_volume, "volume", pow(10.0, volAdj/2000.0))
+  └── Level of one stream (GStreamerOutput::UpdateLevel()):
+        GStreamer volume element in pipeline, up to 10.0 (+20 dB)
+        slot volume/100 * Normalize gain * pow(10.0, volumeAdjust/2000.0)
 ```
 
 ### Why wpctl Instead of pactl
@@ -590,7 +591,7 @@ FPP uses `PIPEWIRE_REMOTE=/run/pipewire-fpp/pipewire-0 wpctl set-volume @DEFAULT
 When PipeWire backend is active, `mediaOutput->SetVolume(vol)` is **skipped** to prevent:
 - PipeWire sink at 43% AND GStreamer volume element at 43% = effective 18.5% (0.43 × 0.43)
 
-The GStreamer `volume` element is only used for per-track `volumeAdjust` (dB offset configured per media file).
+With PipeWire the GStreamer `volume` element is only used for what belongs to one stream: its slot's volume, the file's Normalize gain and Play Media's `volumeAdjust` (dB offset).
 
 ---
 
