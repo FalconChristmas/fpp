@@ -4145,9 +4145,22 @@ i.text-warning {
 	.pageContent-tabs .nav-link {
 		padding: 0.4rem 0.8em;
 	}
+
+	/* Preview and Start Next go below a name that does not fit beside them. */
+	.schedulerStatusCol {
+		flex-wrap: wrap;
+		gap: 0.5em 2em;
+	}
+
+	.schedulerStatusCol .labelAction {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3em;
+		padding-left: 0;
+	}
 }
 
-@media (min-width: 481px) and (max-width: 768px) {
+@media (max-width: 768px) {
 	.statusDivTopRow {
 		margin-top: 0.1em;
 		margin-bottom: 0.5em;
@@ -4165,6 +4178,8 @@ i.text-warning {
 
 	.statusDivTopCol:last-child {
 		border-bottom: none;
+		width: 100%;
+		margin-left: 0;
 	}
 
 	.statusDivTopCol:before {
@@ -4340,35 +4355,6 @@ i.text-warning {
 		display: block;
 	}
 
-	.statusDivTop {
-		overflow-x: auto;
-	}
-
-	.statusDivTopRow {
-		width: 2000px;
-		flex-wrap: nowrap;
-		margin-bottom: 1.2em;
-	}
-
-	.statusDivTopWrap {
-		position: relative;
-	}
-
-	.statusDivTopWrap:after {
-		content: '';
-		position: absolute;
-		right: 0;
-		width: 45px;
-		bottom: 0;
-		top: 0;
-		pointer-events: none;
-		background: linear-gradient(
-			90deg,
-			rgba(23, 23, 32, 0) 0%,
-			rgba(23, 23, 32, 1) 100%
-		);
-	}
-
 	.statusTable.row > div {
 		width: auto;
 	}
@@ -4498,7 +4484,7 @@ i.text-warning {
 	}
 }
 
-@media (min-width: 481px) and (max-width: 768px) {
+@media (max-width: 768px) {
 	.statusDivTopCol {
 		width: calc(50% - 1.4em);
 	}
