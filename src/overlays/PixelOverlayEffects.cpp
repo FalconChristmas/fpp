@@ -1119,6 +1119,43 @@ public:
     bool stopped = false;
 };
 
+// Whether the effect disables its model when it ends.
+static bool disablesModelWhenDone(const RunningEffect* e) {
+    if (auto s = dynamic_cast<const StopRunningEffect*>(e)) {
+        return s->autoDisable;
+    } else if (auto i = dynamic_cast<const ImageMovementEffect*>(e)) {
+        return i->disableWhenDone; // the Text effect's scroll too
+    } else if (auto t = dynamic_cast<const TextColorAnimationEffect*>(e)) {
+        return t->disableWhenDone;
+    } else if (auto f = dynamic_cast<const ColorFadeEffect::CFRunningEffect*>(e)) {
+        return f->autoEnable;
+    } else if (auto b = dynamic_cast<const BarsEffect::BarsRunningEffect*>(e)) {
+        return b->autoEnable;
+    }
+    return WLEDEffect::disablesModelWhenDone(e);
+}
+
+// Auto Enable for a Text or Image effect about to take the model over: enables
+// a disabled model, and returns whether the effect has to disable it when it
+// ends.  That is so for a model it enabled, and for one the effect it replaces
+// would have disabled: a second message sent before the first was over found
+// the model enabled and left it that way, and an enabled model with nothing on
+// it keeps the show off its lights.
+//
+// The effect lock must be held until the running effect has been replaced, or
+// that one could end, and disable the model, in between.
+static bool autoEnableModel(PixelOverlayModel* m, const std::string& autoEnable) {
+    PixelOverlayState st(autoEnable);
+    if (st.getState() == PixelOverlayState::PixelState::Disabled) {
+        return false;
+    }
+    if (m->getState().getState() == PixelOverlayState::PixelState::Disabled) {
+        m->setState(st);
+        return true;
+    }
+    return disablesModelWhenDone(m->getRunningEffect());
+}
+
 class TextEffect : public PixelOverlayEffect {
 public:
     TextEffect() :
@@ -1281,13 +1318,6 @@ public:
                     const std::string& autoEnable,
                     int duration,
                     const TextColorSpec& colorSpec) {
-        bool disableWhenDone = false;
-        PixelOverlayState st(autoEnable);
-        if ((st.getState() != PixelOverlayState::PixelState::Disabled) && (m->getState().getState() == PixelOverlayState::PixelState::Disabled)) {
-            m->setState(st);
-            disableWhenDone = true;
-        }
-
         // Normalize a literal "\n" (backslash followed by 'n', as typed into a
         // single-line text field) into a real newline byte so it is treated the
         // same as an actual embedded newline for both sizing and rendering below.
@@ -1339,11 +1369,6 @@ public:
         Magick::Color fill = plainColor ? magickColor(r, g, b) : magickColor(255, 255, 255);
 
         if (position == "Centered" || position == "Center") {
-            // Before anything is drawn: a still frame is written straight to the
-            // model, so a repainting Text effect from an earlier run has to go
-            // first or it simply paints back over us.
-            retireRunningTextEffect(m);
-
             image->magick("RGB");
             // one shot, just draw the text and return
             image->fillColor(fill);
@@ -1353,42 +1378,41 @@ public:
             Magick::Blob blob;
             image->write(&blob);
 
-            if (plainColor) {
-                setModelDataFromRGB(m, (const uint8_t*)blob.data());
-                if (disableWhenDone) {
-                    int nd = 25;
-                    if (duration > 0) {
-                        nd = duration * 1000;
-                    }
-                    m->setRunningEffect(new StopRunningEffect(m, "Text", disableWhenDone), nd);
-                }
-                image.reset();
-                return;
-            }
-
             int w = m->getWidth();
             int h = m->getHeight();
             size_t pixels = (size_t)w * h;
             if (blob.length() < pixels * 3) {
                 // magick("RGB") + depth(8) should always give exactly this, but
-                // the mask pass reads every byte of it, so short-changing it
+                // everything below reads every byte of it, so short-changing it
                 // would be an out-of-bounds read rather than a stretched image.
                 LogErr(VB_CHANNELOUT, "Text Overlay Effect - rendered %zu bytes, expected %zu\n",
                        blob.length(), pixels * 3);
                 image.reset();
                 return;
             }
-            std::vector<uint8_t> mask(pixels);
-            rgbToCoverageMask((const uint8_t*)blob.data(), pixels, mask.data());
-            TextColor::Layout layout = buildTextLayout(mask.data(), w, h, *image, lines, colorSpec.mode);
+
+            std::vector<uint8_t> mask;
+            std::vector<uint8_t> rgb;
+            TextColor::Layout layout;
+            if (!plainColor) {
+                mask.resize(pixels);
+                rgbToCoverageMask((const uint8_t*)blob.data(), pixels, mask.data());
+                layout = buildTextLayout(mask.data(), w, h, *image, lines, colorSpec.mode);
+                rgb.resize(pixels * 3);
+                TextColor::Colorize(mask.data(), w, h, layout, colorSpec.mode, colorSpec.palette,
+                                    0.0, colorSpec.animated(), colorSpec.seed, rgb.data());
+            }
             image.reset();
 
-            std::vector<uint8_t> rgb(pixels * 3);
-            TextColor::Colorize(mask.data(), w, h, layout, colorSpec.mode, colorSpec.palette,
-                                0.0, colorSpec.animated(), colorSpec.seed, rgb.data());
+            // Only now that the message is ready, so that one that can't be
+            // rendered leaves the model alone, but before it is drawn: a still
+            // frame is written straight to the model, so a repainting Text
+            // effect from an earlier run has to go first or it simply paints
+            // back over us.
+            const bool disableWhenDone = takeOverForStillText(m, autoEnable, duration);
 
             if (!colorSpec.animated()) {
-                setModelDataFromRGB(m, rgb.data());
+                setModelDataFromRGB(m, plainColor ? (const uint8_t*)blob.data() : rgb.data());
                 if (disableWhenDone) {
                     int nd = 25;
                     if (duration > 0) {
@@ -1426,9 +1450,6 @@ public:
             if ((int64_t)maxWid * totalHi > MAX_TEXT_PIXELS) {
                 LogErr(VB_CHANNELOUT, "Text Overlay Effect - text renders %dx%d, over the %lld pixel limit; not drawing it\n",
                        maxWid, totalHi, (long long)MAX_TEXT_PIXELS);
-                if (disableWhenDone) {
-                    m->setState(PixelOverlayState(PixelOverlayState::PixelState::Disabled));
-                }
                 return;
             }
             Magick::Image image2(Magick::Geometry(maxWid, totalHi), Magick::Color("black"));
@@ -1479,8 +1500,11 @@ public:
             }
 
             std::unique_lock<std::recursive_mutex> lock(m->getRunningEffectMutex());
+            const bool disableWhenDone = autoEnableModel(m, autoEnable);
             TextMovementEffect* ef = dynamic_cast<TextMovementEffect*>(m->getRunningEffect());
-            if (ef == nullptr) {
+            if (ef == nullptr || ef->done) {
+                // One that is done has scrolled off and is only waiting to
+                // disable the model.
                 ef = new TextMovementEffect(m);
                 ef->x = (int)x;
                 ef->y = (int)y;
@@ -1511,27 +1535,35 @@ public:
     }
 
     /**
-     * Drop a Text effect that is still REPAINTING, leaving whatever it last
-     * drew on the model, so a still centred message is not immediately painted
-     * over by a scroll or an animated colour mode left over from an earlier
-     * run.
+     * Auto Enable for a still, centred message, and ends the effect it takes
+     * the model over from.  Returns whether the message has to disable the
+     * model when it is over.
      *
-     * A pending StopRunningEffect is deliberately left alone even though it is
-     * also named "Text": it is what returns an auto-enabled model to Disabled,
-     * and cancelling it would strand the model enabled.  Anything else on the
-     * model - an Image scroll, a WLED effect - is likewise left to finish on
-     * its own terms.
+     * A Text effect that is still REPAINTING (a scroll, an animated colour
+     * mode) always ends, or it would paint over the message.  It leaves
+     * whatever it last drew on the model.
+     *
+     * Anything else - an Image scroll, Bars, a WLED effect, or the pending
+     * StopRunningEffect of a message with a Duration - ends only if the message
+     * is to disable the model in its place.  A message without a Duration has
+     * no time of its own to do that after, so on an enabled model it leaves
+     * such an effect to go on, and to disable the model if it was going to.
+     * (An animated colour mode is an effect itself, so it still replaces it.)
      */
-    static void retireRunningTextEffect(PixelOverlayModel* m) {
-        // effectLock is recursive, and clearRunningEffect() takes it the same
-        // way setRunningEffect() does, so holding it across the check keeps the
-        // decision and the removal atomic.
+    static bool takeOverForStillText(PixelOverlayModel* m, const std::string& autoEnable, int duration) {
         std::unique_lock<std::recursive_mutex> lock(m->getRunningEffectMutex());
         RunningEffect* cur = m->getRunningEffect();
-        if (dynamic_cast<TextMovementEffect*>(cur) != nullptr ||
-            dynamic_cast<TextColorAnimationEffect*>(cur) != nullptr) {
+        const bool repainting = dynamic_cast<TextMovementEffect*>(cur) != nullptr ||
+                                dynamic_cast<TextColorAnimationEffect*>(cur) != nullptr;
+        if (!repainting && duration <= 0 &&
+            m->getState().getState() != PixelOverlayState::PixelState::Disabled) {
+            return false;
+        }
+        const bool disableWhenDone = autoEnableModel(m, autoEnable);
+        if (repainting || disableWhenDone) {
             m->clearRunningEffect();
         }
+        return disableWhenDone;
     }
 
     /** args[i] when it was supplied and is not blank, otherwise `dflt`. */
@@ -1724,13 +1756,6 @@ public:
             return false;
         }
 
-        bool disableWhenDone = false;
-        PixelOverlayState st(autoEnable);
-        if ((st.getState() != PixelOverlayState::PixelState::Disabled) && (m->getState().getState() == PixelOverlayState::PixelState::Disabled)) {
-            m->setState(st);
-            disableWhenDone = true;
-        }
-
         uint8_t* imageRGB = imageToRGBBuffer(image);
         if (!imageRGB) {
             LogErr(VB_CHANNELOUT, "Image Overlay Effect - could not read pixels from %s\n", fullPath.c_str());
@@ -1752,8 +1777,10 @@ public:
             // it up" we install nothing, so the eviction has to be explicit.
             // The scrolling path below needs no equivalent - setRunningEffect
             // deletes the previous effect for us.
+            bool disableWhenDone;
             {
                 std::unique_lock<std::recursive_mutex> lock(m->getRunningEffectMutex());
+                disableWhenDone = autoEnableModel(m, autoEnable);
                 if (m->getRunningEffect()) {
                     m->setRunningEffect(nullptr, 25); // one no-op tick, then dropped
                 }
@@ -1789,6 +1816,7 @@ public:
         }
 
         std::unique_lock<std::recursive_mutex> lock(m->getRunningEffectMutex());
+        const bool disableWhenDone = autoEnableModel(m, autoEnable);
         ImageMovementEffect* ef = new ImageMovementEffect(m);
         ef->x = (int)x;
         ef->y = (int)y;
