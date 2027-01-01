@@ -15822,13 +15822,13 @@ body.has-touch .fppTableContents .ui-dialog-buttonset button,
 
 .pageContent .btn-detract,
 .btn-detract {
-	color: #fff;
+	color: #171720;
 	background-color: #ffc107;
 	border-color: #ffc107;
 }
 .pageContent .btn-detract:hover,
 .btn-detract:hover {
-	color: #fff;
+	color: #171720;
 	background-color: rgb(255, 205.75, 58);
 	border-color: rgb(255, 205.75, 58);
 }
@@ -15836,10 +15836,10 @@ body.has-touch .fppTableContents .ui-dialog-buttonset button,
 .pageContent .btn-detract:focus,
 .btn-check:focus + .btn-detract,
 .btn-detract:focus {
-	color: #fff;
+	color: #171720;
 	background-color: rgb(255, 205.75, 58);
 	border-color: rgb(255, 205.75, 58);
-	box-shadow: 0 0 0 0.25rem rgba(255, 202.3, 44.2, 0.5);
+	box-shadow: 0 0 0 0.25rem rgba(220.2, 167.5, 10.75, 0.5);
 }
 .btn-check:checked + .pageContent .btn-detract,
 .btn-check:active + .pageContent .btn-detract,
@@ -15851,7 +15851,7 @@ body.has-touch .fppTableContents .ui-dialog-buttonset button,
 .btn-detract:active,
 .btn-detract.active,
 .show > .btn-detract.dropdown-toggle {
-	color: #fff;
+	color: #171720;
 	background-color: rgb(255, 205.75, 58);
 	border-color: rgb(255, 205.75, 58);
 }
@@ -15865,7 +15865,7 @@ body.has-touch .fppTableContents .ui-dialog-buttonset button,
 .btn-detract:active:focus,
 .btn-detract.active:focus,
 .show > .btn-detract.dropdown-toggle:focus {
-	box-shadow: 0 0 0 0.25rem rgba(255, 202.3, 44.2, 0.5);
+	box-shadow: 0 0 0 0.25rem rgba(220.2, 167.5, 10.75, 0.5);
 }
 .pageContent .btn-detract:disabled,
 .pageContent .btn-detract.disabled,
@@ -20508,8 +20508,12 @@ input[type='checkbox'][disabled='']:checked {
 	color: #fff;
 }
 .alert.detract {
-	color: #fff;
+	color: #171720;
 	background-color: #f2bc5f;
+}
+.alert.detract .btn-outline-light {
+	color: #171720;
+	border-color: #171720;
 }
 .alert-danger-outline {
 	color: #dc3545;
@@ -20571,7 +20575,7 @@ input[type='checkbox'][disabled='']:checked {
 .jGrowl-notification.ui-state-detract {
 	background-color: #ffc107;
 	border-color: #ffc107;
-	color: #fff;
+	color: #171720;
 }
 
 .jGrowl-closer {
