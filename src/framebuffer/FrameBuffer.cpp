@@ -29,6 +29,7 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 
 #include "Warnings.h"
 #include "common.h"
@@ -347,63 +348,89 @@ void FrameBuffer::DestroyFrameBuffer(void) {
     }
 }
 
+// One row of RGB source pixels to BGRX words, each repeated pixelSize times.
+// The unused 4th byte is written as 0.
+static void ExpandRowBGRX(uint8_t* __restrict dst, const uint8_t* __restrict src, int cols, int pixelSize) {
+    uint32_t* d = (uint32_t*)dst;
+    if (pixelSize == 1) {
+        for (int x = 0; x < cols; x++, src += 3) {
+            d[x] = src[2] | (src[1] << 8) | (src[0] << 16);
+        }
+        return;
+    }
+    for (int x = 0; x < cols; x++, src += 3) {
+        const uint32_t bgrx = src[2] | (src[1] << 8) | (src[0] << 16);
+        for (int sc = 0; sc < pixelSize; sc++) {
+            *d++ = bgrx;
+        }
+    }
+}
+
+// The same for any other pixel width, writing only the three colour bytes.
+// Pixel size 1 has its own loop, and larger sizes are called with a constant
+// bytesPerPixel for 24 bit.  Timed at 1080p on x86 with GCC 13.3 and 14.2 at
+// -O3, 24 bit is then faster than one byte-by-byte loop for all sizes was, at
+// pixel sizes 1, 2 and 4.  Not measured on ARM.
+static inline void ExpandRowBGR(uint8_t* __restrict d, const uint8_t* __restrict src, int cols, int pixelSize, int bytesPerPixel) {
+    if (pixelSize == 1) {
+        for (int x = 0; x < cols; x++, src += 3, d += bytesPerPixel) {
+            d[2] = src[0];
+            d[1] = src[1];
+            d[0] = src[2];
+        }
+        return;
+    }
+    for (int x = 0; x < cols; x++, src += 3) {
+        const uint8_t r = src[0];
+        const uint8_t g = src[1];
+        const uint8_t b = src[2];
+        for (int sc = 0; sc < pixelSize; sc++) {
+            d[2] = r;
+            d[1] = g;
+            d[0] = b;
+            d += bytesPerPixel;
+        }
+    }
+}
+
 /*
  *
  */
 void FrameBuffer::FBCopyData(const uint8_t* buffer, int draw) {
-    int drow = 0;
-    const uint8_t* sR = buffer + 0; // Input always RGB
-    const uint8_t* sG = buffer + 1;
-    const uint8_t* sB = buffer + 2;
-    uint8_t* ob = m_stagingBuffer;
-
     std::unique_lock<std::mutex> lock(draw ? m_bufferLock : m_stagingLock);
+    // Read under the lock: DrawLoop() swaps the staging and output buffers.
+    uint8_t* ob = m_stagingBuffer;
     if (draw) {
         ob = (m_pixelSize == 1) ? FB_CURRENT_PAGE_PTR : m_outputBuffer;
     }
-    uint8_t* dR;
-    uint8_t* dG;
-    uint8_t* dB;
-    int add = m_bpp / 8;
+    const int bytesPerPixel = m_bpp / 8;
 
     // Rows and columns past m_drawRows/m_drawCols do not fit the page (see
     // ClipToPage()); the source is still walked at its full m_pixelsWide.
-    int skip = (m_pixelsWide - m_drawCols) * 3;
+    const uint8_t* src = buffer; // Input always RGB
     for (int y = 0; y < m_drawRows; y++) {
         // Output is BGR(A)
-        dB = ob + (drow * m_pixelSize * m_rowStride);
-        dG = dB + 1;
-        dR = dB + 2;
+        uint8_t* row = ob + (y * m_pixelSize * m_rowStride);
 
-        for (int x = 0; x < m_drawCols; x++) {
-            for (int sc = 0; sc < m_pixelSize; sc++) {
-                *dR = *sR;
-                *dG = *sG;
-                *dB = *sB;
-
-                dR += add;
-                dG += add;
-                dB += add;
-            }
-
-            sR += 3;
-            sG += 3;
-            sB += 3;
+        if (bytesPerPixel == 4 && !draw) {
+            // The 4th byte of a staged pixel is always 0, so whole words can
+            // be written.  A direct draw keeps the 4th byte: at pixel size 1
+            // it goes to a page, where that byte may not be 0.
+            ExpandRowBGRX(row, src, m_drawCols, m_pixelSize);
+        } else if (bytesPerPixel == 3 && m_pixelSize > 1) {
+            ExpandRowBGR(row, src, m_drawCols, m_pixelSize, 3);
+        } else {
+            ExpandRowBGR(row, src, m_drawCols, m_pixelSize, bytesPerPixel);
         }
-        sR += skip;
-        sG += skip;
-        sB += skip;
+        src += m_pixelsWide * 3;
 
-        dB = ob + (drow * m_pixelSize * m_rowStride);
         for (int sc = 1; sc < m_pixelSize; sc++) {
-            memcpy(dB + (sc * m_rowStride), dB, m_rowStride);
+            memcpy(row + (sc * m_rowStride), row, m_rowStride);
         }
-
-        drow++;
     }
 
-    lock.unlock();
     if (!draw) {
+        // Still under m_stagingLock, see m_imageReady.
         m_imageReady = true;
     }
 }
@@ -456,21 +483,22 @@ void FrameBuffer::DrawLoop(void) {
         // Taken before drawing, not cleared after: an image that arrives while
         // a transition runs (they take most of a second) was marked done along
         // with the one being drawn, and never reached the screen.
-        if (m_imageReady.exchange(false)) {
-            lock.unlock();
+        if (m_imageReady) {
             {
+                // Swapped, not copied: FBCopyData() always writes the whole
+                // image, so the old one left in staging is never seen.
+                // m_bufferLock is held too, as a direct FBCopyData() draws
+                // into m_outputBuffer.  This is the only place that holds
+                // both; m_stagingLock is always the inner one.
                 std::lock_guard<std::mutex> staged(m_stagingLock);
-                memcpy(m_outputBuffer, m_stagingBuffer, m_pageSize);
+                m_imageReady = false;
+                std::swap(m_outputBuffer, m_stagingBuffer);
             }
+            lock.unlock();
+
+            // FBStartDraw() has already picked the type if it was IT_Random.
             // m_nextTransitionType = IT_WipeFromHCenter;
             switch (m_nextTransitionType) {
-            case IT_Random:
-                m_nextTransitionType = (ImageTransitionType)(rand_r(&m_typeSeed) % ((int)IT_MAX - 1) + 1);
-                m_imageReady = true;
-                lock.lock();
-                continue;
-                break;
-
             case IT_SlideUp:
                 FBDrawSlideUp();
                 break;

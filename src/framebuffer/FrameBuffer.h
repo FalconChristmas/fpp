@@ -160,10 +160,13 @@ protected:
     uint8_t* m_buffer = nullptr;
     uint8_t* m_outputBuffer = nullptr;
     // FBCopyData() writes the next image here, under m_stagingLock, and
-    // DrawLoop() copies it to m_outputBuffer before drawing: a transition
+    // DrawLoop() swaps it with m_outputBuffer before drawing: a transition
     // reads m_outputBuffer for most of a second, and the next image must not
     // be written into it meanwhile.  m_bufferLock can't guard that, since a
     // transition holds it throughout and the output thread can't wait.
+    // Swapped by the draw thread only, holding both locks.  Any other thread
+    // must hold m_stagingLock to use m_stagingBuffer, or m_bufferLock to use
+    // m_outputBuffer, and read the pointer after taking it.
     uint8_t* m_stagingBuffer = nullptr;
     std::mutex m_stagingLock;
     // m_pages must always be in [1, MAX_PAGES] and m_cPage/m_pPage must always
@@ -196,8 +199,11 @@ protected:
     unsigned int m_typeSeed;
 
     volatile bool m_runLoop = false;
-    // Set by FBCopyData() when a new image is in m_outputBuffer; taken by
+    // Set by FBCopyData() when a new image is in m_stagingBuffer; taken by
     // DrawLoop() before it draws, so one that arrives mid-draw is drawn next.
+    // Only changed under m_stagingLock, together with the buffer: set any
+    // later, DrawLoop() could take the image, then see the flag and swap the
+    // previous one back.
     std::atomic<bool> m_imageReady{ false };
     bool m_displayEnabledOnce = false;  // Track if EnableDisplay() has been called
 
