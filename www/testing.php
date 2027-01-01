@@ -195,15 +195,94 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 			UpdateTakeoverNotices();
 		}
 
-		// Re-read fppd's test state when switching between the top-level tabs.
+		// Not known: fppd did not answer, or was away since it did.  It is asked
+		// again once the status says it is running.
+		var testStateUnknown = true;
+		var testStateLoading = false;
+		// Whether the last status had a running test.
+		var testInStatus = false;
+		var testWasGone = false;
+		// The running test's settings could not be shown at load.  They still
+		// are, unless ChannelTabIsTheirs() by then.
+		var fillTestControls = false;
+		var channelTabUsed = false;
+		// Commands sent, and those not answered yet.  A state read around one
+		// may be older than it.
+		var testCommandsSent = 0;
+		var testCommandsOpen = 0;
+		$(document).on('ajaxSend ajaxComplete', function (event, xhr, options) {
+			if (options.url == 'api/command') {
+				if (event.type == 'ajaxSend') {
+					testCommandsSent++;
+					testCommandsOpen++;
+				} else {
+					testCommandsOpen--;
+				}
+			}
+		});
+
+		// Whether the Channel Testing tab shows what the user set there, or the
+		// running test may be one they started on this page.  What was running at
+		// load, or is read late, is then not filled in over it.
+		function ChannelTabIsTheirs() {
+			return channelTabUsed || testCommandsSent > 0;
+		}
+
+		// Re-read fppd's test state: when switching between the top-level tabs,
+		// and when it was not known.  This only shows it, nothing is sent.
 		function RefreshTestState() {
+			testStateUnknown = true;
+			if (testStateLoading || testCommandsOpen) {
+				return;
+			}
+			testStateLoading = true;
+			var sent = testCommandsSent;
 			$.ajax({
 				url: "api/testmode",
 				dataType: 'json',
 				success: function (data) {
-					ApplyTestOwnership(data.enabled ? true : false);
+					// null: fppd did not answer.  A tick made while a picked group
+					// is being read has sent nothing yet, and stays.
+					if (!data || sent != testCommandsSent || groupLoading) {
+						return;
+					}
+					testStateUnknown = false;
+					if (fillTestControls && !ChannelTabIsTheirs()) {
+						ShowTestState(data);
+						RestoreGroupSelection();
+					} else {
+						ApplyTestOwnership(data.enabled ? true : false);
+					}
+					fillTestControls = false;
+				},
+				complete: function () {
+					testStateLoading = false;
 				}
 			});
+		}
+
+		function FollowFppdState() {
+			if (!lastStatusJSON || !('fppd' in lastStatusJSON)) {
+				return;
+			}
+			if (lastStatusJSON.fppd != 'running') {
+				testStateUnknown = true;
+				return;
+			}
+			// The test is gone without a command from here: fppd may have
+			// restarted while this browser tab was hidden.  It can come back,
+			// too, from another browser.
+			var running = !!lastStatusJSON.testMode;
+			var gone = testInStatus && testOwner && !running;
+			var back = testWasGone && !testOwner && running && !testInStatus;
+			testInStatus = running;
+			testWasGone = gone || (testWasGone && !back);
+			if (testStateUnknown || gone || back) {
+				RefreshTestState();
+			}
+			if (modelGroupsMissed) {
+				LoadModelGroups();
+			}
 		}
 
 		function StopRunningTest() {
@@ -396,7 +475,9 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 
 		// The group list comes from fppd, which also answers for each group's
 		// channels, so the two always agree.
+		var modelGroupsMissed = false;
 		function LoadModelGroups() {
+			modelGroupsMissed = false;
 			$.ajax({
 				url: 'api/models?groups=true',
 				dataType: 'json'
@@ -412,6 +493,8 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 				}).sort(function (a, b) {
 					return a.Name.localeCompare(b.Name, undefined, { numeric: true, sensitivity: 'base' });
 				});
+			}).fail(function () {
+				modelGroupsMissed = true;
 			}).always(function () {
 				var $sel = $('#groupName').empty();
 				if (modelGroups.length == 0) {
@@ -424,6 +507,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 					$sel.append($('<option></option>').val(String(i)).text(modelGroups[i].Name));
 				}
 				$sel.prop('disabled', false);
+				$('#groupNone').addClass('d-none');
 				RestoreGroupSelection();
 			});
 		}
@@ -499,9 +583,9 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 		}
 
 		// After a reload, show the group again if the running test is still the
-		// one it started.
+		// one it started.  The list can come long after the page has opened.
 		function RestoreGroupSelection() {
-			if (!storedGroupKey || !runningChannelSet) {
+			if (!storedGroupKey || !runningChannelSet || ChannelTabIsTheirs()) {
 				return;
 			}
 			var idx = -1;
@@ -522,7 +606,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 				}
 			}).done(function () {
 				var set = g.Ranges.map(function (r) { return r[0] + '-' + r[1]; }).join(',');
-				if (set === runningChannelSet && token == groupPickToken && !activeGroup) {
+				if (set === runningChannelSet && token == groupPickToken && !activeGroup && !ChannelTabIsTheirs()) {
 					$('#groupName').val(String(idx));
 					ApplyGroup(g);
 					// Nothing is sent here; the MultiSync part of the note is
@@ -691,62 +775,72 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 		}
 
 		function GetTestMode() {
+			$('#tab-channels').one('input change click', function () {
+				channelTabUsed = true;
+			});
 			$.ajax({
 				url: "api/testmode",
 				async: false,
 				dataType: 'json',
 				success: function (data) {
-					if (data.enabled) {
-						ApplyTestOwnership(true);
-						runningChannelSet = data.channelSet || null;
-
-						if (data.hasOwnProperty('cycleMS')) {
-							$("#testModeCycleMSText").html(data.cycleMS);
-							$("#testModeCycleMS").val(data.cycleMS);
-						} else {
-							$("#testModeCycleMSText").html(1000);
-							$("#testModeCycleMS").val(1000);
-						}
-						if (data.mode == "SingleChase") {
-							$("input[name=testModeMode][value=SingleChase]").prop('checked', true);
-							$('#testModeChaseSize').val(data.chaseSize);
-							$('#testModeColorSText').html(data.chaseValue);
-							$("#testModeColorS").val(data.chaseValue);
-						}
-						else if (data.mode == "RGBChase") {
-							$("input[name=testModeMode][value=" + data.subMode + "]").prop('checked', true);
-							if (data.subMode == "RGBChase-RGBCustom")
-								$('#testModeRGBCustomPattern').val(data.colorPattern);
-						}
-						else if (data.mode == "RGBCycle") {
-							$("input[name=testModeMode][value=" + data.subMode + "]").prop('checked', true);
-							if (data.subMode == "RGBCycle-RGBCustom")
-								$('#testModeRGBCycleCustomPattern').val(data.colorPattern);
-						}
-						else if (data.mode == "RGBFill") {
-							$("input[name=testModeMode][value=RGBFill]").prop('checked', true);
-							$("#testModeColorRText").html(data.color1);
-							$("#testModeColorGText").html(data.color2);
-							$("#testModeColorBText").html(data.color3);
-							$("#testModeColorR").val(data.color1);
-							$("#testModeColorG").val(data.color2);
-							$("#testModeColorB").val(data.color3);
-							var rgb = {
-								r: data.color1,
-								g: data.color2,
-								b: data.color3
-							};
-							$('.color-box').colpickSetColor(rgb).css('background-color', $.colpick.rgbToHex(rgb));
-						}
+					// null: fppd did not answer
+					if (data) {
+						testStateUnknown = false;
+						ShowTestState(data);
 					}
-					else {
-						ApplyTestOwnership(false);
-					}
-				},
-				failure: function (data) {
-					ApplyTestOwnership(false);
 				}
 			});
+			fillTestControls = testStateUnknown;
+			OnSystemStatusChange(FollowFppdState);
+		}
+
+		function ShowTestState(data) {
+			if (data.enabled) {
+				ApplyTestOwnership(true);
+				runningChannelSet = data.channelSet || null;
+
+				if (data.hasOwnProperty('cycleMS')) {
+					$("#testModeCycleMSText").html(data.cycleMS);
+					$("#testModeCycleMS").val(data.cycleMS);
+				} else {
+					$("#testModeCycleMSText").html(1000);
+					$("#testModeCycleMS").val(1000);
+				}
+				if (data.mode == "SingleChase") {
+					$("input[name=testModeMode][value=SingleChase]").prop('checked', true);
+					$('#testModeChaseSize').val(data.chaseSize);
+					$('#testModeColorSText').html(data.chaseValue);
+					$("#testModeColorS").val(data.chaseValue);
+				}
+				else if (data.mode == "RGBChase") {
+					$("input[name=testModeMode][value=" + data.subMode + "]").prop('checked', true);
+					if (data.subMode == "RGBChase-RGBCustom")
+						$('#testModeRGBCustomPattern').val(data.colorPattern);
+				}
+				else if (data.mode == "RGBCycle") {
+					$("input[name=testModeMode][value=" + data.subMode + "]").prop('checked', true);
+					if (data.subMode == "RGBCycle-RGBCustom")
+						$('#testModeRGBCycleCustomPattern').val(data.colorPattern);
+				}
+				else if (data.mode == "RGBFill") {
+					$("input[name=testModeMode][value=RGBFill]").prop('checked', true);
+					$("#testModeColorRText").html(data.color1);
+					$("#testModeColorGText").html(data.color2);
+					$("#testModeColorBText").html(data.color3);
+					$("#testModeColorR").val(data.color1);
+					$("#testModeColorG").val(data.color2);
+					$("#testModeColorB").val(data.color3);
+					var rgb = {
+						r: data.color1,
+						g: data.color2,
+						b: data.color3
+					};
+					$('.color-box').colpickSetColor(rgb).css('background-color', $.colpick.rgbToHex(rgb));
+				}
+			}
+			else {
+				ApplyTestOwnership(false);
+			}
 		}
 
 		function SetTestMode() {
