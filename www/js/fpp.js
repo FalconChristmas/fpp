@@ -2044,6 +2044,13 @@ function AddTableRowFromTemplate (table) {
 	return $('#' + table + ' > tr').last();
 }
 
+// After an Add button: the new row is the last one, which a long list has far
+// below the window. Shows it, with the focus in its first field.
+function ShowAddedTableRow (row) {
+	row.find('input, select').filter(':visible').first().trigger('focus');
+	row[0].scrollIntoView({ block: 'center' });
+}
+
 function HandleTableRowMouseClick (event, row) {
 	if (
 		event.target.nodeName == 'INPUT' ||
