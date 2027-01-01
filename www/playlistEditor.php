@@ -244,7 +244,7 @@ if (!isset($simplifiedPlaylist)) {
     </div>
 
     <div id="playlistEntryProperties" class="hidden">
-        <table border='0'>
+        <table border='0' class='dialogFormTable'>
             <colgroup>
                 <col class='colPlaylistEditorLabel'>
                 </col>

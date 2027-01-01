@@ -3274,11 +3274,13 @@ function GetPlaylistRowHTML (ID, entry, editMode, entryIssues = []) {
 	HTML += '</div></td>';
 	if (editMode) {
 		HTML += '<td class="playlistRowEditActionCell">';
+		// One below the other, not on top of each other, where the cell is narrow.
+		HTML += '<div class="d-flex flex-wrap justify-content-end column-gap-2 row-gap-3">';
 		HTML +=
 			'<button class="circularButton circularEditButton playlistRowEditButton">Edit</button>';
 		HTML +=
-			'<button class="circularButton circularDeleteButton playlistRowDeleteButton ml-2">Delete</button>';
-		HTML += '</td>';
+			'<button class="circularButton circularDeleteButton playlistRowDeleteButton">Delete</button>';
+		HTML += '</div></td>';
 	}
 	HTML += '</tr>';
 

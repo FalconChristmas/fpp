@@ -878,7 +878,11 @@
 
         <div id='bulkAddTemplate' style='display:none;'>
             <span id='bulkAddTypeTemplate' style='display:none;'></span>
-            <table border=0 cellpadding=2 cellspacing=0>
+            <table class='dialogFormTable' border=0 cellpadding=2 cellspacing=0>
+                <colgroup>
+                    <col class='colPlaylistEditorLabel'>
+                    <col>
+                </colgroup>
                 <tr>
                     <td><b>Playlist:</b></td>
                     <td><select id='bulkAddPlaylistTemplate'></select></td>

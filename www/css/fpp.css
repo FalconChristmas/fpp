@@ -1650,6 +1650,7 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 
 .psiDataSimple {
 	flex: 1;
+	overflow-wrap: anywhere;
 	padding: 0px;
 	vertical-align: top;
 	width: 80%;
@@ -1696,8 +1697,10 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 	white-space: nowrap;
 }
 
+/* Beside its label when it fits there, below it when it does not. */
 .psiDetailsData {
-	flex: 1;
+	flex: 1 1 auto;
+	overflow-wrap: anywhere;
 	padding: 0px;
 	vertical-align: top;
 }
@@ -1705,6 +1708,22 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 .psiDetailsLF {
 	flex-basis: 100%;
 	height: 0px;
+}
+
+/* One below the other: side by side, the name has no room left. */
+@media (max-width: 768px) {
+	.psi {
+		display: block;
+	}
+
+	.psiData,
+	.psiDataSimple {
+		width: auto;
+	}
+
+	.psiDetailsHeader {
+		white-space: normal;
+	}
 }
 
 .colPlaylistNumber {
@@ -2210,6 +2229,37 @@ table.fppStickyTheadTable thead.Zebra_Pin td {
 	border-bottom: 1px solid var(--fpp-border) !important;
 	font-weight: 600 !important;
 	background: none !important;
+}
+
+/* A label and a field per row in a dialog. The table keeps to the width of
+   the dialog, whatever the longest name in its lists is. */
+.dialogFormTable {
+	width: 100%;
+	table-layout: fixed;
+}
+
+.dialogFormTable > tbody > tr > td:first-child {
+	width: 15rem;
+	padding-right: 0.5em;
+	overflow-wrap: anywhere;
+}
+
+.dialogFormTable .colPlaylistEditorLabel {
+	width: 13rem;
+}
+
+.dialogFormTable select,
+.dialogFormTable input {
+	max-width: 100%;
+}
+
+@media (max-width: 575px) {
+	/* Room for "Command:" and "Enable/Disable:" */
+	.dialogFormTable > tbody > tr > td:first-child,
+	.dialogFormTable .colPlaylistEditorLabel,
+	.ptTmplAdvancedTable > tbody > tr > td:first-child {
+		width: 40%;
+	}
 }
 
 /* ================== */
@@ -3623,7 +3673,7 @@ i.text-warning {
    width. */
 #playlistEntryProperties select,
 #playlistEntryProperties input[type='text'] {
-	max-width: 32rem;
+	max-width: min(32rem, 100%);
 }
 
 .fppSystemsUiSettings {
@@ -4269,8 +4319,8 @@ i.text-warning {
 		padding-right: 10px;
 	}
 
-	.psi {
-		display: block;
+	.playlistEditorHeader {
+		flex-wrap: wrap;
 	}
 
 	.playlistRow td:first-child {

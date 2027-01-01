@@ -651,13 +651,13 @@
                             display: block;
                             margin-top: 4px;
                         }
-                        /* Matches #tblCommandEditor's own label-column rule
-                           (commandEditor.php) so the Result Variable/Filter
+                        /* Matches the label column of .dialogFormTable
+                           (fpp.css) so the Result Variable/Filter
                            section lines up the same way as the command
                            fields above it in the same popup. */
                         .ptTmplAdvancedTable td:first-child {
                             padding-right: 8px;
-                            width: 25%;
+                            width: 15rem;
                         }
                         /* A plain 2px red border (fpp.js's own
                            validateNumber()/IP-field convention) reads as just
