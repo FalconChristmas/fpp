@@ -723,7 +723,7 @@ error_reporting(E_ALL);
         }
 
         function HolidaySelect(userKey, classToAdd) {
-            var result = "<select class='holidays " + classToAdd + "' onChange='HolidaySelected(this);' style='display: none;'>";
+            var result = "<select class='holidays " + classToAdd + "' aria-label='Holiday' onChange='HolidaySelected(this);' style='display: none;'>";
             result += "<option value='SpecifyDate'>Specify Date</option>";
 
             var allHolidays = GetAllHolidays();
@@ -1231,7 +1231,7 @@ error_reporting(E_ALL);
                                 <div class='smallonly'>
                                     <div class="dropdown">
                                         <button class="btn btn-outline-primary" type="button"
-                                            id="schedulerMobileActions" data-bs-toggle="dropdown" aria-haspopup="true"
+                                            id="schedulerMobileActions" aria-label="More actions" data-bs-toggle="dropdown" aria-haspopup="true"
                                             aria-expanded="false">
                                             <i class="fas fa-ellipsis-h"></i>
                                         </button>
@@ -1318,21 +1318,21 @@ error_reporting(E_ALL);
                                             <i class="rowGripIcon fpp-icon-grip"></i>
                                         </div>
                                     </td>
-                                    <td class='center'><input class='schEnable' type='checkbox'
+                                    <td class='center'><input class='schEnable' aria-label='Active' type='checkbox'
                                             onChange='ValidateScheduleRow($(this).closest("tr"));' /></td>
-                                    <td><input class='date schStartDate' type='text' size='9'
+                                    <td><input class='date schStartDate' aria-label='Start Date' type='text' size='9'
                                             onChange='DateChanged(this);' />
                                         <span class='offset dateOffset startDateOffset'><br><input
-                                                class='schStartDateOffset' type='number' size='4' value='0'
+                                                class='schStartDateOffset' aria-label='Start Date Offset (days)' type='number' size='4' value='0'
                                                 min='-366' max='366'>days</span>
                                     </td>
-                                    <td><input class='date schEndDate' type='text' size='9'
+                                    <td><input class='date schEndDate' aria-label='End Date' type='text' size='9'
                                             onChange='DateChanged(this);' />
                                         <span class='offset dateOffset endDateOffset'><br><input
-                                                class='schEndDateOffset' type='number' size='4' value='0'
+                                                class='schEndDateOffset' aria-label='End Date Offset (days)' type='number' size='4' value='0'
                                                 min='-366' max='366'>days</span>
                                     </td>
-                                    <td><select class='schDay' onChange='ScheduleDaysSelectChanged(this);'>
+                                    <td><select class='schDay' aria-label='Day(s)' onChange='ScheduleDaysSelectChanged(this);'>
                                             <option value='7'>Everyday</option>
                                             <option value='0'>Sunday</option>
                                             <option value='1'>Monday</option>
@@ -1364,47 +1364,47 @@ error_reporting(E_ALL);
                                                     <th>S</th>
                                                 </tr>
                                                 <tr>
-                                                    <td><input class='maskSunday' type='checkbox' /></td>
-                                                    <td><input class='maskMonday' type='checkbox' /></td>
-                                                    <td><input class='maskTuesday' type='checkbox' /></td>
-                                                    <td><input class='maskWednesday' type='checkbox' /></td>
-                                                    <td><input class='maskThursday' type='checkbox' /></td>
-                                                    <td><input class='maskFriday' type='checkbox' /></td>
-                                                    <td><input class='maskSaturday' type='checkbox' /></td>
+                                                    <td><input class='maskSunday' aria-label='Sunday' type='checkbox' /></td>
+                                                    <td><input class='maskMonday' aria-label='Monday' type='checkbox' /></td>
+                                                    <td><input class='maskTuesday' aria-label='Tuesday' type='checkbox' /></td>
+                                                    <td><input class='maskWednesday' aria-label='Wednesday' type='checkbox' /></td>
+                                                    <td><input class='maskThursday' aria-label='Thursday' type='checkbox' /></td>
+                                                    <td><input class='maskFriday' aria-label='Friday' type='checkbox' /></td>
+                                                    <td><input class='maskSaturday' aria-label='Saturday' type='checkbox' /></td>
                                                 </tr>
                                             </table>
                                         </span>
                                     </td>
-                                    <td><input class='time schStartTime' type='text' size='6'
+                                    <td><input class='time schStartTime' aria-label='Start Time' type='text' size='6'
                                             onChange='TimeChanged(this);' />
-                                        <span class='offset startOffset'><br><input class='schStartTimeOffset' onChange='ValidateScheduleRow($(this).closest("tr"));'
+                                        <span class='offset startOffset'><br><input class='schStartTimeOffset' aria-label='Start Time Offset (minutes)' onChange='ValidateScheduleRow($(this).closest("tr"));'
                                                 type='number' size='4' value='0' min='-120' max='120'>min</span>
                                     </td>
-                                    <td><select class='schType' onChange='ScheduleEntryTypeChanged(this);'>
+                                    <td><select class='schType' aria-label='Schedule Type' onChange='ScheduleEntryTypeChanged(this);'>
                                             <option value='playlist'>Playlist</option>
                                             <option value='sequence'>Sequence</option>
                                             <option value='command'>Command</option>
                                         </select>
                                     </td>
                                     <td class='schOptionsPlaylist'>
-                                        <select class='schPlaylist' title=''
+                                        <select class='schPlaylist' aria-label='Playlist' title=''
                                             onChange='ValidateScheduleRow($(this).parent().parent());'>
                                         </select>
                                     </td>
                                     <td class='schOptionsSequence'>
-                                        <select class='schSequence' title=''
+                                        <select class='schSequence' aria-label='Sequence' title=''
                                             onChange='ValidateScheduleRow($(this).parent().parent());'>
                                         </select>
                                     </td>
                                     <td class='schOptionsPlaylist schOptionsSequence' class=''>
-                                        <select class='schStopType'>
+                                        <select class='schStopType' aria-label='Stop Type'>
                                             <option value='0'>Graceful</option>
                                             <option value='2'>Graceful Loop</option>
                                             <option value='1'>Hard Stop</option>
                                         </select>
                                     </td>
                                     <td class='schOptionsCommand' colspan='2'>
-                                        <select class='cmdTmplCommand'
+                                        <select class='cmdTmplCommand' aria-label='FPP Command'
                                             onChange='EditCommandTemplate($(this).parent().parent()); ValidateScheduleRow($(this).parent().parent());'></select>
                                         <img class='cmdTmplTooltipIcon' title='' data-bs-html='true'
                                             data-bs-toggle='tooltip' src='images/redesign/help-icon.svg' width=22
@@ -1422,13 +1422,13 @@ error_reporting(E_ALL);
                                         <span class='cmdTmplJSON' style='display: none;'></span>
                                     </td>
                                     <td>
-                                        <input class='time schEndTime' type='text' size='6'
+                                        <input class='time schEndTime' aria-label='End Time' type='text' size='6'
                                             onChange='TimeChanged(this);' />
-                                        <span class='offset endOffset'><br>+<input class='schEndTimeOffset' onChange='ValidateScheduleRow($(this).closest("tr"));'
+                                        <span class='offset endOffset'><br>+<input class='schEndTimeOffset' aria-label='End Time Offset (minutes)' onChange='ValidateScheduleRow($(this).closest("tr"));'
                                                 type='number' size='4' value='0' min='-120' max='120'>min</span>
                                     </td>
                                     <td class=''>
-                                        <select class='schRepeat' onChange='ScheduleEntryRepeatChanged(this);'>
+                                        <select class='schRepeat' aria-label='Repeat' onChange='ScheduleEntryRepeatChanged(this);'>
                                             <option value='0'>None</option>
                                             <option value='1' class='immediate'>Immediate</option>
                                             <option value='500'>5 Min.</option>

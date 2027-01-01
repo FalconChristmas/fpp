@@ -1021,7 +1021,7 @@
                     <div class="playlistEditorContainer">
                         <div class="playlistEditorHeader">
                             <div>
-                                <button class="playlistEditorBackButton has-shadow">
+                                <button class="playlistEditorBackButton has-shadow" aria-label="Back to the list of playlists">
                                     <i class="fas fa-chevron-left"></i><i class="fas fa-grip-horizontal"></i>
                                 </button>
                             </div>
@@ -1035,10 +1035,11 @@
                                 </div>
                             </div>
                             <div class="form-actions playlistEditorHeaderActions">
-                                <button class="buttons editPlaylistBtn">
+                                <button class="buttons editPlaylistBtn" aria-label="Edit Playlist Details">
                                     <i class="fas fa-cog"></i>
                                 </button>
-                                <button class="buttons playlistSelectModeBtn" onclick="TogglePlaylistSelectMode()">
+                                <button class="buttons playlistSelectModeBtn" aria-label="Select Mode"
+                                    onclick="TogglePlaylistSelectMode()">
                                     <i class="fas fa-check-square"></i>
                                 </button>
                                 <div class="dropdown playlistSelectActionsDropdown" style="display: none;">

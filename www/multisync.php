@@ -2304,7 +2304,7 @@
                         // so a baked-in attribute would resurrect a box the user
                         // just cleared.  applyUnicastCheckboxes() sets the state
                         // from unicastRemotes after each render instead.
-                        star = " <input type='checkbox' class='syncCheckbox' name='" + data[i].address + "'";
+                        star = " <input type='checkbox' class='syncCheckbox' aria-label='Send MultiSync to " + msEscape(hostname) + "' name='" + data[i].address + "'";
                         if (typeof remotes[data[i].address] !== 'undefined') {
                             // Mark as "still discoverable" so it is not folded
                             // into MultiSyncExtraRemotes as an unreachable entry.
@@ -2413,7 +2413,7 @@
 
                 var selectboxHtml = '';
                 if (isFPP(data[i].typeId) && majorVersion >= 4) {
-                    selectboxHtml = "<input type='checkbox' class='remoteCheckbox largeCheckbox multisyncRowCheckbox' name='" + data[i].address + "'>";
+                    selectboxHtml = "<input type='checkbox' class='remoteCheckbox largeCheckbox multisyncRowCheckbox' aria-label='Select " + msEscape(hostname) + "' name='" + data[i].address + "'>";
                 }
 
                 var typeIdHex = '0x' + parseInt(data[i].typeId).toString(16);
@@ -2596,6 +2596,14 @@
 
             // Detach child rows before BT init — they aren't BT data rows.
             var $detachedChildren = $('#fppSystems > tr.child-row').detach();
+
+            // The filters have no label of their own: use their column's heading.
+            $tbl.on('created-controls.bs.table', function () {
+                $tbl.find('thead .filter-control').each(function () {
+                    var heading = $(this).closest('th').find('.th-inner').text().trim();
+                    $(this).find('input, select').attr('aria-label', 'Filter by ' + heading);
+                });
+            });
 
             $tbl.bootstrapTable({
                 idField: '_id',
@@ -4572,7 +4580,7 @@
                                         <th data-field="utilization" data-sortable="false">Utilization</th>
                                         <th data-field="selectbox" data-sortable="false" data-filter-control="false"
                                             data-switchable="false">
-                                            <input id='selectAllCheckbox' type='checkbox'
+                                            <input id='selectAllCheckbox' type='checkbox' aria-label='Select all systems'
                                                 class='largeCheckbox multisyncRowCheckbox'
                                                 onChange='selectAllChanged();' />
                                         </th>
@@ -4609,7 +4617,7 @@
                         <div class="col-md-auto">
                             <div class="form-actions multisyncBulkActions  ">
                                 <b>Action for selected systems:</b>
-                                <select id='multiAction' onChange='multiActionChanged();'>
+                                <select id='multiAction' aria-label='Action for selected systems' onChange='multiActionChanged();'>
                                     <option value='noop'>-- Select an Action --</option>
                                     <option value='upgradeFPP'>Upgrade FPP</option>
                                     <option value='upgradeOS'>Upgrade OS</option>
@@ -4651,7 +4659,7 @@
                                     }
                                     ?>
                                         Remote:
-                                        <select id="branchRemoteSelect" onChange="reloadBranchSelect();">
+                                        <select id="branchRemoteSelect" aria-label="Remote" onChange="reloadBranchSelect();">
                                             <option value="origin" <?= $defaultRemote === 'origin' ? ' selected' : '' ?>>FPP
                                                 Releases (origin)</option>
                                             <option value="newfeatures" <?= $defaultRemote === 'newfeatures' ? ' selected' : '' ?>>
@@ -4660,7 +4668,7 @@
                                         &nbsp;
                                 <? } ?>
                                 Change to branch:
-                                <select id="branchSelect">
+                                <select id="branchSelect" aria-label="Branch">
                                 </select>
                             </h2>
                         </div>
@@ -4686,7 +4694,7 @@
                             </div>
                             <div id='osUpgradeActionDiv'>
                                 <b>Select File:</b>
-                                <select class='OSSelect' id='OSSelect'>
+                                <select class='OSSelect' id='OSSelect' aria-label='OS file'>
                                     <option value=''>-- Choose an OS Version --</option>
                                 </select>
                             </div>

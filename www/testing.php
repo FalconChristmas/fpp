@@ -1324,11 +1324,11 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 						'<div class="dmxSliderWrapper">' +
 						'<input type="range" min="0" max="255" step="1" ' +
 						'value="' + dmxValues[i] + '" ' +
-						'class="dmxSlider" data-idx="' + i + '">' +
+						'class="dmxSlider" aria-label="Channel ' + ch + '" data-idx="' + i + '">' +
 						'</div>' +
 						'<div><input type="number" min="0" max="255" step="1" ' +
 						'value="' + dmxValues[i] + '" ' +
-						'class="form-control form-control-sm dmxValueInput" data-idx="' + i + '"></div>' +
+						'class="form-control form-control-sm dmxValueInput" aria-label="Channel ' + ch + '" data-idx="' + i + '"></div>' +
 						'</div>';
 				}
 				paneHtml += '</div></div>';
@@ -1899,9 +1899,9 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 										<div class="col-md-6">
 											<label for="testModeEnabled" class="mb-0 d-block">
 												<div><b>Enable Test Mode:</b>&nbsp;<input type='checkbox' class="ms-1"
-														id='testModeEnabled' onClick='SetTestMode();'></div>
+														id='testModeEnabled' aria-label='Enable Test Mode' onClick='SetTestMode();'></div>
 												<div><b>Multisync:</b>&nbsp;<input type='checkbox' class="ms-1"
-														id='multisyncEnabled' onClick='SetTestMode();'></div>
+														id='multisyncEnabled' aria-label='Multisync' onClick='SetTestMode();'></div>
 											</label>
 										</div>
 										<div class="col-md-6">
@@ -1910,6 +1910,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 											</div>
 											<div>
 												<input id="testModeCycleMS" type="range" min="100" max="5000"
+													aria-label="Update Interval (ms)"
 													value="1000" step="100" />
 											</div>
 										</div>
@@ -2216,7 +2217,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 																	value='FF000000FF000000FF' onChange='SetTestMode();'
 																	onkeypress='this.onchange();'
 																	onpaste='this.onchange();'
-																	oninput='this.onchange();'>
+																	oninput='this.onchange();' aria-label='Custom Pattern'>
 																<small class="form-text text-muted">(6 hex digits per
 																	RGB
 																	pixel, 8 per RGBW pixel)</small>
@@ -2329,7 +2330,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 																	value='FF000000FF000000FF' onChange='SetTestMode();'
 																	onkeypress='this.onchange();'
 																	onpaste='this.onchange();'
-																	oninput='this.onchange();'>
+																	oninput='this.onchange();' aria-label='Custom Pattern'>
 																<small class="form-text text-muted">(6 hex digits per
 																	RGB
 																	pixel, 8 per RGBW pixel) </small>
@@ -2371,18 +2372,22 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 
 														<div class="col-sm-3 testModeColorRange"><span>R: </span><input
 																id="testModeColorR" type="range" min="0" max="255"
+																aria-label="Red"
 																value="255" step="1" /> <span
 																id='testModeColorRText'>255</span><span></span></div>
 														<div class="col-sm-3 testModeColorRange"><span>G: </span><input
 																id="testModeColorG" type="range" min="0" max="255"
+																aria-label="Green"
 																value="0" step="1" /> </span> <span
 																id='testModeColorGText'>0</span><span></span></div>
 														<div class="col-sm-3 testModeColorRange"><span>B: </span><input
 																id="testModeColorB" type="range" min="0" max="255"
+																aria-label="Blue"
 																value="255" step="1" /> <span
 																id='testModeColorBText'>255</span><span></span></div>
 														<div class="col-sm-3 testModeColorRange"><span>W: </span><input
 																id="testModeColorW" type="range" min="0" max="255"
+																aria-label="White"
 																value="0" step="1" /> <span
 																id='testModeColorWText'>0</span><span></span></div>
 
@@ -2401,6 +2406,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 													<span><b>&nbsp;Channel Data Value: </b></span>
 
 													<div><input id="testModeColorS" type="range" min="0" max="255"
+															aria-label="Channel Data Value"
 															value="255" step="1" /> </div>
 
 													<div><span id='testModeColorSText'>255</span></div>
@@ -2420,7 +2426,7 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 																<div class="form-col ms-2 pt-1">
 
 																	Chase Size:
-																	<select id='testModeChaseSize'
+																	<select id='testModeChaseSize' aria-label='Chase Size'
 																		onChange='SetTestMode();'>
 																		<option value='2'>2</option>
 																		<option value='3'>3</option>
@@ -2467,9 +2473,9 @@ if (file_exists($mediaDirectory . "/fpp-info.json")) {
 										<div class="backdrop-dark">
 											<label for="dmxTestEnabled" class="mb-0 d-block">
 												<div><b>Enable Test Mode:</b>&nbsp;<input type='checkbox' class="ms-1"
-														id='dmxTestEnabled' onClick='SetDMXTestMode();'></div>
+														id='dmxTestEnabled' aria-label='Enable Test Mode' onClick='SetDMXTestMode();'></div>
 												<div><b>Multisync:</b>&nbsp;<input type='checkbox' class="ms-1"
-														id='dmxMultisyncEnabled' onClick='SetDMXTestMode();'></div>
+														id='dmxMultisyncEnabled' aria-label='Multisync' onClick='SetDMXTestMode();'></div>
 											</label>
 										</div>
 										<div class="backdrop-dark mt-3">
