@@ -1,5 +1,5 @@
 <h3>System Health and Status</h3>
-<p>This page gives a live dashboard of how the FPP is running. Data is gathered from the system itself (<code>api/system/status</code>, <code>system-stats.php?cpu=1</code>, <code>findmnt</code> and <code>/proc/cpuinfo</code>) and refreshed automatically: health checks run on demand, gauges and disk/player stats poll every 5 seconds, and uptime ticks every second. Sections below mirror the cards you see top-to-bottom.</p>
+<p>This page gives a live dashboard of how the FPP is running. Data is gathered from the system itself (<code>api/system/status</code>, <code>system-stats.php?cpu=1</code>, <code>findmnt</code> and <code>/proc/cpuinfo</code>) and refreshed automatically: health checks run on demand, the CPU gauge and load bars refresh every 5 seconds, temperature, fans and uptime follow the live player status, and the player counts refresh once a minute. Memory and disk usage are measured when the page loads, so reload the page to update them. The CPU gauge, load bars and player counts do not refresh while the browser tab is hidden; they catch up when you return to it. After more than about 20 seconds away, or when the player has rebooted, the CPU gauge starts a new measurement, so it follows about 5 seconds later. Sections below mirror the cards you see top-to-bottom.</p>
 
 <h4>Unpartitioned space / Disk full banners</h4>
 <ul>
@@ -42,7 +42,7 @@
 
 <h4>Fan Monitoring</h4>
 <ul>
-    <li>Hidden when no <code>valueType === 'FanSpeed'</code> sensors exist. Otherwise shows each fan’s label and RPM (e.g. “CPU Fan — 2450 RPM”) from the same sensor list, updated together with the other gauges.</li>
+    <li>Hidden when no <code>valueType === 'FanSpeed'</code> sensors exist. Otherwise shows each fan’s label and RPM (e.g. “CPU Fan — 2450 RPM”) from the same sensor list, updated together with the temperature gauge.</li>
 </ul>
 
 <h4>Disk Utilization</h4>
@@ -64,7 +64,7 @@
 
 <h4>Player Statistics (bottom cards)</h4>
 <ul>
-    <li>Counts fetched from: <code>api/playlists</code> → <b>Playlists</b>, <code>api/schedule</code> → <b>Schedules</b>, <code>api/files/sequences?nameOnly=1</code> → <b>Sequences</b>, <code>api/files/music</code> → <b>Audio</b>, <code>api/files/videos</code> → <b>Videos</b>, <code>api/files/effects</code> → <b>Effects</b>, <code>api/files/scripts</code> → <b>Scripts</b>. Each updates independently as its API returns.</li>
+    <li>Counts fetched from: <code>api/playlists</code> → <b>Playlists</b>, <code>api/schedule</code> → <b>Schedules</b>, <code>api/files/sequences?nameOnly=1</code> → <b>Sequences</b>, <code>api/files/music</code> → <b>Audio</b>, <code>api/files/videos</code> → <b>Videos</b>, <code>api/files/effects</code> → <b>Effects</b>, <code>api/files/scripts</code> → <b>Scripts</b>. Each updates independently as its API returns. The counts are read when the page opens and once a minute after that, so a file you just uploaded can take up to a minute to be counted.</li>
 </ul>
 
 <h4>Tips</h4>
