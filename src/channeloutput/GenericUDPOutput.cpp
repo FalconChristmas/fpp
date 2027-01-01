@@ -44,11 +44,7 @@ public:
         udpAddress.sin_family = AF_INET;
         udpAddress.sin_port = htons(port);
         if (active) {
-            udpAddress.sin_addr.s_addr = toInetAddr(ipAddress, valid);
-            if (!valid) {
-                AddOutputConfigWarning(14, "Could not resolve host name " + ipAddress + " - disabling output");
-                active = false;
-            }
+            udpAddress.sin_addr.s_addr = resolveAddress();
         }
 
         // s_addr is network byte order, so the octets have to be read out of the

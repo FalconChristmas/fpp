@@ -43,6 +43,7 @@ private:
     uint8_t m_g;
     uint8_t m_b;
     uint8_t m_w;
+    bool m_published; // m_r to m_w have been published
 
     void ReplaceValues(std::string& valueStr, uint8_t r, uint8_t g, uint8_t b, uint8_t w);
     void RGBtoHSIV(float fR, float fG, float fB, float& fH, float& fSI, float& fSV, float& fI, float& fV);

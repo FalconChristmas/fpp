@@ -512,7 +512,32 @@ in_addr_t UDPOutputData::toInetAddr(const std::string& ipAddress, bool& valid) {
         }
         return addr;
     }
-    return inet_addr(ipAddress.c_str());
+    // Not inet_addr(): for text it can't read (blank, 192.168.1.256) it returns
+    // INADDR_NONE, which is also 255.255.255.255, and every frame was broadcast.
+    struct in_addr addr;
+    if (!inet_aton(ipAddress.c_str(), &addr)) {
+        valid = false;
+        return 0;
+    }
+    return addr.s_addr;
+}
+
+in_addr_t UDPOutputData::resolveAddress() {
+    in_addr_t addr = toInetAddr(ipAddress, valid);
+    if (!valid) {
+        // Taken down by the next load of the config file it is fixed in.
+        std::string warning;
+        if (std::any_of(ipAddress.begin(), ipAddress.end(), [](unsigned char c) { return isalpha(c); })) {
+            warning = "Could not resolve host name " + ipAddress;
+        } else {
+            warning = GetOutputTypeString() + " output " + (description.empty() ? "" : description + " ") +
+                      "(start channel " + std::to_string(startChannel) + ") has " +
+                      (ipAddress.empty() ? "no IP address" : "an IP address that is not valid: " + ipAddress);
+        }
+        AddOutputConfigWarning(14, warning + " - disabling output");
+        active = false;
+    }
+    return addr;
 }
 
 void UDPOutputData::SaveFrame(unsigned char* channelData, int len) {
@@ -576,6 +601,13 @@ UDPOutput::UDPOutput(unsigned int startChannel, unsigned int channelCount) :
     blockingOutput(false) {
     INSTANCE = this;
 }
+// An external output is created while either config file loads, its own or the
+// universes', so its warnings are neither's: a fix in its own file has to take
+// down one raised by a load of the other.
+static std::string externalWarningSource(const void* owner) {
+    return "external output " + std::to_string((uintptr_t)owner);
+}
+
 UDPOutput::~UDPOutput() {
     StopPinging();
     {
@@ -590,6 +622,10 @@ UDPOutput::~UDPOutput() {
     {
         std::lock_guard<std::mutex> lk(externalLock);
         INSTANCE = nullptr;
+        for (auto& [owner, create] : externalFactories) {
+            // the replacement creates them again, and raises what still holds
+            RemoveOutputConfigWarnings(externalWarningSource(owner));
+        }
     }
     NetworkMonitor::INSTANCE.removeCallback(networkCallbackId);
     // Joined, not counted out: a thread still has code of this library to
@@ -1014,7 +1050,7 @@ int UDPOutput::Init(Json::Value config) {
         // or kept across a co-universes reload that replaced the previous one
         std::lock_guard<std::mutex> lk(externalLock);
         for (auto& [owner, create] : externalFactories) {
-            attachExternalOutput(owner, createExternalOutput(create));
+            attachExternalOutput(owner, createExternalOutput(owner, create));
         }
     }
     return ChannelOutput::Init(config);
@@ -1195,7 +1231,8 @@ void UDPOutput::StopPinging() {
 // An external output whose config can't be read (a GenericUDP output with a
 // list for its port) throws from its constructor.  That failed this whole
 // output, every E1.31/DDP universe with it, at each rebuild; skip just that one.
-UDPOutputData* UDPOutput::createExternalOutput(const std::function<UDPOutputData*()>& create) {
+UDPOutputData* UDPOutput::createExternalOutput(const void* owner, const std::function<UDPOutputData*()>& create) {
+    OutputConfigWarningScope warningScope(externalWarningSource(owner));
     try {
         return create();
     } catch (const std::exception& e) {
@@ -1279,13 +1316,14 @@ void UDPOutput::RegisterExternalOutput(const void* owner, std::function<UDPOutpu
     std::lock_guard<std::mutex> lk(externalLock);
     externalFactories[owner] = create;
     if (INSTANCE) {
-        INSTANCE->attachExternalOutput(owner, createExternalOutput(create));
+        INSTANCE->attachExternalOutput(owner, createExternalOutput(owner, create));
     }
 }
 
 void UDPOutput::UnregisterExternalOutput(const void* owner) {
     std::lock_guard<std::mutex> lk(externalLock);
     externalFactories.erase(owner);
+    RemoveOutputConfigWarnings(externalWarningSource(owner));
     if (INSTANCE) {
         std::lock_guard<std::mutex> slk(INSTANCE->socketMutex);
         auto it = INSTANCE->externalOutputs.find(owner);

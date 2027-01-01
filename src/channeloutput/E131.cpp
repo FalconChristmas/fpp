@@ -114,11 +114,7 @@ E131OutputData::E131OutputData(const Json::Value& config) :
         snprintf(sAddress, sizeof(sAddress), "239.255.%d.%d", UniverseOctet[0], UniverseOctet[1]);
         e131Address.sin_addr.s_addr = inet_addr(sAddress);
     } else if (active) {
-        e131Address.sin_addr.s_addr = toInetAddr(ipAddress, valid);
-        if (!valid) {
-            AddOutputConfigWarning(14, "Could not resolve host name " + ipAddress + " - disabling output");
-            active = false;
-        }
+        e131Address.sin_addr.s_addr = resolveAddress();
     }
 
     e131Iovecs.resize(universeCount * 2);

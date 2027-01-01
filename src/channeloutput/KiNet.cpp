@@ -72,11 +72,7 @@ KiNetOutputData::KiNetOutputData(const Json::Value& config) :
     kinetAddress.sin_family = AF_INET;
     kinetAddress.sin_port = htons(KINET_PORT);
     if (active) {
-        kinetAddress.sin_addr.s_addr = toInetAddr(ipAddress, valid);
-        if (!valid) {
-            AddOutputConfigWarning(14, "Could not resolve host name " + ipAddress + " - disabling output");
-            active = false;
-        }
+        kinetAddress.sin_addr.s_addr = resolveAddress();
     }
 
     port = config["id"].asInt();

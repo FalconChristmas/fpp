@@ -43,6 +43,18 @@ std::set<std::string> GetOutputTypes();
 // from either stays up until fppd restarts.  Anywhere else it is an ordinary
 // warning.
 void AddOutputConfigWarning(int id, const std::string& warning);
+// Whose those warnings are, while one of these exists: a config file's, or, for
+// an output that is created again apart from its file's load, that output's own.
+// The latter has to remove them itself.  Main loop only.
+class OutputConfigWarningScope {
+public:
+    explicit OutputConfigWarningScope(const std::string& source);
+    ~OutputConfigWarningScope();
+
+private:
+    const std::string previous;
+};
+void RemoveOutputConfigWarnings(const std::string& source);
 void CloseChannelOutputs();
 void SetChannelOutputFrameNumber(int frameNumber);
 void ResetChannelOutputFrameNumber();

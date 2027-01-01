@@ -308,6 +308,8 @@ void HTTPVirtualDisplay3DOutput::ConnectionThread(void) {
 
             std::unique_lock<std::mutex> lock(m_connListLock);
             m_connList.push_back(client);
+            // A page that reconnects still shows the last picture it got.
+            m_viewersLit = true;
 
             write(client, sseResp.c_str(), sseResp.length());
 
@@ -494,7 +496,6 @@ int HTTPVirtualDisplay3DOutput::WriteSSEPacket(int fd, const std::string& data, 
  */
 void HTTPVirtualDisplay3DOutput::PrepData(unsigned char* channelData) {
     static int id = 0;
-    static bool lastFrameWasBlack = false;
 
     LogExcess(VB_CHANNELOUT, "HTTPVirtualDisplay3DOutput::PrepData(%p)\n",
               channelData);
@@ -518,36 +519,22 @@ void HTTPVirtualDisplay3DOutput::PrepData(unsigned char* channelData) {
     // that an update interval which isn't a multiple of the frame time still
     // averages out to the requested rate instead of aliasing down to the next
     // frame boundary (eg. 25ms against a 20ms sequence gives 40fps, not 25fps).
+    //
+    // The frame that turns the preview off doesn't wait for its turn: after a
+    // stop only two or three more frames are prepared, and it may never come.
     long long now = GetMonotonicTimeMS();
     if (now < m_nextSendMS) {
-        m_sseData.clear();
-        return;
-    }
-    m_nextSendMS += m_updateInterval;
-    if (m_nextSendMS <= now) {
-        // First frame, or we've been idle/stalled long enough that the deadline
-        // is stale - resync rather than sending a burst to catch up.
-        m_nextSendMS = now + m_updateInterval;
-    }
-
-    // Fast black detection - check if all channel data is zero (sequence ended/stopped)
-    static int blackCheckCounter = 0;
-    bool allBlack = false;
-    bool forceBlackUpdate = false;
-    
-    if (lastFrameWasBlack || (++blackCheckCounter >= 10)) {
-        blackCheckCounter = 0;
-        allBlack = true;
-        for (int i = 0; i < m_pixels.size() && allBlack; i++) {
-            unsigned char r, g, b;
-            GetPixelRGB(m_pixels[i], channelData, r, g, b);
-            if (r != 0 || g != 0 || b != 0) {
-                allBlack = false;
-            }
+        if (!m_viewersLit || !AllPixelsDark(channelData)) {
+            m_sseData.clear();
+            return;
         }
-        
-        forceBlackUpdate = (allBlack && !lastFrameWasBlack);
-        lastFrameWasBlack = allBlack;
+    } else {
+        m_nextSendMS += m_updateInterval;
+        if (m_nextSendMS <= now) {
+            // First frame, or we've been idle/stalled long enough that the deadline
+            // is stale - resync rather than sending a burst to catch up.
+            m_nextSendMS = now + m_updateInterval;
+        }
     }
 
     int pixelsChanged = 0;
@@ -590,7 +577,7 @@ void HTTPVirtualDisplay3DOutput::PrepData(unsigned char* channelData) {
         // For 3D mode: Send ALL non-black pixels every frame
         // 3D sends pixel indexes, not buffer positions, and never reads
         // m_virtualDisplay back, so there is nothing to cache here.
-        if (r != 0 || g != 0 || b != 0 || forceBlackUpdate) {
+        if (r != 0 || g != 0 || b != 0) {
             // Pack RGB into 32-bit key for fast hash lookup
             uint32_t colorKey = (r << 16) | (g << 8) | b;
             
@@ -625,6 +612,21 @@ void HTTPVirtualDisplay3DOutput::PrepData(unsigned char* channelData) {
 
             pixelsChanged++;
         }
+    }
+
+    m_sseFrame = colors.empty() ? SSEFrame::Ping : SSEFrame::Lit;
+    if (colors.empty() && m_viewersLit) {
+        // Every pixel, as black.  Prepared again until SendData() has sent it.
+        m_sseFrame = SSEFrame::Black;
+        std::string& black = colors[0];
+        black = "000:";
+        for (size_t i = 0; i < m_pixels.size(); i++) {
+            if (i) {
+                black += ';';
+            }
+            black += std::to_string(i);
+        }
+        pixelsChanged = m_pixels.size();
     }
 
     if (colors.size()) {
@@ -671,6 +673,7 @@ int HTTPVirtualDisplay3DOutput::SendData(unsigned char* channelData) {
     if (m_sseData != "") {
         std::unique_lock<std::mutex> lock(m_connListLock);
         const uint64_t deadline = GetMonotonicTimeMS() + SSE_FRAME_BUDGET_MS;
+        bool dropped = false;
         // Iterate backwards so we can safely remove elements
         for (int i = m_connList.size() - 1; i >= 0; i--) {
             int result = WriteSSEPacket(m_connList[i], m_sseData, deadline);
@@ -689,7 +692,14 @@ int HTTPVirtualDisplay3DOutput::SendData(unsigned char* channelData) {
                 close(m_connList[i]);
                 m_connList.erase(m_connList.begin() + i);
                 m_connListChanged = true;
+            } else if (result == 0) {
+                dropped = true;
             }
+        }
+        if (m_sseFrame == SSEFrame::Lit) {
+            m_viewersLit = true;
+        } else if (m_sseFrame == SSEFrame::Black) {
+            m_viewersLit = dropped;
         }
         // forget counts for connections the select thread has since closed
         for (auto it = m_dropCounts.begin(); it != m_dropCounts.end();) {

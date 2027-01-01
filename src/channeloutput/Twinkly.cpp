@@ -55,11 +55,7 @@ TwinklyOutputData::TwinklyOutputData(const Json::Value& config) :
     twinklyAddress.sin_family = AF_INET;
     twinklyAddress.sin_port = htons(TWINKLY_PORT);
     if (active) {
-        twinklyAddress.sin_addr.s_addr = toInetAddr(ipAddress, valid);
-        if (!valid) {
-            AddOutputConfigWarning(14, "Could not resolve host name " + ipAddress + " - disabling output");
-            active = false;
-        }
+        twinklyAddress.sin_addr.s_addr = resolveAddress();
     }
 
     portCount = (channelCount + 899) / 900;

@@ -68,7 +68,7 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 			if (!UniverseSaveAllowed()) {
 				return false;
 			}
-			var success = validateUniverseData();
+			var success = validateUniverseData(false);
 			if (success == true) {
 				postUniverseJSON(false);
 				return false;

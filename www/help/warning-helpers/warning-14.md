@@ -1,7 +1,7 @@
-# Could Not Resolve Host Name
-A network output is configured with a host name that DNS could not resolve, so that output has been disabled.
+# Network Output Has No Usable Address
+FPP could not work out where to send a network output, so that output has been disabled. Its host name could not be resolved by DNS, or its IP address is blank or not a valid one (`192.168.1.256`, say).
 
-1. Open [Channel Outputs](../../channeloutputs.php) and check the address of each network output (E1.31, DDP, ArtNet, KiNet, Twinkly).
+1. Open [Channel Outputs](../../channeloutputs.php) and check the address of each network output (E1.31, DDP, ArtNet, KiNet, Twinkly, and Generic UDP on the Other tab). For an output with no address, enter one, or untick **Active** if it isn't in use.
 2. Prefer a numeric IP address, or make sure the host name resolves on your network.
 3. The output stays disabled until you correct the address and the outputs reload — save the [Channel Outputs](../../channeloutputs.php) page (which re-initializes the outputs) or restart FPP. FPP only resolves the name when the output starts, so it will not recover on its own.
 

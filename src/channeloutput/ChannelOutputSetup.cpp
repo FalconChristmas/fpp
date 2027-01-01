@@ -130,13 +130,29 @@ static std::map<std::string, std::set<std::string>> outputLoadWarnings;
 // being initialised (AddOutputConfigWarning), retracted with that file's other
 // load warnings when it is next loaded.  Main loop only, like the loader.
 static std::map<std::string, std::set<std::pair<int, std::string>>> outputConfigWarnings;
-static std::string outputConfigWarningFile;
+static std::string outputConfigWarningSource;
 
 void AddOutputConfigWarning(int id, const std::string& warning) {
     WarningHolder::AddWarning(id, warning);
-    if (!outputConfigWarningFile.empty()) {
-        outputConfigWarnings[outputConfigWarningFile].insert({ id, warning });
+    if (!outputConfigWarningSource.empty()) {
+        outputConfigWarnings[outputConfigWarningSource].insert({ id, warning });
     }
+}
+void RemoveOutputConfigWarnings(const std::string& source) {
+    auto it = outputConfigWarnings.find(source);
+    if (it != outputConfigWarnings.end()) {
+        for (auto& [id, warning] : it->second) {
+            WarningHolder::RemoveWarning(id, warning);
+        }
+        outputConfigWarnings.erase(it);
+    }
+}
+OutputConfigWarningScope::OutputConfigWarningScope(const std::string& source) :
+    previous(outputConfigWarningSource) {
+    outputConfigWarningSource = source;
+}
+OutputConfigWarningScope::~OutputConfigWarningScope() {
+    outputConfigWarningSource = previous;
 }
 
 using OutputRangeVec = std::vector<std::pair<uint32_t, uint32_t>>;
@@ -428,10 +444,7 @@ static bool ReloadChannelOutputsForFile(const std::string& cfgFile) {
         WarningHolder::RemoveWarning(26, warning);
     }
     outputLoadWarnings.erase(cfgFile);
-    for (auto& [id, warning] : outputConfigWarnings[cfgFile]) {
-        WarningHolder::RemoveWarning(id, warning);
-    }
-    outputConfigWarnings.erase(cfgFile);
+    RemoveOutputConfigWarnings(cfgFile);
     if (FileExists(cfgFile)) {
         // indexing a non-array by position throws, out of this callback
         const Json::Value outputs = root["channelOutputs"].isArray() ? root["channelOutputs"] : Json::Value(Json::arrayValue);
@@ -501,10 +514,7 @@ static bool ReloadChannelOutputsForFile(const std::string& cfgFile) {
 
             try {
                 // the output's constructor raises warnings too, not just Init()
-                struct ConfigWarningScope {
-                    ConfigWarningScope(const std::string& f) { outputConfigWarningFile = f; }
-                    ~ConfigWarningScope() { outputConfigWarningFile.clear(); }
-                } warningScope(cfgFile);
+                OutputConfigWarningScope warningScope(cfgFile);
                 LogInfo(VB_CHANNELOUT, "Loading output plugin: type=%s, libname=%s\n", type.c_str(), ("fpp-co-" + libnamePfx + type).c_str());
                 FPPPlugins::ChannelOutputPlugin* p = dynamic_cast<FPPPlugins::ChannelOutputPlugin*>(PluginManager::INSTANCE.findPlugin(libnamePfx + type, "fpp-co-" + libnamePfx + type));
                 if (p) {

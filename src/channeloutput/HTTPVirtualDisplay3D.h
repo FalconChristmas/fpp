@@ -54,6 +54,13 @@ private:
     int m_socket;
 
     std::string m_sseData;
+    // What m_sseData shows, and whether the viewers may still have lit pixels
+    // up: only lit pixels are sent, so they are owed one all-black frame.
+    enum class SSEFrame { Ping,
+                          Lit,
+                          Black };
+    SSEFrame m_sseFrame = SSEFrame::Ping;
+    std::atomic<bool> m_viewersLit{ true };
 
     std::atomic<bool> m_running;
     std::atomic<bool> m_connListChanged;

@@ -119,11 +119,7 @@ ArtNetOutputData::ArtNetOutputData(const Json::Value& config) :
     if (type == ARTNET_TYPE_BROADCAST) {
         anAddress.sin_addr.s_addr = inet_addr("255.255.255.255");
     } else if (active) {
-        anAddress.sin_addr.s_addr = toInetAddr(ipAddress, valid);
-        if (!valid) {
-            AddOutputConfigWarning(14, "Could not resolve host name " + ipAddress + " - disabling output");
-            active = false;
-        }
+        anAddress.sin_addr.s_addr = resolveAddress();
     }
 
     anIovecs.resize(universeCount * 2);

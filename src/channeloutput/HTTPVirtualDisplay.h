@@ -59,7 +59,9 @@ private:
     // roll the cache back and re-send exactly those pixels next time.  Resending
     // *everything* instead would make the payload maximal precisely when the
     // client is already struggling, which spirals.
+    // Empty once the frame is sent.
     std::vector<std::pair<uint32_t, unsigned char>> m_cacheRollback;
+    void RollbackCache();
 
     int m_socket;
 
@@ -70,6 +72,9 @@ private:
     int m_sseId = 0;
     bool m_lastFrameWasBlack = false;
     int m_blackCheckCounter = 0;
+    // Any pixel lit in the frame being encoded, and in what the viewers have.
+    bool m_frameLit = false;
+    bool m_viewersLit = false;
 
     // Each pixel's location key ("xxyy", or "xxxyyy" past 4095) as the page's
     // scaleMap spells it.  Fixed once the layout is loaded, so built in Init()

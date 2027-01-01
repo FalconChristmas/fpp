@@ -562,6 +562,20 @@ void VirtualDisplayBaseOutput::GetRequiredChannelRanges(const std::function<void
 /*
  *
  */
+bool VirtualDisplayBaseOutput::AllPixelsDark(unsigned char* channelData) {
+    unsigned char r, g, b;
+    for (auto& pixel : m_pixels) {
+        GetPixelRGB(pixel, channelData, r, g, b);
+        if ((r | g | b) >> 2) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+ *
+ */
 void VirtualDisplayBaseOutput::DrawPixels(unsigned char* channelData) {
     unsigned char r = 0;
     unsigned char g = 0;
