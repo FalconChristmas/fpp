@@ -70,7 +70,10 @@ public:
     bool HasEnabledEntries() const;
     void LoadScheduleIfRequested();
 
-    std::string GetPlaylistThatShouldBePlaying(int& repeat);
+    // Starts this playlist at 'position', on an idle player, as the entry that
+    // has it in an open window now, so the window still ends it.  False if
+    // there is none.
+    bool StartOpenPlaylist(const std::string& playlist, bool repeat, int position);
     Json::Value GetInfo(void);
     Json::Value GetSchedule(void);
 
@@ -150,6 +153,8 @@ private:
     void doScheduledCommand(const std::time_t itemTime, const ScheduledItem& item);
     bool doScheduledPlaylist(const std::time_t now, const std::time_t itemTime, ScheduledItem& item, bool restarted,
                              std::vector<PlayerAction>& actions);
+    // With m_scheduleLock held; RunPlayerActions() clears the in-flight mark.
+    void QueuePlaylistStart(const ScheduledItem& item, int position, std::vector<PlayerAction>& actions);
 
     bool m_schedulerDisabled;
     // Set lock-free from ScheduleProc, ReloadScheduleFile and SetTimeDelta on
@@ -189,10 +194,13 @@ private:
 
     // Scheduled starts decided under m_scheduleLock but not yet carried out
     // (RunPlayerActions runs unlocked), keyed by start time and entry index.
-    // The player still reads idle while such a start loads, and a concurrent
-    // CheckIfShouldBePlayingNow() -- an API "Start Playlist At Item" runs one
-    // on its own thread -- used to reset the item's ran flag in that window
-    // and start it a second time.  Guarded by m_scheduleLock.
+    // The player still reads idle while such a start loads, and the main loop
+    // and API commands look at the schedule on threads of their own.  So the
+    // marks work both ways: an API "Start Playlist At Item"
+    // (StartOpenPlaylist()) must not start an item that the scheduler is
+    // starting, and a scheduler pass (CheckScheduledItems(),
+    // CheckIfShouldBePlayingNow()) must not start another item, or arm this
+    // one again, while an API start loads.  Guarded by m_scheduleLock.
     std::set<std::pair<std::time_t, int>> m_startsInFlight;
     std::map<std::time_t, std::vector<ScheduledItem>> m_oldItems;
     std::map<std::time_t, std::vector<ScheduledItem>> m_ranItems;

@@ -13,7 +13,7 @@
 <h4>Scheduler Info (Player mode only, top status bar)</h4>
 <ul>
     <li><b>Scheduler Status</b> — Current scheduler state (idle, playing, etc.).</li>
-    <li><b>Extend Current Playlist</b> — <b>Extend</b> opens a dialog to extend the end time by a chosen amount; <b>+5 min</b> extends 5 minutes instantly. Only appears while a scheduled playlist is active.</li>
+    <li><b>Extend Current Playlist</b> — <b>Extend</b> opens a dialog to extend the end time by a chosen amount; <b>+5 min</b> extends 5 minutes instantly. Only appears while a scheduled playlist is active, and not once it is stopping: the <b>Extend Schedule</b> command then fails too.</li>
     <li><b>Playlist Started at / Stop at</b> — Actual start time and calculated stop time (with stop type: Graceful / After Loop / Immediate) for the current scheduled entry.</li>
     <li><b>Next Playlist</b> — Name of the next scheduled playlist and a <b>Preview</b> dropdown: <b>Nested Table View</b> (<code>PreviewSchedule()</code>) and <b>Calendar View</b> (<code>ScheduleCalendar()</code>, which opens on a phone as a list of the next seven days), plus <b>Start Next</b> (<code>StartNextScheduledItemNow()</code>) to jump to the next scheduled item immediately.</li>
 </ul>
@@ -34,7 +34,7 @@
     <li><b>Playlist selector</b> (<code>#playlistSelect</code>) — Dropdown of all playlists via <code>PopulatePlaylists(true)</code>. Populated on load and drives the details below. <b>Repeat</b> checkbox (<code>#chkRepeat</code>) and badges <b>Randomised: On</b> and <b>Global Pause: Configured</b> (shown when the selected playlist has those features).</li>
     <li><b>Player Controls</b> (<code>#controlsSection</code>, pinned to top via <code>Zebra_Pin</code> when scrolled) — Large buttons:
         <ul>
-            <li><b>Play</b> (green, <code>StartPlaylistNow()</code>) — Starts the selected playlist from the beginning.</li>
+            <li><b>Play</b> (green, <code>StartPlaylistNow()</code>) — Starts the selected playlist at the entry you clicked in its details below, or from the beginning. With nothing playing, a playlist that the schedule has at that moment, with the same Repeat, runs as the scheduled one: it stops at the end of its window. Over another playlist that is playing, it is a start by hand, which the end of the window does not stop.</li>
             <li><b>Previous</b> (<code>PreviousPlaylistEntry()</code> via <code>POST api/command</code> “Prev Playlist Item”) — Jumps to previous entry.</li>
             <li><b>Next</b> (<code>NextPlaylistEntry()</code> via <code>Next Playlist Item</code>) — Jumps to next entry.</li>
             <li><b>Stop Gracefully</b> (<code>StopGracefully()</code>) — Lets the current sequence finish, then stops. During the pause between two items it doesn’t play the next one: it goes straight to the Lead Out, or stops if there is none.</li>
