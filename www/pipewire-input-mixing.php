@@ -402,8 +402,8 @@
             $.get('/api/pipewire/audio/sinks', function (data) {
                 var hasSinks = Array.isArray(data) && data.length > 0;
                 $('#pwStatus').html(
-                    '<span class="status-indicator ' + (hasSinks ? 'status-ok' : 'status-error') + '"></span> ' +
-                    (hasSinks ? 'PipeWire running (' + data.length + ' sinks)' : 'PipeWire not detected')
+                    '<span class="status-indicator ' + (hasSinks ? 'status-ok' : 'status-unknown') + '"></span> ' +
+                    (hasSinks ? 'PipeWire running (' + data.length + ' sinks)' : 'No PipeWire sinks available')
                 );
             }).fail(function () {
                 $('#pwStatus').html(

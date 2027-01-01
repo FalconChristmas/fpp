@@ -38,6 +38,9 @@
         var osAssetMap = {};
         var fppUpdateAvailable = false;
         var osUpgradeAvailable = false;
+        var osListFailed = false; // The list of OS images could not be fetched
+        // True until the list has answered; with too little free space it is not asked for
+        var osListPending = <?php echo $freeSpace > 1000000000 ? 'true' : 'false'; ?>;
         var forceOsUpgradeTest = false; // Test mode flag - prevents PopulateOSSelect from overwriting
         var currentOSRelease = null;
         var currentFPPVersion = null;
@@ -403,6 +406,10 @@
                 setVersionStatusDot('osVersionStatusBadge', 'required', 'Upgrade Required');
             } else if (osUpgradeAvailable) {
                 setVersionStatusDot('osVersionStatusBadge', 'update', 'Upgrade Available');
+            } else if (isEndOfLife) {
+                setVersionStatusDot('osVersionStatusBadge', 'required', 'Upgrade Required');
+            } else if (osListFailed) {
+                setVersionStatusDot('osVersionStatusBadge', 'unknown', 'Check Failed');
             } else {
                 setVersionStatusDot('osVersionStatusBadge', 'ok', 'Up to Date');
             }
@@ -483,15 +490,25 @@
             if (isMajorVersionUpgrade) {
                 var majorTarget = (branchUpgradeData && branchUpgradeData.branchUpgradeVersion)
                     ? 'FPP ' + branchUpgradeData.branchUpgradeVersion : 'the new major version';
-                $os.text('Required to install ' + majorTarget + '. Your settings and media are preserved.');
+                // Without the list, only an image already on this player can be offered.
+                $os.text(osListFailed && !checkForNewerOS()
+                    ? 'An OS upgrade is required to install ' + majorTarget + ', but the list of OS images could not be loaded. Check the network connection and reload to try again.'
+                    : 'Required to install ' + majorTarget + '. Your settings and media are preserved.');
             } else if (fppUpdateAvailable && osUpgradeAvailable) {
                 $os.text('A new OS image is available. Recommended -- it includes a fresh FPP build.');
             } else if (osUpgradeAvailable) {
                 $os.text('A new OS image is available. Includes security patches and dependency updates.');
             } else if (isEndOfLife) {
-                // EOL but no matching image is listed yet -- don't claim the OS is
-                // "current" (that contradicts the End of Life call to upgrade).
-                $os.text('An OS upgrade is required to reach a supported release, but no compatible image is listed for this board yet.');
+                // EOL but no matching image is listed yet, or the list did not
+                // load -- don't claim the OS is "current" (that contradicts the
+                // End of Life call to upgrade).
+                $os.text('An OS upgrade is required to reach a supported release' + (osListPending
+                    ? '. Checking for OS images...'
+                    : osListFailed
+                        ? ', but the list of OS images could not be loaded. Check the network connection and reload to try again.'
+                        : ', but no compatible image is listed for this board yet.'));
+            } else if (osListFailed) {
+                $os.text('Could not get the list of OS images. Check the network connection and reload to try again.');
             } else {
                 $os.text('OS is current. No new image available.');
             }
@@ -957,6 +974,10 @@
                 // Advanced view
                 $('#fppVersionIndicator').hide();
                 $('#fppVersionCurrent').show();
+
+                // A failed check leaves the version, without the tick and "You're up to date!"
+                $('#fppVersionStandardCurrent, #fppVersionCurrent')
+                    .find('i, .fpp-version-indicator__label').toggle(!updateCheckFailed);
             }
 
             checkUpgradeRecommendation();
@@ -1130,6 +1151,8 @@
                 $('#osSelect option').filter(function () { return parseInt(this.value) > 0; }).remove();
 
                 $.get(allPlatforms, function (data) {
+                    osListPending = false;
+                    osListFailed = (data.status === 'Error');
                     var devMode = (settings['uiLevel'] && (parseInt(settings['uiLevel']) == 3));
                     var isAdvanced = (settings['uiLevel'] && (parseInt(settings['uiLevel']) >= 1));
                     var showLegacy = $('#LegacyOS').is(':checked');
@@ -1239,6 +1262,8 @@
                     updateOSNoImages();
                 }).fail(function () {
                     // API failed - still show any locally downloaded OS files
+                    osListPending = false;
+                    osListFailed = true;
                     if (!forceOsUpgradeTest) {
                         osUpgradeAvailable = checkForNewerOS();
                     }
@@ -1503,7 +1528,7 @@
             var selectable = $('#osSelect option').filter(function () {
                 return this.value !== '';
             }).length;
-            $('#osNoImages').toggle(selectable === 0);
+            $('#osNoImages').toggle(selectable === 0 && !osListFailed);
         }
 
         function initFaqAccordion() {
