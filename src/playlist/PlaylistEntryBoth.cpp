@@ -129,8 +129,13 @@ int PlaylistEntryBoth::StartPlaying(void) {
     // end of its own song's sound (see Process()) while this song's sound,
     // carried on right behind it in the output stream, comes up.
     bool openLater = m_mediaEntry && m_mediaEntry->GetMediaOffsetMS() <= 0;
-    if (!openLater && !m_sequenceEntry->PreparePlay()) {
-        LogDebug(VB_PLAYLIST, "Problems starting sequence: %s\n", m_sequenceEntry->GetSequenceName().c_str());
+    m_openOnRemotes = false;
+    if (!openLater) {
+        if (m_sequenceEntry->PreparePlay()) {
+            m_openOnRemotes = multiSync->isMultiSyncEnabled();
+        } else {
+            LogDebug(VB_PLAYLIST, "Problems starting sequence: %s\n", m_sequenceEntry->GetSequenceName().c_str());
+        }
     }
     if (openLater && !sequence->IsSequenceRunning() && multiSync->isMultiSyncEnabled()) {
         // With nothing running, the remotes have no tail to finish either:
@@ -138,6 +143,7 @@ int PlaylistEntryBoth::StartPlaying(void) {
         // than at it.  Our own open sends it again at the start, which a
         // remote with the file open and not yet started takes as a no-op.
         multiSync->SendSeqOpenPacket(m_sequenceEntry->GetSequenceName());
+        m_openOnRemotes = true;
     }
 
     if (multiSync->isMultiSyncEnabled() && m_mediaEntry && m_mediaEntry->m_openTime) {
@@ -154,8 +160,9 @@ int PlaylistEntryBoth::StartPlaying(void) {
     // servo slowed them, which looks like the first second of audio is missing.
     m_holdingForAudio = m_mediaEntry && m_mediaEntry->GetMediaOffsetMS() <= 0;
     if (!m_mediaEntry) {
-        if (!m_sequenceEntry->StartPlaying()) {
+        if (!StartSequence()) {
             LogDebug(VB_PLAYLIST, "Could not start sequence: %s\n", m_sequenceEntry->GetSequenceName().c_str());
+            CloseOnRemotes();
             FinishPlay();
             return 0;
         }
@@ -166,6 +173,7 @@ int PlaylistEntryBoth::StartPlaying(void) {
         m_mediaEntry = nullptr;
         m_holdingForAudio = false;
         m_sequenceEntry->Stop();
+        CloseOnRemotes();
         FinishPlay();
         return 0;
     }
@@ -195,9 +203,10 @@ int PlaylistEntryBoth::Process(void) {
                 LogDebug(VB_PLAYLIST, "Media audible after %lld ms, starting sequence %s\n",
                          held, m_sequenceEntry->GetSequenceName().c_str());
             }
-            if (!m_sequenceEntry->StartPlaying()) {
+            if (!StartSequence()) {
                 LogDebug(VB_PLAYLIST, "Could not start sequence: %s\n", m_sequenceEntry->GetSequenceName().c_str());
                 m_mediaEntry->Stop();
+                CloseOnRemotes();
                 FinishPlay();
                 return PlaylistEntryBase::Process();
             }
@@ -209,7 +218,7 @@ int PlaylistEntryBoth::Process(void) {
         long long df = ct - m_mediaEntry->m_startTime;
         if (df > (m_mediaEntry->GetMediaOffsetMS() - m_sequenceEntry->GetSequenceFrameTime())) {
             if (!m_sequenceEntry->IsStarted()) {
-                m_sequenceEntry->StartPlaying();
+                StartSequence();
             }
         }
     }
@@ -253,6 +262,12 @@ int PlaylistEntryBoth::Process(void) {
             m_mediaEntry->Stop();
     }
 
+    // The sequence alone, too: with a negative media offset the media plays on
+    // after it, for its whole length when there is no sequence here.
+    if (IsFinished() || m_sequenceEntry->IsFinished()) {
+        CloseOnRemotes();
+    }
+
     // FIXME PLAYLIST, handle sync in here somehow
 
     return PlaylistEntryBase::Process();
@@ -269,8 +284,37 @@ int PlaylistEntryBoth::Stop(void) {
     if (m_mediaEntry)
         m_mediaEntry->Stop();
     m_sequenceEntry->Stop();
+    CloseOnRemotes();
 
     return PlaylistEntryBase::Stop();
+}
+
+bool PlaylistEntryBoth::StartSequence() {
+    if (!m_sequenceEntry->StartPlaying()) {
+        return false;
+    }
+    if (sequence->IsSequenceRunning()) {
+        // From here on its close sends the remotes the stop.
+        m_openOnRemotes = false;
+    }
+    return true;
+}
+
+/*
+ * The entry ends before its sequence started.  With the sequence not open here
+ * its close had no name to send a stop for, and the remotes kept its first
+ * frame lit.  The blank as well: a remote on an older version doesn't go dark
+ * by itself after the stop of a sequence that never started.
+ */
+void PlaylistEntryBoth::CloseOnRemotes() {
+    if (!m_openOnRemotes) {
+        return;
+    }
+    m_openOnRemotes = false;
+    if (multiSync->isMultiSyncEnabled()) {
+        multiSync->SendSeqSyncStopPacket(m_sequenceEntry->GetSequenceName());
+        multiSync->SendBlankingDataPacket();
+    }
 }
 
 /*

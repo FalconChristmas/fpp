@@ -65,5 +65,11 @@ private:
     bool m_holdingForAudio = false;
     long long m_holdStartMS = 0;
 
+    // The remotes were told to open the sequence, which puts its first frame
+    // on their lights, and it hasn't started yet.
+    bool m_openOnRemotes = false;
+    bool StartSequence();
+    void CloseOnRemotes();
+
     std::recursive_mutex m_mutex;
 };
