@@ -115,7 +115,7 @@
             var currentRows = $("#proxyTable > tbody > tr").length
 
             $('#proxyTable tbody').append(
-                "<tr id='row'" + currentRows + " class='fppTableRow proxyRow'>" +
+                "<tr id='row'" + currentRows + " class='fppTableRow proxyRow' tabindex='0'>" +
                 "<td>" + (currentRows + 1) + "</td>" +
                 "<td><input id='ipRow" + currentRows + "' class='ipaddress' type='text' size='40' oninput='UpdateLink(" + (currentRows) + ")'></td>" +
                 "<td><input id='descRow" + currentRows + "' class='description' type='text' size='40' oninput='UpdateLink(" + (currentRows) + ")' value=''></td>" +
@@ -130,7 +130,7 @@
             var currentRows = $("#proxyTable > tbody > tr").length
 
             $('#proxyTable tbody').append(
-                "<tr id='row'" + currentRows + " class='fppTableRow proxyRow'>" +
+                "<tr id='row'" + currentRows + " class='fppTableRow proxyRow' tabindex='0'>" +
                 "<td>" + (currentRows + 1) + "</td>" +
                 "<td><input id='ipRow" + currentRows + "' class='ipaddress' type='text' size='40' oninput='UpdateLink(" + (currentRows) + ")' value='" + EscapeHtmlAttr(host) + "'></td>" +
                 "<td><input id='descRow" + currentRows + "' class='description' type='text' size='40' oninput='UpdateLink(" + (currentRows) + ")' value='" + EscapeHtmlAttr(description) + "'></td>" +

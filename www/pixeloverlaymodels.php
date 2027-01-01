@@ -384,7 +384,7 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
                 if (ChannelCountPerNode == undefined) {
                     ChannelCountPerNode = 3;
                 }
-                postr = "<tr id='row'" + i + " class='fppTableRow'>" +
+                postr = "<tr id='row'" + i + " class='fppTableRow' tabindex='0'>" +
                     "<td class='center' valign='middle'>";
 
                 var attr = " ";
@@ -812,7 +812,7 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
         function AddNewChannelModel() {
             var currentRows = $("#channelMemMaps > tbody > tr").length;
             $('#channelMemMaps tbody').append(
-                "<tr id='row'" + currentRows + " class='fppTableRow'>" +
+                "<tr id='row'" + currentRows + " class='fppTableRow' tabindex='0'>" +
                 "<td class='center' valign='middle'><div class='rowGrip'><i class='rowGripIcon fpp-icon-grip'></i></div></td>" +
                 "<td><input class='blk' type='text' size='31' maxlength='31' value=''></td>" +
                 "<td><span class='hidden type'>Channel</span>Channel</td>" +
@@ -832,7 +832,7 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
             var currentRows = $("#channelMemMaps > tbody > tr").length;
             var device = Object.keys(FBDevices)[0];
             $('#channelMemMaps tbody').append(
-                "<tr id='row'" + currentRows + " class='fppTableRow'>" +
+                "<tr id='row'" + currentRows + " class='fppTableRow' tabindex='0'>" +
                 "<td class='center' valign='middle'><div class='rowGrip'><i class='rowGripIcon fpp-icon-grip'></i></div></td>" +
                 "<td><input class='blk' type='text' size='31' maxlength='31' value='" + device + "'></td>" +
                 "<td><span class='hidden type'>FB</span>FrameBuffer</td>" +
@@ -852,7 +852,7 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
         function AddNewSubModel() {
             var currentRows = $("#channelMemMaps > tbody > tr").length;
             $('#channelMemMaps tbody').append(
-                "<tr id='row'" + currentRows + " class='fppTableRow'>" +
+                "<tr id='row'" + currentRows + " class='fppTableRow' tabindex='0'>" +
                 "<td class='center' valign='middle'><div class='rowGrip'><i class='rowGripIcon fpp-icon-grip'></i></div></td>" +
                 "<td><input class='blk' type='text' size='31' maxlength='31' value=''></td>" +
                 "<td><span class='hidden type'>Sub</span>Sub-Model</td>" +
@@ -899,21 +899,15 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
 
         var tableInfo = {
             tableName: "channelMemMaps",
-            selected: -1,
             enableButtons: ["btnDelete"],
-            disableButtons: [],
             sortable: 1
         };
 
 
         function DeleteSelectedMemMap() {
-            if (tableInfo.selected >= 0) {
-                //$('#channelMemMaps tbody tr:nth-child(' + (tableInfo.selected+1) + ')').remove();
-                $('#channelMemMaps .selectedEntry').remove();
-                tableInfo.selected = -1;
-                SetButtonState("#btnDelete", "disable");
-                common_ViewPortChange();
-            }
+            $('#channelMemMaps .selectedEntry').remove();
+            UpdateSelectedRowButtons(tableInfo);
+            common_ViewPortChange();
         }
 
         function DeleteXlightsModels() {
@@ -923,6 +917,7 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
                     $this.remove();
                 }
             });
+            UpdateSelectedRowButtons(tableInfo);
             common_ViewPortChange();
         }
 
@@ -1132,24 +1127,10 @@ if (($settings['Platform'] == "Linux") && (file_exists('/usr/include/X11/Xlib.h'
         }
 
         function pageSpecific_PageLoad_DOM_Setup() {
-            SetupSelectableTableRow(tableInfo);
+            SetupMultiSelectTableRows(tableInfo);
+            SetupSortableTableRows(tableInfo);
             GetChannelMemMaps();
             PopulateModelGroups();
-        }
-
-        function pageSpecific_PageLoad_PostDOMLoad_ActionsSetup() {
-            //Mouse click on table rows
-            $('#channelMemMaps').on('mousedown', 'tr', function (event, ui) {
-                HandleTableRowMouseClick(event, $(this));
-
-                //console.log(event.target.nodeName);
-
-                if ($('#channelMemMaps > tr.selectedEntry').length > 0) {
-                    EnableButtonClass('btnDelete');
-                } else {
-                    DisableButtonClass('btnDelete');
-                }
-            });
         }
 
     </script>

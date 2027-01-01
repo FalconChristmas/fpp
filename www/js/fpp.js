@@ -2090,6 +2090,48 @@ function HandleTableRowMouseClick (event, row) {
 	}
 }
 
+// For tables whose rows are mostly fields: like HandleTableRowMouseClick, but a
+// click in a field selects its row as well, and so does Space on a row that has
+// the keyboard focus (which needs tabindex='0' on the row).
+function SetupMultiSelectTableRows (info) {
+	$('#' + info.tableName + ' > tbody').on(
+		'mousedown keydown',
+		'> tr',
+		function (event) {
+			if (
+				event.type == 'keydown' &&
+				(event.key != ' ' || event.target != this)
+			)
+				return;
+
+			var row = $(this);
+			if ($(event.target).is('input, select, textarea')) {
+				if (!row.hasClass('selectedEntry')) {
+					if (!event.ctrlKey && !event.metaKey)
+						row.siblings().removeClass('selectedEntry');
+					row.addClass('selectedEntry');
+				}
+			} else {
+				HandleTableRowMouseClick(event, row);
+			}
+
+			UpdateSelectedRowButtons(info);
+		}
+	);
+}
+
+// Enables the table's buttons only while one of its rows is selected. Also for
+// code that removes rows or fills the table again.
+function UpdateSelectedRowButtons (info) {
+	var state =
+		$('#' + info.tableName + ' > tbody > .selectedEntry').length > 0 ?
+			'enable'
+		:	'disable';
+	for (var i = 0; i < info.enableButtons.length; i++) {
+		SetButtonState('#' + info.enableButtons[i], state);
+	}
+}
+
 var StreamScriptStart = "<script class='streamScript'>";
 var StreamScriptEnd = '</script>';
 var StreamScript = '';
@@ -10979,9 +11021,15 @@ function ReportCrashUploadResults (tally, title) {
 
 function SetupSelectableTableRow (info) {
 	$('#' + info.tableName + ' > tbody').on(
-		'mousedown',
+		'mousedown keydown',
 		'tr',
 		function (event, ui) {
+			// By keyboard: Space on a row that has the focus (tabindex='0')
+			if (event.type == 'keydown') {
+				if (event.key != ' ' || event.target != this) return;
+				event.preventDefault();
+			}
+
 			var enabledButtonState;
 			var disabledButtonState;
 
@@ -11012,6 +11060,10 @@ function SetupSelectableTableRow (info) {
 		}
 	);
 
+	SetupSortableTableRows(info);
+}
+
+function SetupSortableTableRows (info) {
 	if (info.hasOwnProperty('sortable') && info.sortable) {
 		sortableOptions = {
 			update: function (event, ui) {
