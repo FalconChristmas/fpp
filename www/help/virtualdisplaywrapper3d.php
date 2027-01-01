@@ -20,6 +20,7 @@
 <h4>What you see</h4>
 <ul>
     <li><b>Pixels in 3D space</b> — Each pixel is drawn at its X/Y/Z from the virtualdisplaymap, so trees and matrices appear with true height. The grid and axes helpers are on by default; toggle via URL (see below).</li>
+    <li><b>A note instead of pixels</b> — Without a usable pixel map the page shows the grid and the 3D objects, and a note that says why there are no pixels and how to upload the map. <b>Standalone Mode</b> shows the note too.</li>
     <li><b>Pixel rendering</b> — Point size defaults to <code>1</code> (<code>pixelSize</code>), brightness multiplier defaults to <code>2.0</code> (<code>brightness</code>), ambient light defaults to <code>1.0</code> (<code>ambientLight</code>, 0.0 = dark).</li>
 </ul>
 

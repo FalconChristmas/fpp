@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/common/virtualDisplayMap.inc.php';
+
 // Ensure $standalone is defined (default to false if not set)
 if (!isset($standalone)) {
     $standalone = false;
@@ -132,22 +134,23 @@ if (!isset($standalone)) {
     echo "var pixelSize = " . $pixelSize . ";\n";
 
     $mapFile = $settings['configDirectory'] . '/virtualdisplaymap';
-    if (!file_exists($mapFile)) {
-        echo "console.error('virtualdisplaymap file not found at: " . $mapFile . "');\n";
-        echo "var previewWidth = 1920;\n";
-        echo "var previewHeight = 1080;\n";
-        echo "var modelBounds = { minX: 0, maxX: 100, minY: 0, maxY: 100, minZ: 0, maxZ: 100 };\n";
-        echo "var modelCenter = { x: 50, y: 50, z: 50 };\n";
+    $mapProblem = VirtualDisplayMapProblem($mapFile);
+    if ($mapProblem != '') {
+        echo "console.error('virtualdisplaymap is missing or has no pixels: " . $mapFile . "');\n";
+        // The 3D objects still have their places in the preview, so the camera
+        // starts as far away as for pixels all over it.
+        $f = @fopen($mapFile, "r");
+        list($previewWidth, $previewHeight) = ($f ? ReadVirtualDisplayMapSize($f) : null) ?? array(1920, 1080);
+        $centerX = $previewWidth / 2;
+        $centerY = $centerZ = 0;
+        echo "var previewWidth = $previewWidth;\n";
+        echo "var previewHeight = $previewHeight;\n";
+        echo "var modelBounds = { minX: 0, maxX: $previewWidth, minY: 0, maxY: $previewHeight, minZ: 0, maxZ: 0 };\n";
+        echo "var modelCenter = { x: $centerX, y: $centerY, z: $centerZ };\n";
     } else {
         $f = fopen($mapFile, "r");
         if ($f) {
-            $line = fgets($f);
-            if (preg_match('/^#/', $line))
-                $line = fgets($f);
-            $line = trim($line);
-            $parts = explode(',', $line);
-            $previewWidth = $parts[0];
-            $previewHeight = $parts[1];
+            list($previewWidth, $previewHeight) = ReadVirtualDisplayMapSize($f);
 
             echo "var previewWidth = " . $previewWidth . ";\n";
             echo "var previewHeight = " . $previewHeight . ";\n";
@@ -496,6 +499,10 @@ if (!isset($standalone)) {
 
         // Create instanced mesh
         var instancedMesh = new THREE.InstancedMesh(ledGeometry, ledMaterial, pixelData.length);
+
+        // setColorAt() only makes this for a first pixel, and without a pixel
+        // map there is none.
+        instancedMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(pixelData.length * 3), 3);
 
         // IMPORTANT: Set all instances to black BEFORE anything else
         // This ensures no pixels start as white
@@ -3536,6 +3543,13 @@ if (!isset($standalone)) {
                 </div>
             </div>
         </div>
+    </div>
+<?php endif; ?>
+<?php if ($mapProblem != ''): ?>
+    <?php // Standalone mode hides every div without this "display", and has no Bootstrap. ?>
+    <div id="virtualDisplayMapProblem" class="alert alert-warning" role="alert"<?php if ($standalone): ?>
+        style="display: block !important; position: fixed; top: 0; left: 0; right: 0; z-index: 1; padding: 1em; font-family: sans-serif; background-color: #fff3cd; color: #664d03;"<?php endif; ?>>
+        <?= $mapProblem ?>
     </div>
 <?php endif; ?>
 <div id='canvas-container'></div>
