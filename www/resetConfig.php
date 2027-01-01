@@ -42,6 +42,8 @@ $files['config'] = array(
 );
 
 $files['network'] = array(
+    'config/dns',
+    'config/gateway',
     'config/interface.*',
     'config/leases.*',
     '/var/lib/connman/fpp.config',
