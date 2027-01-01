@@ -213,6 +213,11 @@ int PlaylistEntryMedia::PreparePlay() {
             }
         }
     }
+    if (m_fileMode != "single" && !m_resuming) {
+        // This pass's file may be another one, and the length only ever grows
+        // from here: a longer file of an earlier pass kept its length.
+        m_duration = 0;
+    }
     if (!OpenMediaOutput()) {
         FinishPlay();
         return 0;
@@ -767,6 +772,9 @@ bool PlaylistEntryMedia::IsPaused() {
     return m_pausedTime >= 0;
 }
 void PlaylistEntryMedia::Resume() {
+    Resume(m_pausedTime > 0);
+}
+void PlaylistEntryMedia::Resume(bool pastOffset) {
     if (m_pausedTime >= 0) {
         // Captured before the block below clears m_pausedTime, and used to put
         // the companions back at the same offset as this entry's own media.
@@ -799,11 +807,25 @@ void PlaylistEntryMedia::Resume() {
             return;
         }
 
-        if (multiSync->isMultiSyncEnabled())
+        // A positive media offset is taken off the position the media reports
+        // (MediaOutputBase::setMediaElapsed()), and so off m_pausedTime: the
+        // media itself was that much further.  Paused before the offset had
+        // passed, it starts over, and Process() waits for the offset again.
+        int offsetMS = m_mediaOutput->getMediaOffsetMS();
+        bool startOver = offsetMS > 0 && !pastOffset;
+        if (offsetMS > 0) {
+            resumeMS = startOver ? 0 : resumeMS + offsetMS;
+        }
+        if (multiSync->isMultiSyncEnabled() && !startOver)
             multiSync->SendMediaSyncStartPacket(m_mediaFilename);
-        m_syncStartSent = true; // sent just above, offset or not
+        m_syncStartSent = !startOver; // else sent by Process()
 
-        if (!m_mediaOutput->Start(m_pausedTime)) {
+        bool didStart = m_mediaOutput->Start(resumeMS);
+        if (startOver) {
+            // After Start(), as in StartPlaying(): it takes a while itself
+            m_startTime = GetMonotonicTimeMS();
+        }
+        if (!didStart) {
             LogErr(VB_MEDIAOUT, "Could not start media %s\n", m_mediaOutput->m_mediaFilename.c_str());
             WarningHolder::AddWarningTimeout(60, 30, "Could not start media " + m_mediaOutput->m_mediaFilename);
             failed = m_mediaOutput;

@@ -36,6 +36,9 @@ public:
     virtual void Pause() override;
     virtual bool IsPaused() override;
     virtual void Resume() override;
+    // pastOffset: a positive media offset had passed when this was paused, so
+    // the sequence beside the media was running.
+    void Resume(bool pastOffset);
 
     virtual void Dump(void) override;
 
