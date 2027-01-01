@@ -421,6 +421,10 @@ std::string Player::GetForceStoppedPlaylist() {
     std::lock_guard<std::mutex> lk(m_stateLock);
     return forceStoppedPlaylist;
 }
+std::string Player::GetScheduledPlaylistName() {
+    std::lock_guard<std::mutex> lk(m_stateLock);
+    return playlistName;
+}
 int Player::GetPriority() {
     std::lock_guard<std::mutex> lk(m_stateLock);
     return priority;

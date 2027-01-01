@@ -100,8 +100,6 @@ Scheduler::Scheduler() :
     m_lastLoadDate(0),
     m_lastProcTime(0),
     m_lastCommandCheckTime(0),
-    m_timeDelta(0),
-    m_timeDeltaThreshold(0),
     m_forcedNextPlaylist(SCHEDULE_INDEX_INVALID),
     m_lastBlockedTime(0),
     m_schedulesExtendBeyondDistance(false) {
@@ -373,10 +371,10 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
 
         // Schedule yesterday if needed to handle midnight crossovers
         if (dayOffset)
-            entry->pushStartEndTimes(now.tm_wday - 1, m_timeDelta, m_timeDeltaThreshold, currTime);
+            entry->pushStartEndTimes(now.tm_wday - 1, m_extensions, currTime);
 
         for (int i = now.tm_wday + dayOffset; i <= scheduleDistance; i += 2) {
-            entry->pushStartEndTimes(i, m_timeDelta, m_timeDeltaThreshold, currTime);
+            entry->pushStartEndTimes(i, m_extensions, currTime);
         }
     } else {
         dayIndex = ScheduleEntry::DayIndexToMask(dayIndex);
@@ -392,30 +390,30 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
     if ((now.tm_wday == 0) &&
         (entry->dayIndex != INX_ODD_DAY) && (entry->dayIndex != INX_EVEN_DAY) &&
         (dayIndex & INX_DAY_MASK_SATURDAY))
-        entry->pushStartEndTimes(-1, m_timeDelta, m_timeDeltaThreshold, currTime);
+        entry->pushStartEndTimes(-1, m_extensions, currTime);
 
     if ((entry->dayIndex != INX_ODD_DAY) && (entry->dayIndex != INX_EVEN_DAY)) {
         for (int weekOffset = 0; weekOffset <= scheduleDistance; weekOffset += 7) {
             if (dayIndex & INX_DAY_MASK_SUNDAY)
-                entry->pushStartEndTimes(INX_SUN + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_SUN + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_MONDAY)
-                entry->pushStartEndTimes(INX_MON + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_MON + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_TUESDAY)
-                entry->pushStartEndTimes(INX_TUE + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_TUE + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_WEDNESDAY)
-                entry->pushStartEndTimes(INX_WED + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_WED + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_THURSDAY)
-                entry->pushStartEndTimes(INX_THU + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_THU + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_FRIDAY)
-                entry->pushStartEndTimes(INX_FRI + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_FRI + weekOffset, m_extensions, currTime);
 
             if (dayIndex & INX_DAY_MASK_SATURDAY)
-                entry->pushStartEndTimes(INX_SAT + weekOffset, m_timeDelta, m_timeDeltaThreshold, currTime);
+                entry->pushStartEndTimes(INX_SAT + weekOffset, m_extensions, currTime);
         }
     }
 
@@ -423,8 +421,8 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
     time_t startTime = 0;
     time_t endTime = 0;
     for (auto& startEnd : entry->startEndTimes) {
-        startTime = startEnd.first;
-        endTime = startEnd.second;
+        startTime = startEnd.start;
+        endTime = startEnd.end;
 
         // Check to see if this occurrence is within the date range
         struct tm later;
@@ -445,7 +443,8 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
                         .entryIndex = index,
                         .ran = false,
                         .startTime = startTime,
-                        .endTime = startTime });
+                        .endTime = startTime,
+                        .configuredEnd = startEnd.configuredEnd });
         ScheduledItem& newItem = vec.back();
 
         if (!entry->playlist.empty()) {
@@ -466,7 +465,7 @@ void Scheduler::AddScheduledItems(ScheduleEntry* entry, int index, std::time_t l
                     if ((newItem.command == item.command) &&
                         (newItem.isPlaylist == item.isPlaylist) &&
                         (newItem.startTime == item.startTime) &&
-                        (newItem.endTime == item.endTime) &&
+                        (newItem.configuredEnd == item.configuredEnd) &&
                         (newItem.args.size() == item.args.size()) &&
                         SameFirstScheduleArg(newItem.args, item.args)) {
                         LogDebug(VB_SCHEDULE, "Marking playlist item as already ran:\n");
@@ -647,7 +646,9 @@ bool Scheduler::doScheduledPlaylist(const std::time_t now, const std::time_t ite
     DumpScheduledItem(itemTime, item);
 
     if (item.endTime <= now) {
-        SetItemRan(item, true);
+        // Not SetItemRan(): it may never have started, and can be put back when
+        // an extension ended it.
+        item.ran = true;
 
         // don't try to start if scheduled end has passed
         return false;
@@ -966,8 +967,11 @@ void Scheduler::CheckScheduledItems(bool restarted) {
                 ~InFlightGuard() {
                     std::unique_lock<std::recursive_mutex> lock(s->m_scheduleLock);
                     for (const auto& action : actions) {
-                        if (action.type == PlayerAction::Type::StartPlaylist)
+                        if (action.type == PlayerAction::Type::StartPlaylist) {
                             s->m_startsInFlight.erase({ action.startTime, action.entryIndex });
+                            if (!s->m_extensions.empty())
+                                s->m_extensions.back().startedSince.insert({ action.playlist, action.startTime });
+                        }
                     }
                 }
             } inFlightGuard{ this, actions };
@@ -1004,7 +1008,7 @@ void Scheduler::SetItemRan(ScheduledItem& item, bool ran) {
         return item.command == ranItem.command &&
                item.isPlaylist == ranItem.isPlaylist &&
                item.startTime == ranItem.startTime &&
-               item.endTime == ranItem.endTime &&
+               item.configuredEnd == ranItem.configuredEnd &&
                item.args.size() == ranItem.args.size() &&
                SameFirstScheduleArg(item.args, ranItem.args);
     });
@@ -1019,6 +1023,7 @@ void Scheduler::SetItemRan(ScheduledItem& item, bool ran) {
                         .ran = ran,
                         .startTime = item.startTime,
                         .endTime = item.endTime,
+                        .configuredEnd = item.configuredEnd,
                         .command = item.command,
                         .args = item.args,
                         .isPlaylist = item.isPlaylist });
@@ -1047,6 +1052,11 @@ void Scheduler::LoadScheduleFromFile(void) {
     m_schedulesExtendBeyondDistance = false;
     m_Schedule.clear();
     ClearScheduledItems();
+    // What one moved can start 12 hours after it (the most a Limit can be),
+    // go on for a day, and be extended by 12 hours itself.
+    std::erase_if(m_extensions, [loadTime](const ScheduleExtension& e) {
+        return e.madeAt < loadTime - (3 * SECONDS_PER_DAY);
+    });
 
     std::string playlistFile;
 
@@ -1723,14 +1733,29 @@ Json::Value Scheduler::GetScheduleRange(time_t rangeStart, time_t rangeEnd,
     return result;
 }
 
-void Scheduler::SetTimeDelta(int delta, int timeLimit) {
-    // Under the schedule lock: the load path reads and resets m_timeDelta
+bool Scheduler::Extend(int delta, int timeLimit) {
+    // Under the schedule lock: the load path reads and prunes m_extensions
     // there, and this runs on the command's thread.
     std::unique_lock<std::recursive_mutex> lock(m_scheduleLock);
-    m_timeDelta = m_timeDelta + delta;
-    m_timeDeltaThreshold = time(NULL) + timeLimit;
-    // Trigger a reload the next time Scheduler::ScheduleProc() is called
+    time_t now = time(NULL);
+    ScheduleExtension e{ .madeAt = now,
+                         .until = timeLimit > 0 ? now + timeLimit : 0,
+                         .delta = delta };
+    // Read before the stop time changes, as a shorter one can end the playlist
+    // right away.  One that is stopping already ends whatever its stop time.
+    if (Player::INSTANCE.GetStatus() == FPP_STATUS_PLAYLIST_PLAYING) {
+        e.playlist = Player::INSTANCE.GetScheduledPlaylistName();
+        e.playlistStart = Player::INSTANCE.GetOrigStartTime();
+    }
+    // Reloads the next time the schedule is looked at.  Set before the stop time
+    // changes: a playlist that ends right away isn't judged by the old schedule,
+    // as the load waits for the lock.
     m_loadSchedule = true;
+    if (!Player::INSTANCE.AdjustPlaylistStopTime(delta))
+        return false;
+
+    m_extensions.push_back(std::move(e));
+    return true;
 }
 
 bool Scheduler::StartNextScheduledItemNow() {
@@ -1852,10 +1877,7 @@ public:
             return std::make_unique<Command::ErrorResult>("Limit argument '" + args[1] + "' is not a number");
         }
 
-        if (Player::INSTANCE.AdjustPlaylistStopTime(seconds)) {
-            if (limit != 0) {
-                scheduler->SetTimeDelta(seconds, limit);
-            }
+        if (scheduler->Extend(seconds, limit)) {
             return std::make_unique<Command::Result>("Schedule Updated");
         }
         return std::make_unique<Command::ErrorResult>("Error extending Schedule");

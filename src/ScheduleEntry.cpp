@@ -636,7 +636,66 @@ static void mapTimeString(const std::string& tm, int& h, int& m, int& s) {
     }
 }
 
-void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold, time_t now) {
+/*
+ * Move the start and end of an occurrence as the extensions did, one after the
+ * other.  For a command, returns until when its times are skipped, as an
+ * extension put them at a time that had already passed; otherwise 0.
+ */
+time_t ScheduleEntry::ApplyExtensions(const std::vector<ScheduleExtension>& extensions, bool repeating,
+                                      time_t& start, time_t& end) const {
+    const bool command = playlist.empty();
+    const time_t configuredStart = start;
+    const time_t configuredEnd = end;
+    // Until when an extension can still move them
+    time_t startOpen = start;
+    time_t endOpen = end;
+    time_t skippedUntil = 0;
+    bool played = false; // since the first extension
+
+    for (const auto& e : extensions) {
+        // What has happened stays: a command that ran, the end of a playlist that
+        // has played.  A time that an extension put in the past, or that passed
+        // for a waiting playlist or an entry that repeats at an interval, can
+        // still be moved, so that an extension can be undone.  That goes on
+        // until the configured time, or the later one it had, has passed.
+        const bool waits = repeating || (!command && !played);
+
+        // What the limit reaches goes by the configured time, so that extending
+        // twice, or taking an extension back, moves the entries after the show
+        // as often as the show.
+        auto move = [&e, waits](time_t configured, time_t& moved, time_t& open) {
+            if ((open <= e.madeAt) || (configured >= e.until))
+                return false;
+            moved += e.delta;
+            if (moved <= e.madeAt)
+                open = std::max(open, configured);
+            else
+                open = waits ? std::max(moved, configured) : moved;
+            return true;
+        };
+
+        const bool single = !repeating && !command;
+        const bool playing = single && (e.playlist == playlist) && (e.playlistStart == start);
+        if (playing) {
+            // The end is the player's stop time, which it has moved.  With any
+            // other end the playlist could be played again once it stops.
+            end += e.delta;
+        } else {
+            if (move(configuredStart, start, startOpen) && command)
+                skippedUntil = (start <= e.madeAt) ? e.madeAt : 0;
+            move(configuredEnd, end, endOpen);
+        }
+
+        if (playing || (single && e.startedSince.count({ playlist, start }))) {
+            played = true;
+            startOpen = 0; // it keeps its start
+            endOpen = end;
+        }
+    }
+    return skippedUntil;
+}
+
+void ScheduleEntry::pushStartEndTimes(int dow, const std::vector<ScheduleExtension>& extensions, time_t now) {
     // Local copies, as in GetOccurrencesOnDate(): GetTimeFromSun() writes the
     // day's resolved time into them, and writing it into the entry's own
     // fields made each day start from the previous day's sun time.
@@ -672,6 +731,13 @@ void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold
         endTime = startTime;
     }
 
+    // Worked out before the check for what is over: an occurrence whose own time
+    // has passed can have been moved to a time still to come.
+    const bool repeating = (repeatInterval > 0) && (startTime != endTime);
+    time_t movedStart = startTime;
+    time_t movedEnd = endTime;
+    const time_t skippedUntil = ApplyExtensions(extensions, repeating, movedStart, movedEnd);
+
     // A command occurrence has no duration (the UI saves endTime = startTime),
     // so once its second passed it used to be dropped here -- by any reload in
     // the same second or a few seconds later, which is exactly the stall or
@@ -679,37 +745,29 @@ void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold
     // through the catch-up window; the scheduler's check window stops them
     // firing twice.
     time_t cutoff = playlist.empty() ? now - SCHEDULE_COMMAND_CATCHUP_S : now;
-    if (endTime < cutoff)
+    if (movedEnd < cutoff)
         return;
 
     if (!DateInRange(startTime, startDate, endDate)) {
         return;
     }
 
-    if (delta != 0) {
-        // Only adjust if the threshold and start times are in the future
-        if (deltaThreshold > now) {
-            if (deltaThreshold > startTime && startTime > now) {
-                startTime += delta;
-            }
+    const time_t configuredEnd = endTime;
+    startTime = movedStart;
+    endTime = movedEnd;
 
-            if (deltaThreshold > endTime) {
-                endTime += delta;
-            }
-        } else {
-            // if threshold time has passed, set delta back to 0
-            delta = 0;
-        }
-    }
+    // The catch-up must not run a skipped command, as undoing the move would
+    // then run it a second time.
+    auto skipped = [&](time_t start) { return start <= skippedUntil; };
 
     // Occurrences end where the next one starts, half-open like every endTime
     // check.  Ending a second early let a lower entry start in the gap (#3141).
-    if ((repeatInterval > 0) && (startTime != endTime)) {
+    if (repeating) {
         time_t horizon = now + SCHEDULE_REPEAT_HORIZON_S;
         time_t newEnd = std::min(startTime + repeatInterval, endTime);
         while ((startTime < endTime) && (startTime < horizon)) {
-            if (newEnd >= cutoff) {
-                startEndTimes.emplace_back(startTime, newEnd);
+            if ((newEnd >= cutoff) && !skipped(startTime)) {
+                startEndTimes.push_back({ startTime, newEnd, std::min(startTime + repeatInterval, configuredEnd) });
             }
             newEnd += repeatInterval;
             if (newEnd > endTime) {
@@ -717,8 +775,8 @@ void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold
             }
             startTime += repeatInterval;
         }
-    } else {
-        startEndTimes.emplace_back(startTime, endTime);
+    } else if (!skipped(startTime)) {
+        startEndTimes.push_back({ startTime, endTime, configuredEnd });
     }
 }
 
@@ -820,8 +878,8 @@ bool ScheduleEntry::OccursOnDate(int year, int month, int mday) {
  * This mirrors pushStartEndTimes() but is anchored to a real date instead of an
  * offset from the current week, and keeps occurrences that are already in the
  * past, so the calendar view can show any range the user navigates to.  The
- * scheduler's time delta is deliberately not applied - it is a transient
- * adjustment to the running schedule, not part of the configured schedule.
+ * extensions of Extend Schedule are deliberately not applied - they are a
+ * transient adjustment to the running schedule, not part of the configured one.
  *
  * The entry's enabled flag is not consulted here so callers can choose to show
  * disabled entries; filter on it yourself if you only want live occurrences.
