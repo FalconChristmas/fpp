@@ -343,6 +343,9 @@ function OnFPPDRestart () {
 		checkCommandListChanged();
 	}
 	_fppdWasRunning = isRunning;
+	if (isRunning && commandListMissed) {
+		PopulateCommandListCache(true);
+	}
 }
 
 function common_PageLoad_DOM_Setup () {
@@ -4471,7 +4474,7 @@ function SavePlaylistAs (name, options, callback) {
 			SetPlaylistName(name);
 
 			if ($('#tblPlaylistDetails').find('.playlistSelectedEntry').length)
-				EditPlaylistEntry();
+				EditPlaylistEntry(true);
 
 			$.jGrowl('Playlist Saved', { themeState: 'success' });
 			markCurrentPlaylistModified(false);
@@ -4908,13 +4911,20 @@ var playlistEntryAutoMatchPaused = false;
 // Bumped per sequence-media lookup and on each Edit, so a late reply is ignored.
 var playlistEntryMediaLookup = 0;
 
-function EditPlaylistEntry () {
+// Fills the form in from the selected entry.  Returns whether it did.
+function EditPlaylistEntry (quiet = false) {
 	if (!$('#tblPlaylistDetails').find('.playlistSelectedEntry').length) {
 		DialogError(
 			'No playlist item selected',
 			'Error: No playlist item selected.'
 		);
-		return;
+		return false;
+	}
+	if (
+		$('#tblPlaylistDetails .playlistSelectedEntry .entryType').html() == 'command' &&
+		CommandListMissing(quiet ? '' : 'Edit Playlist Entry')
+	) {
+		return false;
 	}
 
 	playlistEntryAutoMatchPaused = true;
@@ -4924,6 +4934,7 @@ function EditPlaylistEntry () {
 	} finally {
 		playlistEntryAutoMatchPaused = false;
 	}
+	return true;
 }
 
 function LoadPlaylistEntryIntoForm () {
@@ -11298,14 +11309,25 @@ function LoadCommandArg () {
 var commandList = '';
 var commandListByName = {};
 var extraCommands = '';
-function PopulateCommandListCache () {
-	if (typeof commandList != 'string') return;
+// fppd did not answer when the list was first wanted.  It is asked again once
+// the status says it is running, and then "commandListLoaded" is triggered on
+// the document.
+var commandListMissed = false;
+var commandListLoading = false;
+function PopulateCommandListCache (async = false) {
+	if (typeof commandList != 'string' || (async && commandListLoading)) return;
 
+	if (async) commandListLoading = true;
 	$.ajax({
 		dataType: 'json',
 		url: 'api/commands',
-		async: false,
+		async: async,
 		success: function (data) {
+			if (typeof commandList != 'string') return;
+
+			// For checkCommandListChanged(), which missed it too.
+			if (commandListMissed) _savedCommandListJSON = JSON.stringify(data);
+
 			commandList = data;
 			if (extraCommands != '') {
 				$.each(extraCommands, function (key, val) {
@@ -11316,8 +11338,38 @@ function PopulateCommandListCache () {
 			$.each(commandList, function (key, val) {
 				commandListByName[val['name']] = val;
 			});
+
+			if (commandListMissed) {
+				commandListMissed = false;
+				setTimeout(function () {
+					$(document).trigger('commandListLoaded');
+				}, 0);
+			}
+		},
+		error: function () {
+			if (typeof commandList == 'string') commandListMissed = true;
+		},
+		complete: function () {
+			if (async) commandListLoading = false;
 		}
 	});
+}
+
+// Whether fppd doesn't have the command.  Without its list that is not known.
+function IsCommandUnavailable (command) {
+	return (
+		command !== '' &&
+		typeof commandList != 'string' &&
+		!commandListByName.hasOwnProperty(command)
+	);
+}
+
+// For an editor that is no use without the list.  Says so if given a title.
+function CommandListMissing (title) {
+	PopulateCommandListCache();
+	if (typeof commandList != 'string') return false;
+	if (title) DialogError(title, 'fppd did not answer, so the list of commands is not loaded. Try again once fppd is running.');
+	return true;
 }
 
 // Eagerly capture the command list fingerprint once on page load so we can
@@ -15578,6 +15630,8 @@ function EditCommandTemplateSaved (row, data) {
 }
 
 function EditCommandTemplate (row, onReady = null) {
+	if (CommandListMissing('Edit Command')) return;
+
 	var command = $(row).find('.cmdTmplCommand').val();
 	var json = $(row).find('.cmdTmplJSON').text();
 
@@ -15621,6 +15675,19 @@ function GetCommandTemplateData (row) {
 	return data;
 }
 
+// Rows filled in while fppd's command list could not be loaded.
+var gblCommandTemplateRowsWithoutList = [];
+$(document).on('commandListLoaded', function () {
+	var rows = gblCommandTemplateRowsWithoutList;
+	gblCommandTemplateRowsWithoutList = [];
+	rows.forEach(function (row) {
+		if ($.contains(document.documentElement, row[0])) {
+			row.find('.cmdTmplCommand').empty();
+			FillInCommandTemplate(row, GetCommandTemplateData(row));
+		}
+	});
+});
+
 function FillInCommandTemplate (row, data) {
 	if (row.find('.cmdTmplName').val() == '' && data.hasOwnProperty('name')) {
 		row.find('.cmdTmplName').val(data.name);
@@ -15638,17 +15705,29 @@ function FillInCommandTemplate (row, data) {
 	// Check if command exists in the command list
 	var commandExists =
 		data.command !== '' && commandListByName.hasOwnProperty(data.command);
+	var commandUnavailable = IsCommandUnavailable(data.command);
+	if (
+		typeof commandList == 'string' &&
+		!gblCommandTemplateRowsWithoutList.some(function (r) {
+			return r[0] === row[0];
+		})
+	) {
+		gblCommandTemplateRowsWithoutList.push(row);
+	}
 
-	// If command doesn't exist in the dropdown, add it as a disabled option
+	// If command doesn't exist in the dropdown, add it as a disabled option.
+	// Not disabled while the list is missing: .val() skips a disabled option,
+	// and Scheduler's Save would store no command.
 	if (data.command !== '' && !commandExists) {
 		var $select = row.find('.cmdTmplCommand');
 		// Remove any previously added invalid option to avoid duplicates
 		$select.find('option.invalidCommandOption').remove();
 		// Add the invalid command as a disabled option, as text.
 		$select.prepend(
-			$('<option class="invalidCommandOption" disabled></option>')
+			$('<option class="invalidCommandOption"></option>')
+				.prop('disabled', commandUnavailable)
 				.val(data.command)
-				.text(data.command + ' (unavailable)')
+				.text(data.command + (commandUnavailable ? ' (unavailable)' : ''))
 		);
 	}
 
@@ -15658,7 +15737,7 @@ function FillInCommandTemplate (row, data) {
 		row.find('.cmdTmplPresetSlot').val(data.presetSlot);
 
 	// Add visual indicator if command is missing
-	if (data.command !== '' && !commandExists) {
+	if (commandUnavailable) {
 		row.addClass('commandPresetInvalidCommand');
 		row.find('.cmdTmplCommand').css('background-color', '#ffcccc');
 	} else {
@@ -15739,7 +15818,12 @@ function FillInCommandTemplate (row, data) {
 		var data = JSON.parse(json);
 		if (data.command != '') {
 			// Check if command exists before accessing its properties
-			if (!commandExists) {
+			if (!commandExists && !commandUnavailable) {
+				tip =
+					"<span class='tooltipSpan' style='display: block; text-align: left;'><b>Command: </b>" +
+					EscapeHtml(data.command) +
+					'<br>fppd did not answer, so the list of commands is not loaded yet.</span>';
+			} else if (!commandExists) {
 				tip =
 					"<span class='tooltipSpan' style='display: block; text-align: left; color: red;'><b>WARNING: Command not available</b><br>" +
 					'<b>Command: </b>' +
