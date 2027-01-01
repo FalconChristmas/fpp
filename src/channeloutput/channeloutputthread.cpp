@@ -336,6 +336,9 @@ void RunChannelOutputThread(void) {
 
     bool doForceOutput = false;
     bool sendWhileDisabled = false;
+    // The last wait was for a running sequence's next frame and a force
+    // request ended it, with that frame still the one to send.
+    bool forcedBeforeFrame = false;
     uint64_t forceSeen = outputForceRequests.load();
     // Every frame reads these shared values several times.  They are plain
     // values (frame number, rate, delay, on/off flags) that publish no other
@@ -359,7 +362,14 @@ void RunChannelOutputThread(void) {
         // starter saw a running thread and returned, and the thread idled
         // out under the effect.  Acquire, as for outputForceRequests.
         const uint64_t startsSeen = outputStartRequests.load(std::memory_order_acquire);
-        if (multiSync->isMultiSyncEnabled() && sequence->IsSequenceRunning()) {
+        // A forced pass before the frame is due is an extra one: it sends the
+        // frame with what is new over it (bridged data), and the regular pass,
+        // still due when it was, sends it again and moves on.  Moving on here
+        // too played a sequence one frame further for every forced pass, so
+        // DDP pushes or sync packets coming in nearly doubled its speed.
+        const bool extraPass = forcedBeforeFrame && startTime < nextFrameTime && sequence->IsSequenceRunning();
+        // Remotes take the packet's arrival for when the frame is due.
+        if (!extraPass && multiSync->isMultiSyncEnabled() && sequence->IsSequenceRunning()) {
             // Per-frame string copy under an uncontended leaf lock: the name is
             // short and the only writers are the open/close paths, so this costs
             // far less than the sync packet it feeds.
@@ -396,7 +406,7 @@ void RunChannelOutputThread(void) {
 
         sendTime = GetMonotonicTimeMicros();
 
-        if (sequence->IsSequenceRunning() || (onceMore >= 1)) {
+        if (!extraPass && (sequence->IsSequenceRunning() || (onceMore >= 1))) {
             if (sequence->IsSequenceRunning()) {
                 // Taken in one step: media sync sets it from another thread,
                 // and a skip it set between a read and a reset was lost.
@@ -570,6 +580,7 @@ void RunChannelOutputThread(void) {
             // The frame just read goes out at the next wake.
             PublishNextSend((long)channelOutputFrame.load(relaxed), nextFrameTime);
         }
+        forcedBeforeFrame = false;
         long dt = (nextFrameTime - GetMonotonicTimeMicros()) * 1000;
         if (RunThread.load(relaxed) && dt > 0) {
             // With no sequence running the wait is the bridging interval
@@ -580,6 +591,7 @@ void RunChannelOutputThread(void) {
             // left to the interval its lights started up to 50 ms behind
             // their sound.  While a sequence runs this never fires.
             const bool runningAtSleep = sequence->IsSequenceRunning();
+            const uint64_t loadedAtSleep = sequence->FramesLoaded();
             if (outputThreadCond.wait_for(lock, std::chrono::nanoseconds(dt),
                                           [&forceSeen, runningAtSleep]() {
                                               return outputForceRequests.load() != forceSeen ||
@@ -590,6 +602,9 @@ void RunChannelOutputThread(void) {
                     nextFrameTime = 0;
                 } else {
                     LogDebug(VB_CHANNELOUT, "Forced output\n");
+                    // Not when another sequence was opened meanwhile: its
+                    // first frame hasn't gone out yet.
+                    forcedBeforeFrame = runningAtSleep && sequence->FramesLoaded() == loadedAtSleep;
                 }
             }
         }

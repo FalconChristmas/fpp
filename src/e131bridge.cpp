@@ -311,6 +311,9 @@ bool InputsEnabled() {
 }
 
 // prototypes for functions below
+// These return true to have the data sent out now, on a sync packet or a DDP
+// push.  Not while the data is ignored for a running sequence: there is
+// nothing new to send.
 bool Bridge_StoreData(uint8_t* bridgeBuffer, long long packetTime, int msgLen);
 bool Bridge_StoreDDPData(uint8_t* bridgeBuffer, long long packetTime, int msgLen);
 void BridgeShutdownUDP(bool reloading);
@@ -1190,7 +1193,7 @@ bool Bridge_StoreData(uint8_t* bridgeBuffer, long long packetTime, int msgLen) {
                msgLen > E131_EXTENDED_PACKET_TYPE_INDEX) {
         if (bridgeBuffer[E131_EXTENDED_PACKET_TYPE_INDEX] == VECTOR_E131_EXTENDED_SYNCHRONIZATION) {
             e131SyncPackets++;
-            return true;
+            return !sequence->IsIgnoringBridgeData();
         }
         e131Errors++;
         LogDebug(VB_E131BRIDGE, "Unknown e1.31 extended packet type %d\n", (int)bridgeBuffer[E131_EXTENDED_PACKET_TYPE_INDEX]);
@@ -1203,7 +1206,7 @@ bool Bridge_StoreData(uint8_t* bridgeBuffer, long long packetTime, int msgLen) {
 
 bool Bridge_HandleArtNetSync(uint8_t* bridgeBuffer, long long packetTime) {
     // sync packet
-    return true;
+    return !sequence->IsIgnoringBridgeData();
 }
 bool Bridge_StoreArtNetData(uint8_t* bridgeBuffer, long long packetTime) {
     if (bridgeBuffer[9] == 0x50 && bridgeBuffer[8] == 0x00) {
@@ -1456,7 +1459,7 @@ bool Bridge_StoreDDPData(uint8_t* bridgeBuffer, long long packetTime, int msgLen
     } else {
         LogExcess(VB_E131BRIDGE, "DDP packet for id %d ignored\n", (int)bridgeBuffer[3]);
     }
-    return push;
+    return push && !sequence->IsIgnoringBridgeData();
 }
 
 static inline bool IsArtNetInputType(int type) {

@@ -91,6 +91,13 @@ public:
     int SequenceIsPaused(void);
 
     bool hasBridgeData();
+    // A sequence is running and Bridge Data Priority puts it first: bridge
+    // data that comes in now is dropped.
+    bool IsIgnoringBridgeData();
+    // Whether m_seqData holds a processed frame, which ProcessSequenceData()
+    // must not start from again.  setDataNotProcessed() says that it doesn't,
+    // not that there is something new to process; FPP itself no longer calls
+    // it, a plugin may.
     bool isDataProcessed() const { return m_dataProcessed.load(std::memory_order_acquire); }
     void setDataNotProcessed() { m_dataProcessed = false; }
 
@@ -186,7 +193,7 @@ private:
     float m_seqRefreshRate;
     int m_remoteBlankCount;
     // Set by whichever thread processed the frame (normally the output
-    // thread) and cleared by the bridge receive path and sequence loads.
+    // thread) and cleared by frame reads, sequence loads and blanking.
     std::atomic<bool> m_dataProcessed;
     // Frames ReadSequenceData() has put in m_seqData.  Advanced under
     // m_sequenceLock; see ReadNextSequenceData().
