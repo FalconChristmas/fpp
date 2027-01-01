@@ -161,8 +161,8 @@ require_once '../config.php';
 <td>If payload is "1", will turn on repeat, otherwise it is turned off</td>
 </tr>
 <tr>
-<td>/set/playlist/${PLAYLISTNAME}/sectionPosition</td>
-<td>Payload contains an integer for the position in the playlist (0 based)</td>
+<td>/set/playlist/${PLAYLISTNAME}/startPosition</td>
+<td>Sets the item in the playlist (zero based) to play next, once the current item ends. Items are counted across the lead-in, main playlist and lead-out.</td>
 </tr>
 <tr>
 <td>/set/playlist/${PLAYLISTNAME}/stop/now</td>

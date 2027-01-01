@@ -282,7 +282,7 @@ There are also Playlist specific topics. Currently, ${PLAYLIST} is ignored for a
 * set/playlist/${PLAYLISTNAME}/next - Forces playing of the the next item in the playlist. (payload ignored)
 * set/playlist/${PLAYLISTNAME}/prev - Forces playing of the previous item in the playlist (payload ignored)
 * set/playlist/${PLAYLISTNAME}/repeat - Sets if the playlist will be repeated or terminate when done. (payload should be 0 or 1)
-* set/playlist/${PLAYLISTNAME}/startPosition - Sets the item in the playlist (zero based) to play next. Does not immediately stop current item .
+* set/playlist/${PLAYLISTNAME}/startPosition - Sets the item in the playlist (zero based) to play next. Does not immediately stop current item. Items are counted across the lead-in, main playlist and lead-out, and a sub-playlist is one item. It is used once; a stop, next, prev or another start forgets it. A number the playlist doesn't have is ignored, as is any number once the playlist is stopping gracefully.
 * set/playlist/${PLAYLISTNAME}/stop/now - Forces the playlist to stop immediately.
 * set/playlist/${PLAYLISTNAME}/stop/graceful - gracefully stop playlist
 * set/playlist/${PLAYLISTNAME}/stop/afterloop - Allow playlist to finish current loop then stop.

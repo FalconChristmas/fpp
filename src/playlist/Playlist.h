@@ -86,6 +86,7 @@ public:
     void InsertPlaylistImmediate(const std::string& filename, const int startPosition = -1, const int endPos = -1);
 
     void SetPosition(int position);
+    void SetNextItem(const std::string& item);
     void SetRepeat(int repeat);
 
     void RandomizeMainPlaylist();
@@ -152,6 +153,8 @@ private:
     int StartInternal(bool keepStatus);
 
     bool WillStopAfterCurrent();
+    bool IsLoadedRow(long row);
+    void GoToRequestedItem();
 
     // Ready the media of the entry that plays next while the current one is
     // in its last second (PrepareMediaOutput()), so the next video starts
@@ -323,6 +326,10 @@ private:
     // pauses the playlist must wait for the paused entry to resume and finish,
     // not start at once.
     bool m_insertedPlaylistImmediate = false;
+
+    // The item SetNextItem() asked for, a row of the playlist file counted
+    // across its sections, or -1.  Not m_startPosition, which only Start() reads.
+    int m_requestedItem = -1;
 
     // The insert InsertPlaylistImmediate() paused the current entry for, until
     // the main loop starts it.  Apart from m_insertedPlaylist, which waits for
