@@ -23,6 +23,7 @@
 #include <set>
 
 #include "../log.h"
+#include "VideoMask.h"
 #include "mediaoutput.h"
 
 #if __has_include(<xf86drm.h>)
@@ -205,7 +206,7 @@ void SetMediaHoldListener(void (*listener)(int fd, uint32_t connectorId)) {
     s_mediaHoldListener = listener;
 }
 
-Lease AcquireLease(const std::string& cardPath, int connectorId) {
+static Lease TakeLease(const std::string& cardPath, int connectorId) {
     Lease lease;
     lease.cardPath = cardPath;
     if (connectorId <= 0) {
@@ -365,6 +366,15 @@ Lease AcquireLease(const std::string& cardPath, int connectorId) {
     return lease;
 }
 
+Lease AcquireLease(const std::string& cardPath, int connectorId) {
+    Lease lease = TakeLease(cardPath, connectorId);
+    if (lease.fd >= 0) {
+        // Up before the kmssink exists, so no frame shows without it.
+        VideoMask::Show(cardPath, connectorId);
+    }
+    return lease;
+}
+
 void RetireLease(Lease& lease) {
     if (lease.fd < 0 || lease.connectorId <= 0 || lease.retired) {
         return;
@@ -378,6 +388,7 @@ void ReleaseLease(Lease& lease) {
     if (lease.fd < 0) {
         return;
     }
+    VideoMask::Hide(lease.cardPath, lease.connectorId);
     {
         std::lock_guard<std::mutex> lock(s_lock);
         auto it = s_cards.find(lease.cardPath);

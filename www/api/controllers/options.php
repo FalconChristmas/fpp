@@ -427,6 +427,26 @@ function GetOptions_FrameBuffer()
 }
 
 /**
+ * Returns the images that can be laid over HDMI video as a mask.
+ *
+ * @return string JSON object mapping image names to themselves, after a "None" entry.
+ */
+function GetOptions_VideoMask()
+{
+    global $settings;
+
+    $images = array('None' => '');
+    $files = @scandir($settings['imageDirectory']);
+    foreach ($files ? $files : array() as $file) {
+        if (preg_match('/\.(png|gif|bmp|jpe?g)$/i', $file)) {
+            $images[$file] = $file;
+        }
+    }
+
+    return json($images);
+}
+
+/**
  * Returns the available locale options from the FPP `etc/locale` directory.
  *
  * @return string JSON object mapping locale names to themselves, sorted alphabetically.
@@ -723,6 +743,8 @@ function GetOptions()
             return GetOptions_VideoOutput(1);
         case 'TimeZone':
             return GetOptions_TimeZone();
+        case 'VideoMask':
+            return GetOptions_VideoMask();
         case 'VideoOutput':
             return GetOptions_VideoOutput(0);
         case 'GPIOS':
