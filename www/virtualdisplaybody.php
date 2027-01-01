@@ -1,3 +1,4 @@
+<?php require_once __DIR__ . '/common/virtualDisplayMap.inc.php'; ?>
 <script>
 	var cellColors = [];
 	var scaleMap = [];
@@ -25,15 +26,12 @@
 	}
 	echo "var pixelSize = " . $pixelSize . ";\n";
 
-	$f = fopen($settings['configDirectory'] . '/virtualdisplaymap', "r");
-	if ($f) {
-		$line = fgets($f);
-		if (preg_match('/^#/', $line))
-			$line = fgets($f);
-		$line = trim($line);
-		$parts = explode(',', $line);
-		$previewWidth = $parts[0];
-		$previewHeight = $parts[1];
+	$mapFile = $settings['configDirectory'] . '/virtualdisplaymap';
+	$mapProblem = VirtualDisplayMapProblem($mapFile);
+	$f = @fopen($mapFile, "r");
+	$size = $f ? ReadVirtualDisplayMapSize($f) : null;
+	if ($size) {
+		list($previewWidth, $previewHeight) = $size;
 
 		if (($previewWidth / $previewHeight) > ($canvasWidth / $canvasHeight))
 			$canvasHeight = (int) ($canvasWidth * $previewHeight / $previewWidth);
@@ -54,6 +52,10 @@
 
 			$line = trim($line);
 			$entry = explode(",", $line);
+
+			// A damaged line, which would end the page here
+			if (!IsVirtualDisplayMapPixel($entry))
+				continue;
 
 			$ox = $entry[0];
 			$oy = $previewHeight - $entry[1];
@@ -231,6 +233,10 @@
 			for (j = 0; j < locs.length; j++) {
 				var s = scaleMap[locs[j]];
 
+				// fppd has a pixel for a damaged line of the map, the page none
+				if (!s)
+					continue;
+
 				// Draw a circle if size is greater than one pixel
 				if (s.size > 1) {
 					bctx.beginPath();
@@ -357,6 +363,11 @@
 
 </script>
 
+<?php if ($mapProblem != ''): ?>
+	<div id="virtualDisplayMapProblem" class="alert alert-warning" role="alert">
+		<?= $mapProblem ?>
+	</div>
+<?php endif; ?>
 <input type='button' id='stopButton' onClick='stopSSE();' value='Stop Virtual Display'><br>
 <table border=0>
 	<tr>

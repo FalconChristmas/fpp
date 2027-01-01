@@ -16,6 +16,7 @@
 
 <h4>Tips</h4>
 <ul>
+    <li>A note above the preview says when this device has no pixel map, or one without pixels, and how to upload it from xLights.</li>
     <li>If the preview stays blank, check that the virtual output is <b>Enabled</b> in <b>Input/Output Setup → Channel Outputs</b> and that its channel range matches the sequences you are playing.</li>
     <li>The virtual display adds no load to real pixels — you can keep it open on a laptop while testing on the live rig, but closing it saves a small amount of browser CPU.</li>
     <li>Use it together with <b>Display Testing</b> to isolate a channel range and see exactly how the preview maps that range onto the virtual layout.</li>
