@@ -48,6 +48,7 @@
 #include <string>
 #include <strings.h>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -85,6 +86,40 @@ static std::mutex s_listenerQuiesceLock;
 static std::condition_variable s_listenerQuiesceCV;
 static int s_listenersInFlight = 0;
 static bool s_listenersShutdown = false;
+
+// The configured remotes whose name could not be looked up when the
+// destinations were last loaded: they were left out, and
+// RetryUnresolvedRemotes() tries them again.  Guarded by m_unicastUpdateLock.
+static std::set<std::string> s_unresolvedRemotes;
+
+// Those lookups, which block for seconds, run on a thread of their own.
+struct RemoteLookups {
+    std::mutex lock;
+    bool running = false;
+    std::map<std::string, uint32_t> found; // name -> address
+};
+static std::shared_ptr<RemoteLookups> s_remoteLookups = std::make_shared<RemoteLookups>();
+static constexpr long long REMOTE_LOOKUP_INTERVAL_MS = 10000;
+
+// A command for hosts whose address has to be looked up first.
+struct CommandLookup {
+    std::map<std::string, std::string> hosts; // what to look up -> name in the packet
+    std::set<std::string> addresses;          // those that have had the command
+    std::string cmd;
+    std::vector<std::string> args;
+};
+// Those lookups block for seconds too, and commands run on the main loop: each
+// name is looked up on a thread of its own, so that a slow one holds up no
+// other.  The commands given for it in the meantime wait for that one lookup,
+// and are then sent in the order they were given.  Defined ahead of INSTANCE,
+// like the above.
+struct CommandLookups {
+    std::mutex lock; // also held for the sending, which `stopped` ends
+    std::map<std::string, std::vector<std::shared_ptr<CommandLookup>>> waiting; // by name, while it is looked up
+    bool stopped = false;
+    std::set<std::string> failed; // logged when a name's lookup starts to fail, not for every command
+};
+static std::shared_ptr<CommandLookups> s_commandLookups = std::make_shared<CommandLookups>();
 
 // Serializes OpenControlSockets(): it is reached lazily from several threads
 // (the main loop, command and API threads), which could each see no socket
@@ -244,6 +279,56 @@ static bool GetIPForHost(std::string& target) {
 // 169.254/16: what an interface holds when DHCP hasn't answered (yet).
 static bool IsIPv4LinkLocal(const std::string& address) {
     return startsWith(address, "169.254.");
+}
+
+// Whether `address` is on the network of one of this host's interfaces.
+static bool IsOnLocalNetwork(const std::string& address) {
+    struct in_addr a;
+    struct ifaddrs* interfaces = nullptr;
+    if (inet_pton(AF_INET, address.c_str(), &a) != 1 || getifaddrs(&interfaces) != 0) {
+        return false;
+    }
+    bool found = false;
+    for (struct ifaddrs* i = interfaces; i && !found; i = i->ifa_next) {
+        if (i->ifa_addr && i->ifa_netmask && i->ifa_addr->sa_family == AF_INET &&
+            (i->ifa_flags & IFF_UP) && (i->ifa_flags & IFF_RUNNING)) {
+            uint32_t mine = ((struct sockaddr_in*)i->ifa_addr)->sin_addr.s_addr;
+            uint32_t mask = ((struct sockaddr_in*)i->ifa_netmask)->sin_addr.s_addr;
+            found = mask != 0 && ((a.s_addr ^ mine) & mask) == 0;
+        }
+    }
+    freeifaddrs(interfaces);
+    return found;
+}
+
+// The one address to reach a system at that is listed under several, each with
+// the time it was last seen there.  One it has lost (a new DHCP lease, a cable
+// pulled) stays listed for up to two hours, so only those announced last count:
+// a system announces all it has at once.  Of these, prefer one on a network
+// this host is on too: the others may not be reachable from here.
+static std::string AddressToReach(const std::vector<std::pair<unsigned long, std::string>>& seen) {
+    static constexpr unsigned long SAME_ANNOUNCEMENT_S = 10;
+    if (seen.size() == 1) {
+        return seen[0].second;
+    }
+    unsigned long newest = 0;
+    for (auto& s : seen) {
+        newest = std::max(newest, s.first);
+    }
+    std::string best;
+    std::tuple<bool, bool, unsigned long> bestRank;
+    for (auto& [when, address] : seen) {
+        if (when + SAME_ANNOUNCEMENT_S < newest) {
+            continue;
+        }
+        std::tuple<bool, bool, unsigned long> rank(IsOnLocalNetwork(address), !IsIPv4LinkLocal(address), when);
+        // Of equals the last one listed, which was learned last
+        if (best.empty() || rank >= bestRank) {
+            best = address;
+            bestRank = rank;
+        }
+    }
+    return best;
 }
 
 // Adds the hosts in a comma-separated remote list setting (MultiSyncRemotes,
@@ -2192,6 +2277,7 @@ void MultiSync::PeriodicPing() {
     }
 
     CheckSystemInfoRefreshes();
+    RetryUnresolvedRemotes();
 }
 
 // How often a remote's HTTP-fetched detail is refreshed, how soon a failed
@@ -2730,7 +2816,7 @@ void MultiSync::PingSingleRemote(MultiSyncSystem& sys, int discover) {
         }
         len = CreatePingPacket(m_localSystems[0], outBuf, discover);
     }
-    SendUnicastPacket(sys.address, outBuf, len);
+    SendUnicastPacket(sys.address, outBuf, len, false);
 }
 int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int discover) {
     ControlPkt* cpkt = (ControlPkt*)outBuf;
@@ -3296,6 +3382,15 @@ void MultiSync::ShutdownSync(void) {
         m_plugins.clear();
     }
 
+    {
+        // A lookup under way can't be waited for; what it finds is dropped.
+        std::lock_guard<std::mutex> lock(s_commandLookups->lock);
+        if (!s_commandLookups->waiting.empty() && !s_commandLookups->stopped) {
+            LogWarn(VB_SYNC, "Stopping: commands for hosts that are still being looked up are not sent\n");
+        }
+        s_commandLookups->stopped = true;
+    }
+
     std::unique_lock<std::mutex> lock(m_socketLock);
     if (m_broadcastSock >= 0) {
         close(m_broadcastSock);
@@ -3393,6 +3488,113 @@ int MultiSync::OpenControlSockets() {
     return 1;
 }
 
+// Hands m_destAddr's new contents to the send path.  The caller holds
+// m_socketLock: each mmsghdr points at its own element of m_destAddr, so the
+// two vectors must be rebuilt together and never observed half-updated by
+// SendControlPacketViaMsgs().
+void MultiSync::SetSyncDestinations(std::vector<struct sockaddr_in>&& addrs) {
+    m_destAddr = std::move(addrs);
+    m_destMsgs.clear();
+    m_destMsgs.reserve(m_destAddr.size());
+    for (size_t x = 0; x < m_destAddr.size(); x++) {
+        struct mmsghdr msg;
+        memset(&msg, 0, sizeof(msg));
+
+        msg.msg_hdr.msg_name = &m_destAddr[x];
+        msg.msg_hdr.msg_namelen = sizeof(sockaddr_in);
+        msg.msg_hdr.msg_iov = &m_destIovec;
+        msg.msg_hdr.msg_iovlen = 1;
+        msg.msg_len = 0;
+        m_destMsgs.push_back(msg);
+    }
+    LogDebug(VB_SYNC, "%d Remote Sync systems configured\n",
+             (int)m_destAddr.size());
+}
+
+// A remote entered by name that was still booting, or a network that wasn't
+// up, when fppd started: look its name up again until it can be, and add it.
+// Called on the main loop, about once a second.
+void MultiSync::RetryUnresolvedRemotes() {
+    // A reload on another thread holds this while it looks names up.  Don't
+    // wait for it here, on the thread that reads the sync packets.
+    std::unique_lock<std::mutex> updateLock(m_unicastUpdateLock, std::try_to_lock);
+    if (!updateLock) {
+        return;
+    }
+
+    std::map<std::string, uint32_t> found;
+    bool running;
+    {
+        std::lock_guard<std::mutex> l(s_remoteLookups->lock);
+        running = s_remoteLookups->running;
+        found.swap(s_remoteLookups->found);
+    }
+    if (s_unresolvedRemotes.empty()) {
+        return;
+    }
+
+    std::vector<struct sockaddr_in> addrs;
+    for (auto& f : found) {
+        // Not one that was taken off the list, or loaded, in the meantime
+        if (s_unresolvedRemotes.erase(f.first)) {
+            LogInfo(VB_SYNC, "Remote hostname %s can be looked up now, syncing it\n", f.first.c_str());
+            struct sockaddr_in newRemote;
+            memset(&newRemote, 0, sizeof(newRemote));
+            newRemote.sin_family = AF_INET;
+            newRemote.sin_port = htons(FPP_CTRL_PORT);
+            newRemote.sin_addr.s_addr = f.second;
+            addrs.push_back(newRemote);
+        }
+    }
+    if (!addrs.empty()) {
+        {
+            std::unique_lock<std::mutex> lock(m_socketLock);
+            addrs.insert(addrs.begin(), m_destAddr.begin(), m_destAddr.end());
+            SetSyncDestinations(std::move(addrs));
+        }
+        updateLock.unlock();
+        // It dedupes itself against m_destAddr; see ReloadSyncDestinations().
+        if (m_sendUnicast) {
+            UpdateUnicastDestinations();
+        }
+        return;
+    }
+    if (running) {
+        return;
+    }
+
+    // Often, as a failed lookup is cached for 30 s and a new network address
+    // empties that cache; in between this asks no name server.
+    static long long lastLookup = 0;
+    long long now = GetMonotonicTimeMS();
+    if (now - lastLookup < REMOTE_LOOKUP_INTERVAL_MS) {
+        return;
+    }
+    lastLookup = now;
+
+    std::lock_guard<std::mutex> l(s_remoteLookups->lock);
+    s_remoteLookups->running = true;
+    try {
+        // Detached, and holding only the shared results: a lookup still
+        // stalled when fppd stops must not hold it up.
+        std::thread([state = s_remoteLookups, names = s_unresolvedRemotes]() {
+            SetThreadName("FPP-SyncLookup");
+            for (auto& name : names) {
+                uint32_t address = 0;
+                if (ResolveHostToIPv4(name, address)) {
+                    // Each at once: the next name may stall for seconds
+                    std::lock_guard<std::mutex> l(state->lock);
+                    state->found[name] = address;
+                }
+            }
+            std::lock_guard<std::mutex> l(state->lock);
+            state->running = false;
+        }).detach();
+    } catch (const std::system_error&) {
+        s_remoteLookups->running = false; // tried again at the next interval
+    }
+}
+
 void MultiSync::ReloadSyncDestinations() {
     // Same lock UpdateUnicastDestinations() uses, for the same reason: the
     // resolve step below is slow and runs without m_socketLock, so two
@@ -3424,6 +3626,7 @@ void MultiSync::ReloadSyncDestinations() {
     // network lookup and must not run while m_socketLock is held, since that
     // lock is taken by the send path on the output thread every frame.
     std::vector<struct sockaddr_in> newAddrs;
+    s_unresolvedRemotes.clear();
     for (auto& s : remotes) {
         LogDebug(VB_SYNC, "Setting up Remote Sync for %s\n", s.c_str());
         struct sockaddr_in newRemote;
@@ -3449,6 +3652,7 @@ void MultiSync::ReloadSyncDestinations() {
                        "Error looking up Remote hostname: %s\n",
                        s.c_str());
                 valid = false;
+                s_unresolvedRemotes.insert(s);
             } else {
                 newRemote.sin_addr.s_addr = resolved;
             }
@@ -3469,26 +3673,8 @@ void MultiSync::ReloadSyncDestinations() {
     m_sendUnicast = sendUnicast;
 
     {
-        // Swap the whole list in at once.  Each mmsghdr points at its own
-        // element of m_destAddr, so the two vectors must be rebuilt together
-        // and never observed half-updated by SendControlPacketViaMsgs().
         std::unique_lock<std::mutex> lock(m_socketLock);
-        m_destAddr = std::move(newAddrs);
-        m_destMsgs.clear();
-        m_destMsgs.reserve(m_destAddr.size());
-        for (size_t x = 0; x < m_destAddr.size(); x++) {
-            struct mmsghdr msg;
-            memset(&msg, 0, sizeof(msg));
-
-            msg.msg_hdr.msg_name = &m_destAddr[x];
-            msg.msg_hdr.msg_namelen = sizeof(sockaddr_in);
-            msg.msg_hdr.msg_iov = &m_destIovec;
-            msg.msg_hdr.msg_iovlen = 1;
-            msg.msg_len = 0;
-            m_destMsgs.push_back(msg);
-        }
-        LogDebug(VB_SYNC, "%d Remote Sync systems configured\n",
-                 (int)m_destAddr.size());
+        SetSyncDestinations(std::move(newAddrs));
 
         if (!sendUnicast) {
             // "Send to ALL KNOWN remotes" is off, so drop that list rather than
@@ -3884,7 +4070,7 @@ void MultiSync::SendMulticastPacket(void* outBuf, int len) {
         }
     }
 }
-void MultiSync::SendUnicastPacket(const std::string& address, void* outBuf, int len) {
+int MultiSync::SendUnicastPacket(const std::string& address, void* outBuf, int len, bool retry) {
     if (WillLog(LOG_EXCESSIVE, VB_SYNC)) {
         LogExcess(VB_SYNC, "SendControlPacket()\n");
         HexDump("Sending Control packet with contents:", outBuf, len, VB_SYNC);
@@ -3901,18 +4087,20 @@ void MultiSync::SendUnicastPacket(const std::string& address, void* outBuf, int 
     }
     dest_addr.sin_port = htons(FPP_CTRL_PORT);
     std::unique_lock<std::mutex> lock(m_socketLock);
+    // A start time of 0 leaves no budget, so one attempt
+    long long startTime = retry ? GetMonotonicTimeMS() : 0;
     if (m_controlSock >= 0) {
-        sendto(m_controlSock, outBuf, len, MSG_DONTWAIT, (struct sockaddr*)&dest_addr, sizeof(dest_addr));
-    } else {
-        int uSock = OpenSocket(AF_INET, SOCK_DGRAM, 0);
-        if (uSock < 0) {
-            LogErr(VB_SYNC, "Error opening Unicast socket\n");
-            return;
-        }
-
-        sendto(uSock, outBuf, len, MSG_DONTWAIT, (struct sockaddr*)&dest_addr, sizeof(dest_addr));
-        close(uSock);
+        return SendDatagramBounded(m_controlSock, outBuf, len, dest_addr, startTime);
     }
+    int uSock = OpenSocket(AF_INET, SOCK_DGRAM, 0);
+    if (uSock < 0) {
+        int err = errno;
+        LogErr(VB_SYNC, "Error opening Unicast socket\n");
+        return err;
+    }
+    int err = SendDatagramBounded(uSock, outBuf, len, dest_addr, startTime);
+    close(uSock);
+    return err;
 }
 
 bool MultiSync::FillInInterfaces() {
@@ -5078,6 +5266,39 @@ void MultiSync::ProcessFPPCommandPacket(ControlPkt* pkt, int len, MultiSyncStats
     }
 }
 
+// One FPP Command packet, naming `host` ("" for every one), to `address` or, with
+// none, to the usual sync destinations.
+void MultiSync::SendFPPCommandTo(const std::string& host, const std::string& address, const std::string& cmd, const std::vector<std::string>& args) {
+    char outBuf[2048];
+    static_assert(sizeof(ControlPkt) + MAX_MS_PAYLOAD <= sizeof(outBuf), "outBuf must hold the largest packet");
+    bzero(outBuf, sizeof(outBuf));
+
+    ControlPkt* cpkt = (ControlPkt*)outBuf;
+    InitControlPacket(cpkt);
+    cpkt->pktType = CTRL_PKT_FPPCOMMAND;
+
+    int pos = sizeof(ControlPkt);
+    auto appendField = [&](const std::string& v) {
+        memcpy(&outBuf[pos], v.c_str(), v.length() + 1);
+        pos += v.length() + 1;
+    };
+    outBuf[pos++] = (unsigned char)args.size();
+    appendField(host);
+    appendField(cmd);
+    for (auto& a : args) {
+        appendField(a);
+    }
+    cpkt->extraDataLen = pos - sizeof(ControlPkt);
+
+    if (address.empty()) {
+        SendControlPacket(outBuf, pos);
+    } else if (int err = SendUnicastPacket(address, outBuf, pos, true)) {
+        // Not repeated like a sync packet, so it is lost to that host
+        LogErr(VB_SYNC, "ERROR: FPP Command \"%s\" not sent to %s (%s): %s\n",
+               TruncateForLog(cmd).c_str(), host.c_str(), address.c_str(), FPPstrerror(err));
+    }
+}
+
 void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string& cmd, const std::vector<std::string>& args) {
     if (m_controlSock < 0) {
         OpenControlSockets();
@@ -5098,69 +5319,151 @@ void MultiSync::SendFPPCommandPacket(const std::string& host, const std::string&
                TruncateForLog(cmd).c_str(), (int)args.size());
         return;
     }
+    // Who gets it: the host the packet names ("" for every one), and where it
+    // is sent ("" for the usual sync destinations).
+    std::vector<std::pair<std::string, std::string>> targets;
+    CommandLookup lookup;
+    bool runHere = false;
+    if (host == "") {
+        targets.emplace_back("", "");
+        // Run it here directly: multicast and unicast don't loop back, and the
+        // broadcast copies that do are dropped as our own (IsOwnEcho).
+        runHere = true;
+    } else {
+        // Each named host gets a packet of its own, sent straight to it: the
+        // usual destinations need not include it (a player, or one added by
+        // hand).  It names that host alone, so nothing else runs it, and a
+        // system named twice, by name and by the address chosen for that name,
+        // is sent it once.
+        for (auto& name : split(host, ',')) {
+            TrimWhiteSpace(name);
+            if (name.empty()) {
+                continue;
+            }
+            // The addresses it is listed under and when each was seen, by system
+            std::map<std::string, std::vector<std::pair<unsigned long, std::string>>> known;
+            {
+                // This can run on API/command threads, so neither list of
+                // systems may be read without m_systemsLock.
+                std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
+                if (MyHostMatches(name, m_hostname, m_localSystems)) {
+                    runHere = true;
+                    // Should another name turn out to be this system too
+                    for (auto& sys : m_localSystems) {
+                        lookup.addresses.insert(sys.address);
+                    }
+                    continue;
+                }
+                for (auto& sys : m_remoteSystems) {
+                    if (sys.hostname == name && sys.address.find(':') == std::string::npos) {
+                        known[sys.uuid.empty() ? sys.address : sys.uuid].emplace_back(sys.lastSeen, sys.address);
+                    }
+                }
+            }
+            if (known.empty()) {
+                known[name].emplace_back(0, name);
+            }
+            for (auto& k : known) {
+                std::string address = AddressToReach(k.second);
+                struct in_addr numeric;
+                if (inet_pton(AF_INET, address.c_str(), &numeric) != 1) {
+                    lookup.hosts.emplace(address, name); // once, if it is listed twice
+                } else if (lookup.addresses.insert(address).second) {
+                    targets.emplace_back(name, address);
+                }
+            }
+        }
+    }
+
     // Payload: arg count, then host, cmd and each arg NUL-terminated.  Sized
     // up front so a command too large for one packet is refused as a whole
     // rather than sent truncated (or dropped by every receiver) while this
     // host runs it in full.
-    size_t payloadLen = 1 + host.length() + 1 + cmd.length() + 1;
+    size_t longestName = 0;
+    for (auto& t : targets) {
+        longestName = std::max(longestName, t.first.length());
+    }
+    for (auto& h : lookup.hosts) {
+        // SendCommandsToLookedUpHosts() adds "," and the address, 15 at most
+        longestName = std::max(longestName, h.second.length() + INET_ADDRSTRLEN);
+    }
+    size_t payloadLen = 1 + longestName + 1 + cmd.length() + 1;
     for (auto& a : args) {
         payloadLen += a.length() + 1;
     }
-    const bool fits = payloadLen <= MAX_MS_PAYLOAD;
-
-    char outBuf[2048];
-    static_assert(sizeof(ControlPkt) + MAX_MS_PAYLOAD <= sizeof(outBuf), "outBuf must hold the largest packet");
-    bzero(outBuf, sizeof(outBuf));
-
-    ControlPkt* cpkt = (ControlPkt*)outBuf;
-    InitControlPacket(cpkt);
-    cpkt->pktType = CTRL_PKT_FPPCOMMAND;
-
-    int pos = sizeof(ControlPkt);
-    if (fits) {
-        auto appendField = [&](const std::string& v) {
-            memcpy(&outBuf[pos], v.c_str(), v.length() + 1);
-            pos += v.length() + 1;
-        };
-        outBuf[pos++] = (unsigned char)args.size();
-        appendField(host);
-        appendField(cmd);
-        for (auto& a : args) {
-            appendField(a);
-        }
+    if ((!targets.empty() || !lookup.hosts.empty()) && payloadLen > MAX_MS_PAYLOAD) {
+        LogErr(VB_SYNC, "ERROR: FPP Command \"%s\" (%d bytes) is too large for a MultiSync packet, not sent%s\n",
+               TruncateForLog(cmd).c_str(), (int)payloadLen, runHere ? " or run" : "");
+        return;
     }
-    cpkt->extraDataLen = pos - sizeof(ControlPkt);
 
-    // SendFPPCommandPacket can run on API/command threads, so m_localSystems
-    // must not be read without m_systemsLock; take a snapshot for both
-    // MyHostMatches() calls below rather than locking per-call.
-    std::vector<MultiSyncSystem> localSystems;
+    for (auto& t : targets) {
+        SendFPPCommandTo(t.first, t.second, cmd, args);
+    }
+    if (!lookup.hosts.empty()) {
+        lookup.cmd = cmd;
+        lookup.args = args;
+        SendCommandsToLookedUpHosts(std::move(lookup));
+    }
+    if (runHere) {
+        LogDebug(VB_COMMAND, "Command \"%s\" is for this host, running it here\n", cmd.c_str());
+        CommandManager::INSTANCE.run(cmd, args);
+    }
+}
+
+// Sends a command to hosts whose address has to be looked up, each as soon as
+// its lookup has ended.
+void MultiSync::SendCommandsToLookedUpHosts(CommandLookup&& lookup) {
+    // Detached, and touching this object only while not stopped: a lookup still
+    // stalled when fppd stops must not hold it up.
+    auto lookUpAndSend = [this, state = s_commandLookups](const std::string& toLookUp) {
+        std::string address = toLookUp;
+        bool found = GetIPForHost(address);
+        std::lock_guard<std::mutex> l(state->lock);
+        auto waiting = std::move(state->waiting[toLookUp]);
+        state->waiting.erase(toLookUp);
+        if (state->stopped) {
+            return;
+        }
+        if (found) {
+            state->failed.erase(toLookUp);
+        } else if (state->failed.insert(toLookUp).second) {
+            LogWarn(VB_SYNC, "Could not look up the address of %s, commands for it go to the usual MultiSync destinations\n", toLookUp.c_str());
+        }
+        for (auto& c : waiting) {
+            const std::string& name = c->hosts[toLookUp];
+            if (!found) {
+                // Broadcast or multicast may still reach it.
+                SendFPPCommandTo(name, "", c->cmd, c->args);
+            } else if (c->addresses.insert(address).second) {
+                // The name need not be the one the host goes by, such as
+                // porch.local for porch, so name its address too: a host
+                // that is not named in the packet ignores it.
+                SendFPPCommandTo(name + "," + address, address, c->cmd, c->args);
+            }
+        }
+    };
+
+    auto shared = std::make_shared<CommandLookup>(std::move(lookup));
+    std::vector<std::string> names; // that aren't being looked up yet
     {
-        std::unique_lock<std::recursive_mutex> lock(m_systemsLock);
-        localSystems = m_localSystems;
-    }
-
-    if (host != "" && host.find(",") == std::string::npos) {
-        if (MyHostMatches(host, m_hostname, localSystems)) {
-            // only targetting myself, just run and don't send the packet
-            LogDebug(VB_COMMAND, "Command \"%s\" self-targeted, running locally without sending\n", cmd.c_str());
-            CommandManager::INSTANCE.run(cmd, args);
-        } else if (!fits) {
-            LogErr(VB_SYNC, "ERROR: FPP Command \"%s\" (%d bytes) is too large for a MultiSync packet, not sent\n",
-                   TruncateForLog(cmd).c_str(), (int)payloadLen);
-        } else {
-            SendUnicastPacket(host, outBuf, pos);
+        std::lock_guard<std::mutex> l(s_commandLookups->lock);
+        for (auto& h : shared->hosts) {
+            auto& waiting = s_commandLookups->waiting[h.first];
+            if (waiting.empty()) {
+                names.push_back(h.first);
+            }
+            waiting.push_back(shared);
         }
-    } else if (!fits) {
-        LogErr(VB_SYNC, "ERROR: FPP Command \"%s\" (%d bytes) is too large for a MultiSync packet, not sent or run\n",
-               TruncateForLog(cmd).c_str(), (int)payloadLen);
-    } else {
-        SendControlPacket(outBuf, pos);
-        // Run it here directly: multicast and unicast don't loop back, and the
-        // broadcast copies that do are dropped as our own (IsOwnEcho).
-        if (host == "" || MyHostMatches(host, m_hostname, localSystems)) {
-            LogDebug(VB_COMMAND, "Command \"%s\" broadcast includes this host, running locally too\n", cmd.c_str());
-            CommandManager::INSTANCE.run(cmd, args);
+    }
+    for (auto& name : names) {
+        try {
+            std::thread([lookUpAndSend, name]() {
+                SetThreadName("FPP-CmdLookup");
+                lookUpAndSend(name);
+            }).detach();
+        } catch (const std::system_error&) {
+            lookUpAndSend(name); // no thread to be had: wait for the lookup here
         }
     }
 }

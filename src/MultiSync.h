@@ -460,7 +460,11 @@ private:
     void SendControlPacket(void* outBuf, int len);
     void SendControlPacketViaMsgs(std::vector<struct mmsghdr>& msgs, struct iovec& iovec, void* outBuf, int len);
     void SendMulticastPacket(void* outBuf, int len);
-    void SendUnicastPacket(const std::string& address, void* outBuf, int len);
+    // Returns 0, or the errno of the failed send.  With retry, one that finds
+    // the socket's buffer full is tried again for a moment.
+    int SendUnicastPacket(const std::string& address, void* outBuf, int len, bool retry);
+    void SendFPPCommandTo(const std::string& host, const std::string& address, const std::string& cmd, const std::vector<std::string>& args);
+    void SendCommandsToLookedUpHosts(struct CommandLookup&& lookup);
     // Rebuild the cached "all known remotes" unicast destination list from the
     // currently-known remote systems that support unicast.  Only used when the
     // MultiSyncUnicast ("send to ALL known remotes") setting is enabled.
@@ -483,6 +487,10 @@ private:
     // editing the remote list on the MultiSync page takes effect immediately
     // instead of requiring an fppd restart.
     void ReloadSyncDestinations();
+    void SetSyncDestinations(std::vector<struct sockaddr_in>&& addrs);
+    // Adds the configured remotes whose name couldn't be looked up then, once
+    // it can be.
+    void RetryUnresolvedRemotes();
     bool FillInInterfaces();
     bool RemoveInterface(const std::string& interface);
 
