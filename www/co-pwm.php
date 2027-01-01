@@ -396,9 +396,9 @@ if (is_dir($mediaDirectory . "/tmp/pwm/")) {
                 </div>
             </div>
         </div>
-        <div id='pwmOutputs' class="fppFThScrollContainer">
+        <div id='pwmOutputs'>
             <div class='fppTableWrapper'>
-                <div class='fppTableContents' role='region' aria-labelledby='PWM' tabindex='0'>
+                <div class='fppTableContents fppFThScrollContainer' role='region' aria-labelledby='PWM' tabindex='0'>
                     <table id='PWM' class='fppSelectableRowTable fppStickyTheadTable'>
                         <thead>
                             <tr>

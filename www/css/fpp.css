@@ -1980,6 +1980,15 @@ body.is-loading.show-loading-skeleton #schedulerInfo .labelValue:before {
 /* = Scheduler = */
 /* =============== */
 
+.tblScheduleHeadStartTime,
+.tblScheduleHeadEndTime {
+	min-width: 6.75em;
+}
+
+#tblSchedule select.schType {
+	min-width: 7.25em;
+}
+
 .schOptionsCommand .cmdTmplArgsTable {
 	margin-top: 0.5em;
 }
@@ -2900,6 +2909,28 @@ table#fppSystemsTable > thead > tr:last-child > td {
 /* ===================== */
 /* = Channel Outputs = */
 /* ===================== */
+
+/* A form-select fills its cell and asks for no width of its own, so a wide
+   table takes the space from its lists first, until their value is cut off.
+   These tables scroll inside their own box instead. */
+select.universeType {
+	min-width: 10rem;
+}
+
+select.pacingRate,
+select.vsReverse,
+select.orientation {
+	min-width: 7rem;
+}
+
+select.vsColorOrder,
+select.vsBrightness {
+	min-width: 5.75rem;
+}
+
+select.corner {
+	min-width: 8.25rem;
+}
 
 .piPixelOutputTableWrapper {
 	padding-bottom: 0.85em;
@@ -4104,11 +4135,6 @@ i.text-warning {
 	#footer .buttons {
 		display: inline-block;
 		margin-bottom: 0.65em;
-	}
-
-	.tblScheduleHeadStartTime,
-	.tblScheduleHeadEndTime {
-		min-width: 63px;
 	}
 
 	.tblScheduleHeadStartDate,

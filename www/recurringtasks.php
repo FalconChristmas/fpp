@@ -678,7 +678,7 @@
                         off so they are not overwritten. Fix or remove the file, then reload this page.
                     </div>
                     <div class='fppTableWrapper fppTableWrapperAsTable'>
-                        <div class='fppTableContents' role="region" aria-labelledby="tblTasksHead" tabindex="0">
+                        <div class='fppTableContents fppFThScrollContainer' role="region" aria-labelledby="tblTasksHead" tabindex="0">
                             <table class='fppTableRowTemplate template-tblTasksBody'>
                                 <tr>
                                     <td class='center'><input type='checkbox' class='ptTmplEnabled' checked></td>
