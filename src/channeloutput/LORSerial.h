@@ -18,9 +18,11 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include "../common.h"
 
@@ -52,13 +54,25 @@
 // Shortest time the background refresh takes to resend every channel.
 #define LOR_REFRESH_PERIOD 1000000
 
+// This long after the last frame, no more are coming.  A sequence's frames are
+// at most 255 ms apart, and what is sent between two of them takes line time
+// from the second.
+#define LOR_FRAMES_STOPPED 300000
+
 class LORSerialOutput : public SerialChannelOutput {
 public:
     virtual ~LORSerialOutput() {
         StopHeartbeat();
     }
 
-    void StartHeartbeat() {
+    // Sends what the line can carry of the changes in a frame, and returns
+    // whether that was all of them.  Called with the lock held.
+    using SendChangesFn = std::function<bool(const unsigned char* channelData)>;
+
+    // The heartbeat thread calls it too, so StopHeartbeat() has to be called
+    // before anything it uses goes away.
+    void StartHeartbeat(SendChangesFn fn) {
+        sendChanges = std::move(fn);
         stopHeartbeat = false;
         heartbeatThread = std::thread([this]() { HeartbeatLoop(); });
     }
@@ -73,11 +87,24 @@ public:
         }
     }
 
+    // Sends a frame.  Changes the line has no room for go out with the next
+    // one; the frame is kept until then, and if none comes, as after a stop,
+    // the heartbeat thread sends the rest of it.
+    void SendFrame(const unsigned char* channelData, int channelCount) {
+        std::unique_lock<std::mutex> lk(lock);
+        framesStoppedAt = GetMonotonicTimeMicros() + LOR_FRAMES_STOPPED;
+        if (sendChanges(channelData)) {
+            unsent.clear();
+        } else {
+            unsent.assign(channelData, channelData + channelCount);
+        }
+    }
+
     // Bytes the line can carry before the next frame, less whatever is
     // still queued in the tty.  Writing more only builds a backlog that
     // delays the lights behind the audio, and once the tty is full the
-    // non-blocking write drops bytes.  Call once per frame; it also records
-    // the frame interval in frameTime.
+    // non-blocking write drops bytes.  Call once per send; it also records
+    // the interval in frameTime.
     int FrameBudget() {
         long long now = GetMonotonicTimeMicros();
         long long ft = lastFrame ? now - lastFrame : LOR_DEFAULT_FRAME_TIME;
@@ -91,11 +118,10 @@ public:
         return (int)std::clamp(budget, 0LL, (long long)LOR_MAX_BATCH_SIZE);
     }
 
-    // Writes a frame's batch, serialised against the heartbeat so the
-    // heartbeat always lands between frames.  Returns the bytes written,
-    // never negative; anything short of len did not go out.
+    // Writes a frame's batch, with the lock held so the heartbeat always
+    // lands between frames.  Returns the bytes written, never negative;
+    // anything short of len did not go out.
     int WriteBatch(const unsigned char* buf, int len) {
-        std::unique_lock<std::mutex> lk(lock);
         int written = SerialWrite(getFD(), buf, len);
         return written < 0 ? 0 : written;
     }
@@ -115,12 +141,20 @@ private:
                 SerialWrite(getFD(), heartbeat, LOR_HEARTBEAT_SIZE);
                 lastHeartbeat = now;
             }
+            if (!unsent.empty() && now >= framesStoppedAt && sendChanges(unsent.data())) {
+                unsent.clear();
+            }
             heartbeatCond.wait_for(lk, std::chrono::milliseconds(50));
         }
     }
 
     long long lastFrame = 0;
     long long lastHeartbeat = 0;
+    long long framesStoppedAt = 0;
+    // The last frame, while some of its changes have not been sent.
+    std::vector<unsigned char> unsent;
+    SendChangesFn sendChanges;
+    // Held to send, by the output thread and by the heartbeat thread.
     std::mutex lock;
     std::condition_variable heartbeatCond;
     std::thread heartbeatThread;

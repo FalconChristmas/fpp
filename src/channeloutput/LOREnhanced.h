@@ -35,6 +35,7 @@ public:
 private:
     LOREnhancedOutputData* data;
 
+    bool SendChanges(const unsigned char* channelData);
     bool UnitIsValid(const LOREnhancedOutputUnit& unit);
     int EncodeUnit(int unitIdx, const unsigned char* cur, unsigned char* out, int room, bool& complete);
 };

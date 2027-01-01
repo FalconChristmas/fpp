@@ -33,4 +33,6 @@ public:
 
 private:
     LOROutputData* data;
+
+    bool SendChanges(const unsigned char* channelData);
 };
