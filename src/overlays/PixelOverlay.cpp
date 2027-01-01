@@ -638,7 +638,7 @@ void PixelOverlayManager::ConvertCMMFileToJSON() {
     fclose(fp);
 
     // Only once the models are saved, or a failed save loses them.
-    if (SaveJsonToFile(result, FPP_DIR_CONFIG("/model-overlays.json"))) {
+    if (ReplaceFileContents(FPP_DIR_CONFIG("/model-overlays.json"), SaveJsonToString(result, "\t"))) {
         remove(filename.c_str());
     }
 }
@@ -1359,6 +1359,16 @@ static bool looksLikeEncodedImage(std::string_view b) {
             memcmp(b.data() + 8, "WEBP", 4) == 0);
 }
 
+// Is this body the JSON form? Asked of one that may as well be raw pixels. Not
+// LoadJsonFromString(): pixels that aren't JSON are no error, and would be
+// logged as one at the frame rate.
+static bool isJsonPixelBody(std::string_view b) {
+    Json::CharReaderBuilder builder;
+    std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+    Json::Value root;
+    return reader->parse(b.data(), b.data() + b.size(), &root, nullptr) && root.isObject() && root.isMember("Data");
+}
+
 // `lock` is render_PUT()'s hold on modelsLock. It is released before the
 // expensive part of the request (image decode, the blit itself) for two
 // reasons, and the caller must not use it afterwards:
@@ -1449,7 +1459,15 @@ static HttpResponsePtr bulkPixelDataPut(const HttpRequestPtr& req, PixelOverlayM
             i++;
         }
         if (i < body.size() && body[i] == '{') {
-            kind = BodyKind::Json;
+            // '{' is also a pixel value (123). With the length or the type of
+            // raw pixels it is JSON only if it reads as such.
+            uint64_t rawLen = (uint64_t)std::max(0, wExplicit ? w : modelW - std::max(0, x)) *
+                              (uint64_t)std::max(0, hExplicit ? h : modelH - std::max(0, y)) *
+                              (uint64_t)bytesForPixelFormat(fmtArg);
+            bool maybeRaw = rawLen == body.size() || startsWith(ctype, "application/octet-stream");
+            if (!maybeRaw || isJsonPixelBody(body)) {
+                kind = BodyKind::Json;
+            }
         }
     }
 
@@ -2054,6 +2072,11 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
     }
     return makeStringResponse("Not found: " + p1, 404);
 }
+static HttpResponsePtr saveFailedResponse(const std::string& filename) {
+    LogErr(VB_CHANNELOUT, "Could not write %s\n", filename.c_str());
+    return makeStringResponse("{ \"Status\": \"Error\", \"Message\": \"Could not save the models, is the disk full? The saved ones were kept.\"}", 500);
+}
+
 /**
  * Replace the overlay model definitions (writes config/model-overlays.json) and
  * load them. Changed and new models are live when it answers; fppd is flagged
@@ -2061,6 +2084,7 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
  *
  * @route POST /api/models
  * @response 200 Model overlay configuration saved.
+ * @response 500 Could not be written (a full disk, for example). The saved models are unchanged.
  */
 
 /**
@@ -2069,6 +2093,7 @@ HttpResponsePtr PixelOverlayManager::render_GET(const HttpRequestPtr& req) {
  *
  * @route POST /api/models/raw
  * @response 200 Raw channel memory map saved.
+ * @response 500 Could not be written. The file is unchanged.
  */
 HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
     auto parts = getPathPieces(req->path());
@@ -2077,19 +2102,13 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
         std::string p2 = parts.size() > 1 ? parts[1] : "";
         if (p2 == "raw") {
             // upload of raw file
-            char filename[2048];
-            strcpy(filename, FPP_DIR_MEDIA("/channelmemorymaps").c_str());
-
-            int fp = open(filename, O_CREAT | O_TRUNC | O_RDWR, 0666);
-            if (fp == -1) {
-                LogErr(VB_CHANNELOUT, "Could not open Channel Memory Map config file %s\n", filename);
-                return makeStringResponse("Could not open Channel Memory Map config file", 500);
-            }
+            std::string filename = FPP_DIR_MEDIA("/channelmemorymaps");
             std::string content(getRequestContent(req));
-            write(fp, content.c_str(), content.length());
-            close(fp);
+            if (!ReplaceFileContents(filename, content)) {
+                return saveFailedResponse(filename);
+            }
             LogDebug(VB_COMMAND, "POST /api/models/raw from %s: saved %zu bytes to %s\n",
-                     getEffectiveClientIP(req).c_str(), content.length(), filename);
+                     getEffectiveClientIP(req).c_str(), content.length(), filename.c_str());
             std::string nvresults;
             urlPut(getLocalWebURL("/api/settings/restartFlag"), "1", nvresults);
             return makeStringResponse("{ \"Status\": \"OK\", \"Message\": \"\"}", 200);
@@ -2108,19 +2127,12 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
                     return makeStringResponse("{ \"Status\": \"Error\", \"Message\": \"Every entry in \\\"models\\\" must be an object\"}", 400);
                 }
             }
-            char filename[2048];
-            strcpy(filename, FPP_DIR_CONFIG("/model-overlays.json").c_str());
-
-            int fp = open(filename, O_CREAT | O_TRUNC | O_RDWR, 0666);
-            if (fp == -1) {
-                LogErr(VB_CHANNELOUT, "Could not open Channel Memory Map config file %s\n", filename);
-                return makeStringResponse("Could not open Channel Memory Map config file", 500);
+            std::string filename = FPP_DIR_CONFIG("/model-overlays.json");
+            if (!ReplaceFileContents(filename, body)) {
+                return saveFailedResponse(filename);
             }
-            std::string content(getRequestContent(req));
-            write(fp, content.c_str(), content.length());
-            close(fp);
             LogDebug(VB_COMMAND, "POST /api/models from %s: saved %zu bytes to %s\n",
-                     getEffectiveClientIP(req).c_str(), content.length(), filename);
+                     getEffectiveClientIP(req).c_str(), body.length(), filename.c_str());
             // The models are live when this answers; the file's own change
             // notification then finds nothing left to do. Only autoCreate
             // still needs a restart: the outputs make their models at start.
@@ -2216,6 +2228,7 @@ HttpResponsePtr PixelOverlayManager::render_POST(const HttpRequestPtr& req) {
  *
  * @route PUT /api/overlays/model/{model}/text
  * @response 200 Text effect started.
+ * @response 400 The text could not be drawn: its font is not installed or can't be read, or it is far too long to scroll.
  */
 
 /**
@@ -2387,7 +2400,13 @@ HttpResponsePtr PixelOverlayManager::render_PUT(const HttpRequestPtr& req) {
                             }
                             lock.unlock();
                             LogDebug(VB_COMMAND, "PixelOverlay HTTP API from %s running \"Overlay Model Effect\" on model \"%s\"\n", getEffectiveClientIP(req).c_str(), p3.c_str());
-                            CommandManager::INSTANCE.run("Overlay Model Effect", args);
+                            auto result = CommandManager::INSTANCE.run("Overlay Model Effect", args);
+                            if (result && result->isError()) {
+                                Json::Value r;
+                                r["Status"] = "Error";
+                                r["Message"] = mapFont(font).empty() ? "Could not find font '" + font + "'" : result->get();
+                                return makeStringResponse(SaveJsonToString(r, ""), 400);
+                            }
                             return makeStringResponse("{ \"Status\": \"OK\", \"Message\": \"\"}", 200);
                         }
                     }
@@ -2553,6 +2572,22 @@ public:
     PixelOverlayModel* getModelLocked(const std::string& name) {
         return manager->getModelLocked(name);
     }
+    // The names in a Model argument: a list, or one model with a comma in its
+    // own name.  The list first: it stays one when there is a model named like
+    // the whole of it, and one of loaded models needs no look at the xLights
+    // submodels, whose file is not read before something uses one.
+    std::vector<std::string> modelNames(const std::string& arg) {
+        std::vector<std::string> names = split(arg, ',');
+        for (auto& n : names) {
+            if (n != arg && !getModelLocked(n)) {
+                if (getModelLocked(arg)) {
+                    return { arg };
+                }
+                break;
+            }
+        }
+        return names;
+    }
 
     PixelOverlayManager* manager;
 };
@@ -2571,7 +2606,7 @@ public:
         }
         std::unique_lock<std::recursive_mutex> lock(getLock());
         std::list<PixelOverlayModel*> models;
-        for (auto& ms : split(args[0], ',')) {
+        for (auto& ms : modelNames(args[0])) {
             auto m = getModelLocked(ms);
             if (m) {
                 models.push_back(m);
@@ -2599,7 +2634,7 @@ public:
         }
         std::unique_lock<std::recursive_mutex> lock(getLock());
         std::list<PixelOverlayModel*> models;
-        for (auto& ms : split(args[0], ',')) {
+        for (auto& ms : modelNames(args[0])) {
             auto m = getModelLocked(ms);
             if (m) {
                 models.push_back(m);
@@ -2629,7 +2664,7 @@ public:
         }
         std::unique_lock<std::recursive_mutex> lock(getLock());
         std::list<PixelOverlayModel*> models;
-        for (auto& ms : split(args[0], ',')) {
+        for (auto& ms : modelNames(args[0])) {
             auto m = getModelLocked(ms);
             if (m) {
                 models.push_back(m);
@@ -2730,7 +2765,7 @@ public:
         std::unique_lock<std::recursive_mutex> lock(getLock());
         std::list<PixelOverlayModel*> models;
 
-        for (auto& ms : split(args[0], ',')) {
+        for (auto& ms : modelNames(args[0])) {
             if (ms == "--All Models--") {
                 for (auto& mn : manager->getModelNames()) {
                     auto m = getModelLocked(mn);

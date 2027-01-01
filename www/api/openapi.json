@@ -4350,6 +4350,9 @@
         "responses": {
           "200": {
             "description": "Model overlay configuration saved."
+          },
+          "500": {
+            "description": "Could not be written (a full disk, for example). The saved models are unchanged."
           }
         }
       }
@@ -4364,6 +4367,9 @@
         "responses": {
           "200": {
             "description": "Raw channel memory map saved."
+          },
+          "500": {
+            "description": "Could not be written. The file is unchanged."
           }
         }
       }
@@ -5483,6 +5489,9 @@
         "responses": {
           "200": {
             "description": "Text effect started."
+          },
+          "400": {
+            "description": "The text could not be drawn: its font is not installed or can't be read, or it is far too long to scroll."
           }
         }
       }

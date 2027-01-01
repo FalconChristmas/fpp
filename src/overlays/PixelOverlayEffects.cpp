@@ -915,6 +915,25 @@ static bool boundaryIsSpace(const std::string& s, const std::vector<size_t>& bou
 }
 
 /**
+ * fontTypeMetrics() for a font that may turn out to be unreadable. When it
+ * throws, the image is left pointing at the text, and its destructor frees
+ * that, which is not its own. annotate() sets the pointer and clears it again
+ * also when it fails, so call that before the text goes.
+ */
+static void measureText(Magick::Image& img, const std::string& text, Magick::TypeMetric& tm) {
+    try {
+        img.fontTypeMetrics(text, &tm);
+    } catch (...) {
+        try {
+            img.annotate("", Magick::CenterGravity);
+        } catch (...) {
+            // the same error again
+        }
+        throw;
+    }
+}
+
+/**
  * Cumulative text width at every character boundary of `line`.
  *
  * One fontTypeMetrics() call per character is the only way to get this out of
@@ -930,7 +949,7 @@ static std::vector<double> measurePrefixWidths(Magick::Image& img, const std::st
         return prefix;
     }
     Magick::TypeMetric tm;
-    img.fontTypeMetrics(line, &tm);
+    measureText(img, line, tm);
     double total = tm.textWidth();
 
     if (n > MAX_MEASURED_GLYPHS) {
@@ -940,7 +959,7 @@ static std::vector<double> measurePrefixWidths(Magick::Image& img, const std::st
         return prefix;
     }
     for (size_t k = 1; k < n; ++k) {
-        img.fontTypeMetrics(line.substr(0, bounds[k]), &tm);
+        measureText(img, line.substr(0, bounds[k]), tm);
         prefix[k] = tm.textWidth();
     }
     prefix[n] = total;
@@ -1248,7 +1267,8 @@ public:
     // GraphicsMagick throws on a font it cannot load, an allocation it cannot
     // make, and so on. The command dispatcher would catch it now, but not
     // before the model was left auto-enabled with nothing to turn it off.
-    void doText(PixelOverlayModel* m,
+    // False when the text could not be drawn, for that or another reason.
+    bool doText(PixelOverlayModel* m,
                 const std::string& msg,
                 int r, int g, int b,
                 const std::string& font,
@@ -1260,17 +1280,19 @@ public:
                 int duration,
                 const TextColorSpec& colorSpec) {
         const bool wasDisabled = m->getState().getState() == PixelOverlayState::PixelState::Disabled;
+        bool drawn = false;
         try {
-            doTextImpl(m, msg, r, g, b, font, fontSize, antialias, position, pixelsPerSecond,
-                       autoEnable, duration, colorSpec);
+            drawn = doTextImpl(m, msg, r, g, b, font, fontSize, antialias, position, pixelsPerSecond,
+                               autoEnable, duration, colorSpec);
         } catch (const std::exception& e) {
             LogErr(VB_CHANNELOUT, "Text Overlay Effect - could not render text: %s\n", e.what());
-            if (wasDisabled && m->getState().getState() != PixelOverlayState::PixelState::Disabled) {
-                m->setState(PixelOverlayState(PixelOverlayState::PixelState::Disabled));
-            }
         }
+        if (!drawn && wasDisabled && m->getState().getState() != PixelOverlayState::PixelState::Disabled) {
+            m->setState(PixelOverlayState(PixelOverlayState::PixelState::Disabled));
+        }
+        return drawn;
     }
-    void doTextImpl(PixelOverlayModel* m,
+    bool doTextImpl(PixelOverlayModel* m,
                     const std::string& msg,
                     int r, int g, int b,
                     const std::string& font,
@@ -1323,7 +1345,7 @@ public:
         // start position below is measured from.
         Magick::TypeMetric metrics;
         for (const auto& line : lines) {
-            image->fontTypeMetrics(line, &metrics);
+            measureText(*image, line, metrics);
             maxWid = std::max(maxWid, (int)metrics.textWidth());
             totalHi += (int)metrics.textHeight();
         }
@@ -1363,7 +1385,7 @@ public:
                     m->setRunningEffect(new StopRunningEffect(m, "Text", disableWhenDone), nd);
                 }
                 image.reset();
-                return;
+                return true;
             }
 
             int w = m->getWidth();
@@ -1376,7 +1398,7 @@ public:
                 LogErr(VB_CHANNELOUT, "Text Overlay Effect - rendered %zu bytes, expected %zu\n",
                        blob.length(), pixels * 3);
                 image.reset();
-                return;
+                return false;
             }
             std::vector<uint8_t> mask(pixels);
             rgbToCoverageMask((const uint8_t*)blob.data(), pixels, mask.data());
@@ -1396,7 +1418,7 @@ public:
                     }
                     m->setRunningEffect(new StopRunningEffect(m, "Text", disableWhenDone), nd);
                 }
-                return;
+                return true;
             }
 
             TextColorAnimationEffect* ef = new TextColorAnimationEffect(m);
@@ -1426,10 +1448,7 @@ public:
             if ((int64_t)maxWid * totalHi > MAX_TEXT_PIXELS) {
                 LogErr(VB_CHANNELOUT, "Text Overlay Effect - text renders %dx%d, over the %lld pixel limit; not drawing it\n",
                        maxWid, totalHi, (long long)MAX_TEXT_PIXELS);
-                if (disableWhenDone) {
-                    m->setState(PixelOverlayState(PixelOverlayState::PixelState::Disabled));
-                }
-                return;
+                return false;
             }
             Magick::Image image2(Magick::Geometry(maxWid, totalHi), Magick::Color("black"));
             image2.quiet(true);
@@ -1457,7 +1476,7 @@ public:
             uint8_t* newData = imageToRGBBuffer(image2);
             if (!newData) {
                 LogErr(VB_CHANNELOUT, "Text Overlay Effect - could not read rendered text pixels\n");
-                return;
+                return false;
             }
 
             int cols = image2.columns();
@@ -1508,6 +1527,7 @@ public:
             lock.unlock();
             free(old);
         }
+        return true;
     }
 
     /**
@@ -1605,20 +1625,19 @@ public:
         int duration = std::atoi(args[6].c_str());
         std::string msg = args[7];
 
-        doText(model,
-               msg,
-               (cint >> 16) & 0xFF,
-               (cint >> 8) & 0xFF,
-               cint & 0xFF,
-               font,
-               fontSize,
-               aa,
-               position,
-               pps,
-               autoEnable,
-               duration,
-               parseColorSpec(args, cint));
-        return true;
+        return doText(model,
+                      msg,
+                      (cint >> 16) & 0xFF,
+                      (cint >> 8) & 0xFF,
+                      cint & 0xFF,
+                      font,
+                      fontSize,
+                      aa,
+                      position,
+                      pps,
+                      autoEnable,
+                      duration,
+                      parseColorSpec(args, cint));
     }
 };
 
