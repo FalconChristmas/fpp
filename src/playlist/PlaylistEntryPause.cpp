@@ -108,9 +108,12 @@ uint64_t PlaylistEntryPause::GetLengthInMS() {
     return f;
 }
 uint64_t PlaylistEntryPause::GetElapsedMS() {
-    long long now = GetMonotonicTimeMS();
     if (m_isStarted && m_isPlaying) {
-        return now - m_startTime;
+        if (IsPaused()) {
+            // Stands still: what is left when it was paused is still left.
+            return m_endTime - m_startTime - m_pausedRemaining;
+        }
+        return GetMonotonicTimeMS() - m_startTime;
     }
     return 0;
 }
@@ -135,10 +138,12 @@ Json::Value PlaylistEntryPause::GetConfig(void) {
     Json::Value result = PlaylistEntryBase::GetConfig();
 
     long long now = GetMonotonicTimeMS();
+    long long startTime = m_startTime;
+    long long endTime = m_endTime;
     if (IsPaused()) {
-        m_endTime = now + m_pausedRemaining;
-        float d = m_duration * 1000;
-        m_startTime = m_endTime - d;
+        // Where they would be if it were resumed now.
+        endTime = now + m_pausedRemaining;
+        startTime += endTime - m_endTime;
     }
 
     // The timers run on the monotonic clock (a wall-clock step used to stall
@@ -146,12 +151,12 @@ Json::Value PlaylistEntryPause::GetConfig(void) {
     // stepping to 2000).  Report them as wall-clock times, as before.
     long long toWall = GetTimeMS() - now;
     result["duration"] = m_duration;
-    result["startTime"] = (Json::UInt64)(m_startTime ? m_startTime + toWall : 0);
-    result["endTime"] = (Json::UInt64)(m_endTime ? m_endTime + toWall : 0);
+    result["startTime"] = (Json::UInt64)(startTime ? startTime + toWall : 0);
+    result["endTime"] = (Json::UInt64)(endTime ? endTime + toWall : 0);
     result["finishTime"] = (Json::UInt64)(m_finishTime ? m_finishTime + toWall : 0);
 
-    if (m_isPlaying && (m_endTime > now))
-        result["remaining"] = (Json::UInt64)((m_endTime - now) / 1000);
+    if (m_isPlaying && (endTime > now))
+        result["remaining"] = (Json::UInt64)((endTime - now) / 1000);
     else
         result["remaining"] = (Json::UInt64)0;
 
@@ -166,7 +171,9 @@ bool PlaylistEntryPause::IsPaused() {
     return m_pausedRemaining != 0;
 }
 void PlaylistEntryPause::Resume() {
-    long long now = GetMonotonicTimeMS();
-    m_endTime = now + m_pausedRemaining;
+    long long endTime = GetMonotonicTimeMS() + m_pausedRemaining;
+    // The start moves along, or the time spent paused counts as elapsed.
+    m_startTime += endTime - m_endTime;
+    m_endTime = endTime;
     m_pausedRemaining = 0;
 }

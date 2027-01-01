@@ -3569,9 +3569,13 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
             // whole length to go; the global sequence fields below belong to
             // whatever plays next.  Report it at its end instead.
             const bool finished = ple->IsFinished();
-            int msecs = finished ? ple->GetLengthInMS() : ple->GetElapsedMS();
+            const uint64_t length = ple->GetLengthInMS();
+            const uint64_t elapsed = finished ? length : ple->GetElapsedMS();
+            int msecs = (int)elapsed;
             int secsElapsed = (int)(msecs / 1000);
-            int secsRemaining = finished ? 0 : (int)((ple->GetLengthInMS() - ple->GetElapsedMS()) / 1000);
+            // Elapsed can be past the length: a script has none (0), as it
+            // isn't known.  Unsigned, the difference was thousands of days.
+            int secsRemaining = (length > elapsed) ? (int)((length - elapsed) / 1000) : 0;
             
             std::string currentSeq;
             std::string currentSong;
@@ -3605,10 +3609,12 @@ void Playlist::GetCurrentStatus(Json::Value& result) {
     } else {
         // No current entry (between items, or a dynamic entry with nothing
         // resolved).  Emit the same placeholders the idle branch above uses so
-        // the status JSON keeps a stable shape for API consumers.
+        // the status JSON keeps a stable shape for API consumers, and
+        // seconds_elapsed, as the status page works out the progress from it.
         result["current_sequence"] = "";
         result["current_song"] = "";
         result["seconds_played"] = "0";
+        result["seconds_elapsed"] = "0";
         result["seconds_remaining"] = "0";
         result["time_elapsed"] = "00:00";
         result["time_remaining"] = "00:00";

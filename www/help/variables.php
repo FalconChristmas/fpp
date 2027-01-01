@@ -46,7 +46,7 @@
     <li><b>fpp_current_sequence</b> — Filename of the currently playing sequence.</li>
     <li><b>fpp_current_song</b> — Filename of the currently playing media/song.</li>
     <li><b>fpp_seconds_played</b> — Seconds played so far in the current entry.</li>
-    <li><b>fpp_seconds_remaining</b> — Seconds remaining.</li>
+    <li><b>fpp_seconds_remaining</b> — Seconds remaining. 0 while a script runs, as its length isn't known.</li>
     <li><b>fpp_time_elapsed / fpp_time_remaining</b> — Same as above formatted as text.</li>
     <li><b>fpp_repeat_mode / fpp_random</b> — Current repeat and shuffle modes.</li>
 </ul>

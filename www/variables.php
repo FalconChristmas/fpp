@@ -510,9 +510,9 @@
             fpp_current_sequence: 'Filename of the currently playing sequence.',
             fpp_current_song: 'Filename of the currently playing media/song.',
             fpp_seconds_played: 'Seconds played so far in the current playlist entry.',
-            fpp_seconds_remaining: 'Seconds remaining in the current playlist entry.',
+            fpp_seconds_remaining: 'Seconds remaining in the current playlist entry. 0 while a script runs, as its length is not known.',
             fpp_time_elapsed: 'Elapsed time of the current playlist entry, formatted as text.',
-            fpp_time_remaining: 'Remaining time of the current playlist entry, formatted as text.',
+            fpp_time_remaining: 'Remaining time of the current playlist entry, formatted as text. 00:00 while a script runs, as its length is not known.',
             fpp_repeat_mode: 'Current playlist repeat mode.',
             fpp_random: 'Current playlist shuffle/random mode.'
         };
