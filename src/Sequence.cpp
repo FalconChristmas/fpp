@@ -853,10 +853,6 @@ int Sequence::IsSequenceRunning(const std::string& filename) {
     return result;
 }
 
-bool Sequence::HasOpenSequence() const {
-    return m_haveSeqFile.load(std::memory_order_acquire);
-}
-
 void Sequence::BlankSequenceData(bool clearBridge) {
     LogExcess(VB_SEQUENCE, "BlankSequenceData()\n");
     auto ranges = GetOutputRangesSnapshot();
