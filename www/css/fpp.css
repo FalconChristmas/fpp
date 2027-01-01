@@ -3028,7 +3028,7 @@ select.corner {
 .network-subsection {
 	margin-top: 20px;
 	margin-bottom: 15px;
-	color: #4a90e2;
+	color: var(--fpp-info-text);
 	border-bottom: 2px solid #e1e1e1;
 	padding-bottom: 8px;
 	font-weight: 600;
@@ -3083,7 +3083,7 @@ select.corner {
 .interface-subsection {
 	margin-top: 20px;
 	margin-bottom: 15px;
-	color: #e67e22;
+	color: var(--fpp-warning-text);
 	border-bottom: 2px solid #e1e1e1;
 	padding-bottom: 8px;
 	font-weight: 600;
@@ -3232,7 +3232,7 @@ select.corner {
 .utilities-subsection {
 	margin-top: 20px;
 	margin-bottom: 15px;
-	color: #27ae60;
+	color: var(--fpp-success-text);
 	border-bottom: 2px solid #e1e1e1;
 	padding-bottom: 8px;
 	font-weight: 600;
