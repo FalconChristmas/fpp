@@ -16040,7 +16040,10 @@ function InitScheduleCalendar () {
 		!settings.hasOwnProperty('TimeFormat') || settings['TimeFormat'] != '%H:%M';
 
 	gblScheduleCalendar = new FullCalendar.Calendar(el, {
-		initialView: 'dayGridMonth',
+		// A phone is too narrow for names in a month grid; the list shows them.
+		initialView: $(window).width() < 576 ? 'listWeek' : 'dayGridMonth',
+		// Only the weeks the month has: in most months that leaves room for a name.
+		fixedWeekCount: false,
 		headerToolbar: {
 			left: 'prev,next today',
 			center: 'title',
@@ -16052,6 +16055,13 @@ function InitScheduleCalendar () {
 			week: 'Week',
 			day: 'Day',
 			list: 'List'
+		},
+		// The list moves seven days at a time, which FullCalendar has no word for.
+		buttonHints: {
+			prev: text => 'Previous ' + (text || '7 days'),
+			next: text => 'Next ' + (text || '7 days'),
+			today: (text, unit) =>
+				text && unit !== 'day' ? 'This ' + text : 'Today'
 		},
 		// Sized against the viewport rather than the parent: the modal body has
 		// no resolved height when the calendar initialises, so a percentage
@@ -16093,7 +16103,10 @@ function InitScheduleCalendar () {
 		views: {
 			// A single day has the whole width to itself, so it can afford to
 			// show everything side by side without becoming unreadable.
-			timeGridDay: { eventMaxStack: -1 }
+			timeGridDay: { eventMaxStack: -1 },
+			// Seven days from today, not Sunday to Saturday: late in the week
+			// most of those have passed.
+			listWeek: { duration: { days: 7 } }
 		},
 		eventOrder: 'schedRank,start,title',
 		events: FetchScheduleCalendarEvents,

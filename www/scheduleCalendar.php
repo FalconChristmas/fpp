@@ -87,6 +87,16 @@ $schedulerEnabled = isset($data['schedule']['enabled']) ? $data['schedule']['ena
         border-radius: 2px;
         vertical-align: text-bottom;
     }
+
+    /* On a phone the buttons and the title take more than one line. */
+    #scheduleCalendar .fc-header-toolbar {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    #scheduleCalendar .fc-list-event-title {
+        overflow-wrap: anywhere;
+    }
 </style>
 
 <div id="scheduleCalendarWrapper">

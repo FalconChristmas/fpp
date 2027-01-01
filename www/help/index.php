@@ -15,7 +15,7 @@
     <li><b>Scheduler Status</b> — Current scheduler state (idle, playing, etc.).</li>
     <li><b>Extend Current Playlist</b> — <b>Extend</b> opens a dialog to extend the end time by a chosen amount; <b>+5 min</b> extends 5 minutes instantly. Only appears while a scheduled playlist is active.</li>
     <li><b>Playlist Started at / Stop at</b> — Actual start time and calculated stop time (with stop type: Graceful / After Loop / Immediate) for the current scheduled entry.</li>
-    <li><b>Next Playlist</b> — Name of the next scheduled playlist and a <b>Preview</b> dropdown: <b>Nested Table View</b> (<code>PreviewSchedule()</code>) and <b>Calendar View</b> (<code>ScheduleCalendar()</code>), plus <b>Start Next</b> (<code>StartNextScheduledItemNow()</code>) to jump to the next scheduled item immediately.</li>
+    <li><b>Next Playlist</b> — Name of the next scheduled playlist and a <b>Preview</b> dropdown: <b>Nested Table View</b> (<code>PreviewSchedule()</code>) and <b>Calendar View</b> (<code>ScheduleCalendar()</code>, which opens on a phone as a list of the next seven days), plus <b>Start Next</b> (<code>StartNextScheduledItemNow()</code>) to jump to the next scheduled item immediately.</li>
 </ul>
 
 <h4>Remote Mode panel (<code>#remoteModeInfo</code>, visible only when Remote)</h4>
