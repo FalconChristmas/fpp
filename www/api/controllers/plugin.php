@@ -5947,16 +5947,36 @@ function PluginApiReservedFunctions()
  * comment or a string can't produce a false hit. Methods are skipped (they live
  * in a class's namespace and cannot collide), as are functions inside a
  * namespace declaration, and closures have no name to collect.
+ *
+ * Every API request asks this about every plugin, so the answer is kept until
+ * the plugin's file, PLUGIN_API_PARSE_VERSION or the PHP version changes.
  */
 function PluginApiDeclaredFunctions($file)
 {
+    $names = ParseFileCached($file, 'plugin-api', 'ParsePluginApiDeclaredFunctions',
+        PLUGIN_API_PARSE_VERSION . '|' . PHP_VERSION_ID);
+    return is_array($names) ? $names : array();
+}
+
+// Bump this when the rules in ParsePluginApiDeclaredFunctions() change, so lists
+// made with the old ones are not used.  It is compiled in with those rules; this
+// file's date is not, as opcache can run the old code for a while after an update.
+define('PLUGIN_API_PARSE_VERSION', 1);
+
+// The tokenizing behind PluginApiDeclaredFunctions().  Null when the file can't
+// be read, so that is not remembered as "declares nothing".
+function ParsePluginApiDeclaredFunctions($file)
+{
     $src = @file_get_contents($file);
-    if ($src === false || $src === '') {
+    if ($src === false) {
+        return null;
+    }
+    if ($src === '') {
         return array();
     }
     $tokens = @token_get_all($src);
     if (!is_array($tokens)) {
-        return array();
+        return null;
     }
 
     $names = array();
