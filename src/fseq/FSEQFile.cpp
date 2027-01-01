@@ -1324,11 +1324,20 @@ public:
         int block = findBlockForFrame(frame);
 
         LogDebug(VB_SEQUENCE, "Preparing to read starting frame:  %d    block: %d\n", frame, block);
-        m_blocksToRead.push_back(block);
-        m_blocksToRead.push_back(block + 1);
-        m_blocksToRead.push_back(block + 2);
-        m_blocksToRead.push_back(block + 3);
-        m_firstBlock = block;
+        {
+            // the read ahead thread runs already if this is not the first call
+            std::unique_lock<std::mutex> readerlock(m_readMutex);
+            if (!m_haveReadThread) {
+                // where reading started, which getBlock() tells slow storage by
+                m_firstBlock = block;
+                // left from a call that could not start the thread
+                m_blocksToRead.clear();
+            }
+            m_blocksToRead.push_back(block);
+            m_blocksToRead.push_back(block + 1);
+            m_blocksToRead.push_back(block + 2);
+            m_blocksToRead.push_back(block + 3);
+        }
         if (m_haveReadThread) {
             // Already reading ahead for this file.  Starting another here
             // would leak the previous thread, which stays joinable and

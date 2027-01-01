@@ -314,6 +314,49 @@ void Sequence::ClearMissingSequenceWarning() {
     m_missingSeqFilename.clear();
 }
 
+// Tells the file which channels to read: those the outputs need.
+//
+// prepareRead() copies the ranges into its own member before returning, so
+// it's safe to pass the temporary snapshot directly -- it lives through the
+// full expression.
+//
+// With no outputs the snapshot is only the {0,8} placeholder.  A sparse V2
+// file reads its own ranges whatever it is given, so hand it those: the read
+// is the same, and the placeholder no longer looks like an output the file
+// is missing channels for.
+static void prepareRead(FSEQFile* seqFile, int startFrame) {
+    V2FSEQFile* v2 = dynamic_cast<V2FSEQFile*>(seqFile);
+    if (!HaveOutputRanges() && v2 && !v2->m_sparseRanges.empty()) {
+        seqFile->prepareRead(v2->m_sparseRanges, startFrame < 0 ? 0 : startFrame);
+    } else {
+        seqFile->prepareRead(*GetOutputRangesSnapshot(), startFrame < 0 ? 0 : startFrame);
+    }
+}
+
+void Sequence::OutputRangesChanged() {
+    std::shared_ptr<FSEQFile> file;
+    {
+        // Waits for an open under way to set its file; a later one takes the
+        // new ranges itself.  Not held for the read below, which can take a
+        // while: the output thread needs this lock for every frame.
+        std::unique_lock<std::recursive_mutex> seqLock(m_sequenceLock);
+        file = m_seqFile.load();
+    }
+    if (!file || file->getNumFrames() == 0) {
+        return;
+    }
+    // An open or a close drops the file under this lock.
+    std::unique_lock<std::mutex> readLock(readFileLock);
+    if (m_seqFile.load() != file || m_doneRead) {
+        return;
+    }
+    // The frames already read ahead, about 2 seconds of them, still go out
+    // without the new channels, and while paused the current one stays up
+    // without them.  Reading them again would hold up the lights that are on.
+    // Right after the last frame was read, the new channels are set all the same.
+    prepareRead(file.get(), std::min<int>(m_lastFrameRead + 1, file->getNumFrames() - 1));
+}
+
 int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int startSecond) {
     LogDebug(VB_SEQUENCE, "OpenSequenceFile(%s, %d, %d)\n", filename.c_str(), startFrame, startSecond);
 
@@ -507,20 +550,7 @@ int Sequence::OpenSequenceFile(const std::string& filename, int startFrame, int 
             m_lastFrameRead = -1;
     }
 
-    // prepareRead() copies the ranges into its own member before returning, so
-    // it's safe to pass the temporary snapshot directly -- it lives through the
-    // full expression.
-    //
-    // With no outputs the snapshot is only the {0,8} placeholder.  A sparse V2
-    // file reads its own ranges whatever it is given, so hand it those: the read
-    // is the same, and the placeholder no longer looks like an output the file
-    // is missing channels for.
-    V2FSEQFile* v2 = dynamic_cast<V2FSEQFile*>(seqFile);
-    if (!HaveOutputRanges() && v2 && !v2->m_sparseRanges.empty()) {
-        seqFile->prepareRead(v2->m_sparseRanges, startFrame < 0 ? 0 : startFrame);
-    } else {
-        seqFile->prepareRead(*GetOutputRangesSnapshot(), startFrame < 0 ? 0 : startFrame);
-    }
+    prepareRead(seqFile, startFrame);
     // Calculate duration
     m_seqMSRemaining = seqFile->getNumFrames() * seqFile->getStepTime();
     m_seqMSDuration = m_seqMSRemaining.load();
