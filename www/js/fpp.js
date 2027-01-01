@@ -8701,8 +8701,13 @@ function StartPlaylistNow () {
 
 	var obj = {
 		command: 'Start Playlist At Item',
-		args: [Playlist, PlayEntrySelected, repeat, false, scheduleProtected]
+		args: [Playlist, 1, repeat, false, scheduleProtected]
 	};
+	if (PlayEntrySelected) {
+		var row = gblPlaylistRowItems[PlayEntrySelected - 1];
+		obj.args[1] = row.item;
+		obj.args.push(row.subItem);
+	}
 	$.post('api/command', JSON.stringify(obj))
 		.done(function () {
 			$.jGrowl('Playlist Started', { themeState: 'success' });
@@ -9128,6 +9133,11 @@ function UpgradePlaylist (data, editMode) {
 	return data;
 }
 
+// What starts each row of the status page's list (Start Playlist At Item): the
+// item of the playlist file, and which entry of that item. The row number is
+// another one after a sub-playlist, or when a shuffled playlist is listed.
+var gblPlaylistRowItems = [];
+
 // Tracks whether the playlist details were last rendered for the editor (1) or
 // the read-only status page (0), so the shared verbose toggle handler knows the
 // current context.
@@ -9159,11 +9169,18 @@ function PopulatePlaylistDetails (data, editMode, name = '', issues = {}) {
 	var innerHTML = '';
 	var entries = 0;
 	gblPlaylistDetailsEditMode = editMode ? 1 : 0;
+	var sections = ['leadIn', 'mainPlaylist', 'leadOut'];
+	if (!editMode) {
+		// Before the upgrade below, which makes some entries anew
+		gblPlaylistRowItems = sections
+			.flatMap(s => data[s] || [])
+			.map((e, i) => ({ item: e.item || i + 1, subItem: e.subItem || 1 }));
+		// A row clicked while this list was loading was one of the old list
+		PlayEntrySelected = 0;
+	}
 	data = UpgradePlaylist(data, editMode);
 
 	if (!editMode) $('#deprecationWarning').hide(); // will re-show if we find any
-
-	var sections = ['leadIn', 'mainPlaylist', 'leadOut'];
 
 	// Build all HTML first (fast, synchronous)
 	for (let s = 0; s < sections.length; s++) {
@@ -9315,7 +9332,7 @@ function PopulatePlaylistDetailsEntries (playselected, playList) {
 		url = 'api/fppd/playlist/config/'; // In Memory URL
 	}
 
-	PlayEntrySelected = 1;
+	PlayEntrySelected = 0;
 
 	$.ajax({
 		url: url,

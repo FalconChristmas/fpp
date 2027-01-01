@@ -785,33 +785,29 @@ function LoadPlayListDetails($file, $mergeSubs)
         return $data;
     }
 
-    if (isset($data->leadIn)) {
-        $i = 0;
-        foreach ($data->leadIn as $entry) {
-            if ($mergeSubs && $entry->type == "playlist") {
-                LoadSubPlaylist($data->leadIn, $i, $entry);
-            }
-            $i++;
+    $item = 0;
+    foreach (array('leadIn', 'mainPlaylist', 'leadOut') as $section) {
+        if (!isset($data->$section)) {
+            continue;
         }
-    }
-
-    if (isset($data->mainPlaylist)) {
         $i = 0;
-        foreach ($data->mainPlaylist as $entry) {
-            if ($mergeSubs && $entry->type == "playlist") {
-                LoadSubPlaylist($data->mainPlaylist, $i, $entry);
+        foreach ($data->$section as $entry) {
+            $first = $i;
+            if ($entry->type == "playlist") {
+                LoadSubPlaylist($data->$section, $i, $entry);
             }
             $i++;
-        }
-    }
 
-    if (isset($data->leadOut)) {
-        $i = 0;
-        foreach ($data->leadOut as $entry) {
-            if ($mergeSubs && $entry->type == "playlist") {
-                LoadSubPlaylist($data->leadOut, $i, $entry);
+            // What starts each entry (Start Playlist At Item), as in fppd's
+            // /fppd/playlist/config: its place in the list doesn't.
+            $item++;
+            for ($e = $first; $e < $i; $e++) {
+                // A file made by hand can have anything in its lists.
+                if (is_object($data->$section[$e])) {
+                    $data->$section[$e]->item = $item;
+                    $data->$section[$e]->subItem = $e - $first + 1;
+                }
             }
-            $i++;
         }
     }
 
@@ -842,10 +838,13 @@ function GetPlaylist($playlistName)
  *
  * Get the playlist named `{PlaylistName}` in FPP JSON format. If
  * `?mergeSubs=1` is specified, sub-playlists are recursively merged into
- * the parent sections.
+ * the parent sections, and each entry has the numbers that
+ * `Start Playlist At Item` starts it with: `item`, its item of the
+ * playlist, and `subItem`, which entry of that item it is (1, or more in a
+ * sub-playlist).
  *
  * @route GET /api/playlist/{PlaylistName}
- * @param int mergeSubs Merge sub-playlsits recursively
+ * @param int mergeSubs Merge sub-playlists recursively
  * @response 200 Playlist details
  * ```json
  * {

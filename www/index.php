@@ -28,7 +28,7 @@
 
     <script>
         SetStatusRefreshSeconds(1);
-        PlayEntrySelected = 1;
+        PlayEntrySelected = 0;
 
 
         function pageSpecific_PageLoad_DOM_Setup() {

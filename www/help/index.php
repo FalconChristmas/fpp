@@ -47,6 +47,7 @@
     <li><b>Volume (Player)</b> — <b>Volume</b> number (<code>#volume</code>) with the same slider / mixer controls as Remote. The scale is perceptual (cubic), so the number is not a percentage of amplitude: 70 ≈ −9 dB and 50 ≈ −18 dB (the slider’s tooltip repeats this, and hides while you move the slider so the number stays in view). Per-output trim lives in the PipeWire Audio Groups settings and multiplies with this.</li>
     <li><b>Playlist Details</b> (<code>playlistDetails.php</code> included) — Expandable table of the selected playlist’s entries: sequence/media names, durations, and status (playing, next, etc.). Clicking a row selects it (<code>playlistSelectedEntry</code>). Rows marked with <b>*</b> are deprecated and will be auto-upgraded next time you edit (note in <code>#deprecationWarning</code>).</li>
     <li><b>Verbose Playlist Item Details</b> / <b>Playlist Auto Scroll</b> (checkboxes via <code>PrintSetting</code>) — Verbose shows more per-entry detail; Auto Scroll keeps the playing entry visible.</li>
+    <li><b>Starting at an entry</b> — Click a row, then press <b>Play</b>: the playlist starts with that entry. With no row selected, it starts from the beginning. The entries of a sub-playlist are listed one by one, and one of them can be started too: the rest of the sub-playlist follows, then the rest of the playlist. With Randomize on, the entry plays first and all the others follow in a new shuffle.</li>
 </ul>
 
 <h4>Bridge / E1.31 stats (<code>#bridgeModeInfo</code>, shown only when a Channel Input is configured and enabled)</h4>

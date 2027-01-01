@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "PlaylistEntryBase.h"
@@ -81,6 +82,10 @@ public:
     void UpdateCrashSnapshot(void);
 
     int Play(const std::string& filename, const int position = -1, const int repeat = -1, const int scheduleEntry = -1, const int endPosition = -1);
+    // subItem 1 or more: start at that entry of the item at position, which is
+    // the first one to play also in a shuffled playlist.  An item that is a
+    // playlist has several entries, any other has one.  0 is the same as above.
+    int Play(const std::string& filename, const int position, const int repeat, const int scheduleEntry, const int endPosition, const int subItem);
 
     void InsertPlaylistAsNext(const std::string& filename, const int startPosition = -1, const int endPos = -1);
     void InsertPlaylistImmediate(const std::string& filename, const int startPosition = -1, const int endPos = -1);
@@ -174,14 +179,23 @@ private:
     std::vector<PlaylistEntryBase*> m_nextShuffle;
     std::vector<PlaylistEntryBase*> ShuffledMainPlaylist() const;
 
+    // For each loaded entry, in load order, the item of the playlist file it
+    // came from (counted across the whole playlist) and which entry of that
+    // item it is, sub-playlists merged in.  Both 1-based.
+    struct ItemNumbers {
+        int item = 0;
+        int subItem = 0;
+        std::vector<std::pair<int, int>> loaded;
+    };
     // LoadJSONIntoPlaylist(), recording where each of the section's rows (as
     // the playlist file and editor number them) starts in the loaded entries.
     int LoadSection(std::vector<PlaylistEntryBase*>& part, const Json::Value& entries, int startPos,
-                    int& maxEntries, std::vector<int>* rowStart);
+                    int& maxEntries, std::vector<int>* rowStart, ItemNumbers* numbers);
     const std::vector<int>& CurrentSectionRows() const;
     static int RowToSectionPosition(const std::vector<int>& rows, int row, int sectionSize);
     static int SectionPositionToRow(const std::vector<int>& rows, int pos);
-    int FileRowToPosition(int row);
+    int FileRowToPosition(int row, int subItem = 0);
+    Json::Value GetEntryConfig(PlaylistEntryBase* entry);
 
     // A command reaches a playlist through a snapshot of the current one taken
     // before it gets this playlist's lock.  If the player switched playlists in
@@ -282,7 +296,7 @@ private:
     // The body of Play(); public Play() defers re-entrant calls, PlayImpl
     // executes.  Also called directly by SwitchToInsertedPlaylist(), which
     // must start the inserted child inline within the parent's transition.
-    int PlayImpl(const std::string& filename, const int position, const int repeat, const int scheduleEntry, const int endPosition);
+    int PlayImpl(const std::string& filename, const int position, const int repeat, const int scheduleEntry, const int endPosition, const int subItem = 0);
     // The body of StopNow(); same public-defers / Impl-executes split.
     int StopNowImpl(int forceStop = 0);
     static void StopNowAllLevelsImpl(int forceStop);
@@ -330,6 +344,9 @@ private:
     std::string m_immediatePlaylist;
     int m_immediatePlaylistPosition = 0;
     int m_immediatePlaylistEndPosition = 0;
+
+    // ItemNumbers::loaded of the loaded playlist.
+    std::vector<std::pair<int, int>> m_itemNumbers;
 };
 
 // Source-compatibility façade for the old `extern Playlist* playlist;` global.
