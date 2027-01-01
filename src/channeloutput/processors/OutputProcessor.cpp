@@ -15,8 +15,10 @@
 #include "fpp-json.h"
 
 #include <algorithm>
+#include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../../log.h"
@@ -126,6 +128,44 @@ void OutputProcessors::removeAll() {
     processors.clear();
 }
 
+// Submodels, xLights groups and framebuffers have no range of output channels:
+// getStartChannel() is 0 for all of them.
+static bool hasOwnChannels(const PixelOverlayModel& m) {
+    return m.getType() == "Channel";
+}
+
+// The start channel and channel count of each model loadFromJSON() looked up,
+// 0 and 0 for one without channels of its own, -1 and -1 for a missing one.
+static std::map<std::string, std::pair<int, int>> modelChannelsUsed;
+
+static std::pair<int, int> modelChannels(const PixelOverlayModel* m) {
+    if (!m) {
+        return { -1, -1 };
+    }
+    return hasOwnChannels(*m) ? std::pair<int, int>(m->getStartChannel(), m->getChannelCount()) : std::pair<int, int>(0, 0);
+}
+
+bool OutputProcessors::modelsChanged() const {
+    for (auto& [name, channels] : modelChannelsUsed) {
+        if (modelChannels(PixelOverlayManager::INSTANCE.getModelShared(name).get()) != channels) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Set while loadFromJSON() creates the processors, on the main loop.
+static std::vector<std::string>* configWarnings = nullptr;
+
+void AddProcessorConfigWarning(const std::string& warning) {
+    LogWarn(VB_CHANNELOUT, "%s\n", warning.c_str());
+    if (configWarnings) {
+        configWarnings->push_back(warning);
+    } else {
+        WarningHolder::AddWarning(warning);
+    }
+}
+
 void OutputProcessors::loadFromJSON(const Json::Value& config) {
     // Build the whole new chain first and swap it in under one lock: removing
     // the old processors, unlocking and adding the new ones one at a time let
@@ -137,9 +177,12 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
     // number, a list, null) threw Json::LogicError out of its constructor,
     // past everything up to std::terminate -- at startup, so with the config
     // saved fppd crash looped.  Refuse that one processor instead, with a
-    // warning (raised below, once last time's are retracted).
-    std::vector<std::string> failed;
-    auto tryCreate = [this, &created, &failed](const Json::Value& v) {
+    // warning.
+    //
+    // Those warnings, and the ones the processors raise about their own values,
+    // are raised below, once last time's are retracted.
+    std::vector<std::string> raised;
+    auto tryCreate = [this, &created, &raised](const Json::Value& v) {
         try {
             if (OutputProcessor* p = create(v)) {
                 created.push_back(p);
@@ -152,10 +195,13 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
             if (what.empty()) {
                 what = "an entry";
             }
-            failed.push_back("Output processor " + what + " could not be loaded (" + e.what() +
+            raised.push_back("Output processor " + what + " could not be loaded (" + e.what() +
                              "). Processor disabled.");
+            LogErr(VB_CHANNELOUT, "%s\n", raised.back().c_str());
         }
     };
+    configWarnings = &raised;
+    modelChannelsUsed.clear();
     for (Json::Value::const_iterator itr = config.begin(); itr != config.end(); ++itr) {
         std::string name = itr.key().asString();
         if (name == "outputProcessors") {
@@ -169,6 +215,7 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
             }
         }
     }
+    configWarnings = nullptr;
 
     std::list<OutputProcessor*> old;
     {
@@ -177,8 +224,7 @@ void OutputProcessors::loadFromJSON(const Json::Value& config) {
             WarningHolder::RemoveWarning(w);
         }
         rejectedWarnings.clear();
-        for (auto& w : failed) {
-            LogErr(VB_CHANNELOUT, "%s\n", w.c_str());
+        for (auto& w : raised) {
             WarningHolder::AddWarning(w);
             rejectedWarnings.push_back(w);
         }
@@ -259,17 +305,32 @@ OutputProcessor::~OutputProcessor() {
 }
 
 void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count) {
+    ProcessModelConfig(config, model, start, count, 1);
+}
+
+bool ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count, int channelsPerCount) {
     if (config.isMember("model")) {
         model = config["model"].asString();
-        if (model != "<Use Start Channel>") {
+        if (!model.empty() && model != "<Use Start Channel>") {
             auto m_model = PixelOverlayManager::INSTANCE.getModelShared(model);
-            if (!m_model) {
-                LogErr(VB_CHANNELOUT, "Invalid Pixel Overlay Model: '%s'\n", model.c_str());
+            modelChannelsUsed[model] = modelChannels(m_model.get());
+            if (!m_model || !hasOwnChannels(*m_model)) {
+                // start counts from the model's first channel, so without one
+                // it means nothing: used as a channel of the whole show it put
+                // the processor on some other prop.  A count of 0 is how a
+                // processor has nothing to do.
+                AddProcessorConfigWarning("Output processor " + config["type"].asString() + " is set to model '" + model +
+                                          (m_model ? "', which has no channels of its own" : "', which does not exist") +
+                                          ". Processor disabled.");
+                start = 0;
+                count = 0;
+                return false;
             } else {
                 int m_channel = m_model->getChannelCount();
-                LogDebug(VB_CHANNELOUT, "Before Model applied:   %d-%d => Model: %s (%d channels)\n",
-                         start, start + count - 1,
-                         model.c_str(), m_channel);
+                // 64 bit: start and count come from the file unchecked
+                int64_t last = start + (int64_t)count * channelsPerCount - 1;
+                LogDebug(VB_CHANNELOUT, "Before Model applied:   %d-%lld => Model: %s (%d channels)\n",
+                         start, (long long)last, model.c_str(), m_channel);
 
                 // start arrives 1-based within the model; getStartChannel() is the
                 // model's 0-based absolute start, so the span still available from
@@ -277,16 +338,16 @@ void ProcessModelConfig(const Json::Value& config, std::string& model, int& star
                 int offset = start;
                 start = m_model->getStartChannel() + start - 1;
 
-                if (offset + count - 1 > m_channel) {
-                    count = m_channel - offset + 1;
+                if (last > m_channel) {
+                    count = (m_channel - offset + 1) / channelsPerCount;
                     if (count < 0) {
                         count = 0;
                     }
                     LogWarn(VB_CHANNELOUT, "Output processor for Model: %s starting at channel %d would run past the end of the model (%d channels).  Restricting to %d channels\n",
-                            model.c_str(), offset, m_channel, count);
-                } else if (offset + count - 1 < m_channel) {
+                            model.c_str(), offset, m_channel, count * channelsPerCount);
+                } else if (last < m_channel) {
                     LogInfo(VB_CHANNELOUT, "Output processor for Model: %s is using less channels (%d starting at %d) than overlay model has (%d).  This may be intentional\n",
-                            model.c_str(), count, offset, m_channel);
+                            model.c_str(), count * channelsPerCount, offset, m_channel);
                 }
             }
         } else {
@@ -311,4 +372,5 @@ void ProcessModelConfig(const Json::Value& config, std::string& model, int& star
     if (count > (int)FPPD_MAX_CHANNELS + 1) {
         count = FPPD_MAX_CHANNELS + 1;
     }
+    return true;
 }

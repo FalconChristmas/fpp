@@ -41,6 +41,7 @@
 #include "../OutputMonitor.h"
 #include "../Plugin.h"
 #include "../Plugins.h"
+#include "../Timers.h"
 #include "../config.h"
 #include "../MultiSync.h"
 #include "../e131bridge.h"
@@ -595,6 +596,45 @@ static bool ReloadChannelOutputsForFile(const std::string& cfgFile) {
     return changed;
 }
 
+static void LoadOutputProcessors() {
+    std::string opfilename = FPP_DIR_CONFIG("/outputprocessors.json");
+    for (auto& warning : outputLoadWarnings[opfilename]) {
+        WarningHolder::RemoveWarning(26, warning);
+    }
+    outputLoadWarnings.erase(opfilename);
+    Json::Value newRoot;
+    if (FileExists(opfilename) && !LoadJsonFromFile(opfilename, newRoot, JsonRoot::Object)) {
+        // probably caught part way through being written; one retry, as for the
+        // outputs, and otherwise keep the processors running now rather than
+        // dropping every one of them
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (!LoadJsonFromFile(opfilename, newRoot, JsonRoot::Object)) {
+            LogErr(VB_CHANNELOUT, "Could not parse %s, keeping the current output processors\n", opfilename.c_str());
+            std::string warning = "Could not parse " + opfilename + ". Some output processors may not work.";
+            WarningHolder::AddWarning(26, warning);
+            outputLoadWarnings[opfilename].insert(warning);
+            // At startup the outputs left their ranges for here; without them
+            // almost nothing is sent
+            ComputeOutputRanges();
+            return;
+        }
+    }
+    outputProcessors.loadFromJSON(newRoot);
+    ComputeOutputRanges();
+}
+
+void OverlayModelsChanged() {
+    // Through a timer: it runs on the main loop, where the processors are
+    // loaded, and an output reload that replaces its own model has added the
+    // new one by then.
+    Timers::INSTANCE.addTimer("OutputProcessorModels", GetTimeMS(), []() {
+        if (outputProcessors.modelsChanged()) {
+            LogInfo(VB_CHANNELOUT, "The channels of an overlay model changed, reloading the output processors\n");
+            LoadOutputProcessors();
+        }
+    });
+}
+
 int InitializeChannelOutputs(void) {
     Json::Value root;
 
@@ -659,31 +699,8 @@ int InitializeChannelOutputs(void) {
     }
     LogDebug(VB_CHANNELOUT, "%d Channel Outputs configured\n", count);
     std::string opfilename = FPP_DIR_CONFIG("/outputprocessors.json");
-    FileMonitor::INSTANCE.AddFile("outputprocessors.json", opfilename, [opfilename]() {
-                             for (auto& warning : outputLoadWarnings[opfilename]) {
-                                 WarningHolder::RemoveWarning(26, warning);
-                             }
-                             outputLoadWarnings.erase(opfilename);
-                             Json::Value newRoot;
-                             if (FileExists(opfilename) && !LoadJsonFromFile(opfilename, newRoot, JsonRoot::Object)) {
-                                 // probably caught part way through being
-                                 // written; one retry, as for the outputs, and
-                                 // otherwise keep the processors running now
-                                 // rather than dropping every one of them
-                                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                                 if (!LoadJsonFromFile(opfilename, newRoot, JsonRoot::Object)) {
-                                     LogErr(VB_CHANNELOUT, "Could not parse %s, keeping the current output processors\n", opfilename.c_str());
-                                     std::string warning = "Could not parse " + opfilename + ". Some output processors may not work.";
-                                     WarningHolder::AddWarning(26, warning);
-                                     outputLoadWarnings[opfilename].insert(warning);
-                                     // At startup the outputs left their ranges for
-                                     // here; without them almost nothing is sent
-                                     ComputeOutputRanges();
-                                     return;
-                                 }
-                             }
-                             outputProcessors.loadFromJSON(newRoot);
-                             ComputeOutputRanges();
+    FileMonitor::INSTANCE.AddFile("outputprocessors.json", opfilename, []() {
+                             LoadOutputProcessors();
                          })
         .TriggerFileChanged("outputprocessors.json", opfilename);
     return 1;

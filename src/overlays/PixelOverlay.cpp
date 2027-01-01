@@ -34,6 +34,7 @@
 
 #include <magick/type.h>
 
+#include "../channeloutput/ChannelOutputSetup.h" // OverlayModelsChanged
 #include "../channeloutput/channeloutputthread.h"
 #include "../common.h"
 #include "../effects.h"
@@ -484,6 +485,7 @@ void PixelOverlayManager::reloadModels() {
 
     std::vector<std::shared_ptr<PixelOverlayModel>> retired;
     std::vector<Json::Value> toAdd;
+    bool anyChange = false;
     {
         std::unique_lock<std::recursive_mutex> lock(modelsLock);
         std::vector<std::string> changed;
@@ -511,8 +513,8 @@ void PixelOverlayManager::reloadModels() {
             loadSubModelIndex();
         }
 
-        bool anyChange = s_fileDefinitions != newDefinitions ||
-                         (hadIndex && oldSubModels != subModelConfigs);
+        anyChange = s_fileDefinitions != newDefinitions ||
+                    (hadIndex && oldSubModels != subModelConfigs);
         if (anyChange) {
             for (auto& m : models) {
                 if (m.second.model && !m.second.model->isAutoCreated() &&
@@ -550,6 +552,11 @@ void PixelOverlayManager::reloadModels() {
         } catch (const std::exception& e) {
             LogErr(VB_CHANNELOUT, "model-overlays.json: skipping a model: %s\n", e.what());
         }
+    }
+    // anyChange: an xLights submodel or group is only built when it is used, so
+    // a new one is in neither list.
+    if (anyChange || !toAdd.empty()) {
+        OverlayModelsChanged();
     }
 }
 
@@ -2788,6 +2795,7 @@ void PixelOverlayManager::addAutoOverlayModel(const std::string& name,
     val["autoCreated"] = true;
 
     addModel(val);
+    OverlayModelsChanged();
 }
 void PixelOverlayManager::removeAutoOverlayModel(const std::string& name) {
     std::unique_lock<std::recursive_mutex> lock(modelsLock);
@@ -2798,6 +2806,7 @@ void PixelOverlayManager::removeAutoOverlayModel(const std::string& name) {
     std::shared_ptr<PixelOverlayModel> owner = retireModelLocked(name);
     lock.unlock();
     finishRetiring(std::move(owner));
+    OverlayModelsChanged();
 }
 
 Json::Value PixelOverlayManager::getActiveOverlayEffects() {

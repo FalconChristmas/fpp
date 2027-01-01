@@ -69,6 +69,10 @@ public:
     OutputProcessor* find(std::function<bool(OutputProcessor*)> f) const;
 
     void loadFromJSON(const Json::Value& config);
+    // Whether an overlay model that loadFromJSON() looked up has other channels
+    // now, or came or went: its processors then have to be loaded again.  Main
+    // loop only, like loadFromJSON().
+    bool modelsChanged() const;
 
     void GetRequiredChannelRanges(const std::function<void(int, int)>& addRange);
 
@@ -81,9 +85,21 @@ protected:
     std::list<OutputProcessor*> processors;
     std::list<OutputProcessor*> fromJsonProcessors;
 
-    // warnings for processors addProcessor() refused; retracted on the next
-    // loadFromJSON(), which is when a corrected config arrives
+    // warnings for processors addProcessor() refused and those raised with
+    // AddProcessorConfigWarning(); retracted on the next loadFromJSON(), which
+    // is when a corrected config arrives
     std::list<std::string> rejectedWarnings;
 };
 
+// For a processor's constructor: raises a warning about its configuration that
+// comes down the next time the processors are loaded - when the user has
+// presumably fixed it.  A plain AddWarning() raised from there stays up until
+// fppd restarts.
+void AddProcessorConfigWarning(const std::string& warning);
+
+// Reads "model" from a processor's config, makes start a 0-based channel of the
+// show and keeps the processor inside its model.  channelsPerCount is how many
+// channels one of count takes: 1, or 3 or 4 where it counts nodes.  False if the
+// model can't be used, which raised a warning; start and count are 0 then.
+bool ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count, int channelsPerCount);
 void ProcessModelConfig(const Json::Value& config, std::string& model, int& start, int& count);

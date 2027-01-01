@@ -24,7 +24,7 @@ ColorOrderOutputProcessor::ColorOrderOutputProcessor(const Json::Value& config) 
     start = config["start"].asInt();
     count = config["count"].asInt();
     order = config["colorOrder"].asInt();
-    ProcessModelConfig(config, model, start, count);
+    ProcessModelConfig(config, model, start, count, 3);
 
     LogInfo(VB_CHANNELOUT, "Color Order:   %d-%d => %d, Model: %s\n",
             start + 1, start + (count * 3),

@@ -121,6 +121,7 @@ int FBMatrixOutput::Init(Json::Value config) {
                 }
 
                 PixelOverlayManager::INSTANCE.addModel(val);
+                OverlayModelsChanged();
                 m_autoCreatedFBModelName = modelName;
             } else {
                 LogErr(VB_CHANNELOUT, "Empty Pixel Overlay Model name\n");

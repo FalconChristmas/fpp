@@ -33,7 +33,9 @@ ProcessSequenceData()
      - OutputProcessors chain, in the user's configured row order
          (loadFromJSON push_backs the outputprocessors.json array as-is and
           the UI table is drag-sortable; the type enum is not a sort key)
-         Remaps added at runtime by PlaylistEntryRemap append, so they run last
+         Remaps added at runtime by PlaylistEntryRemap append, so they run last,
+         until the JSON ones are loaded again (their file was saved, or a model
+         that one of them uses changed): those are then behind them
      - Each output's PrepData()
        |
        v
