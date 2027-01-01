@@ -117,8 +117,10 @@ The flags together get you the fastest possible re-run:
   NVMe; the rest is just xz being CPU-bound.
 - **Fresh chroot per run.** Each invocation decompresses the base image from
   scratch — the cached `.img.xz` stays in `build/` so download is only once,
-  but the apt install + FPP compile run fresh every time. ccache reuse
-  across runs is not currently wired up.
+  but the apt install runs fresh every time, and so does the FPP compile
+  unless `--ccache-seed` names the `ccache-<suffix>.tar.gz` of an earlier
+  build. The nightly builds start from the night before's (except on Sundays);
+  releases compile everything.
 - **armhf builds are slow under qemu** even on arm64 hosts (typically 1–2 hr).
   Native arm64 builds (Pi64, BB64) finish in ~30 min on a modern arm64 box.
 

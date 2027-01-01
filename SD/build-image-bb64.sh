@@ -58,7 +58,10 @@ KEEP_WORK="${KEEP_WORK:-0}"
 SKIP_FPPOS="${SKIP_FPPOS:-0}"
 SKIP_ZIP="${SKIP_ZIP:-0}"
 USE_LOCAL_SRC="${USE_LOCAL_SRC:-0}"
-FPP_SRC_DIR="${FPP_SRC_DIR:-$(readlink -f "$(dirname "$(readlink -f "$0")")/..")}"
+CCACHE_SEED="${CCACHE_SEED:-}"
+# Looked up here, as a relative $0 can no longer be found after the cd below.
+SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
+FPP_SRC_DIR="${FPP_SRC_DIR:-$(readlink -f "$SCRIPT_DIR/..")}"
 # Resolve the base image URL, print it on stdout, and exit. Used by CI to key
 # the base-image download cache on the discovered filename (no root / build).
 PRINT_BASE_IMAGE_URL="${PRINT_BASE_IMAGE_URL:-0}"
@@ -91,6 +94,9 @@ Options:
                            flashing the raw image directly to an SD card)
   --use-local-src          Seed /opt/fpp from local FPP working tree
   --fpp-src-dir DIR        Path to local FPP checkout
+  --ccache-seed FILE       Start from the compiled files of an earlier build:
+                           the ccache-<suffix>.tar.gz it left in the output
+                           dir. Default: compile everything.
   --keep-work              Keep working directory on success
   --print-base-image-url   Resolve the base image, print its URL, and exit
                            (no root needed; used by CI to key the download cache)
@@ -116,6 +122,7 @@ while [ $# -gt 0 ]; do
         --skip-zip)          SKIP_ZIP=1; shift ;;
         --use-local-src)     USE_LOCAL_SRC=1; shift ;;
         --fpp-src-dir)       FPP_SRC_DIR="$(readlink -f "$2")"; shift 2 ;;
+        --ccache-seed)       CCACHE_SEED="$(readlink -f "$2")"; shift 2 ;;
         --keep-work)         KEEP_WORK=1; shift ;;
         --print-base-image-url) PRINT_BASE_IMAGE_URL=1; shift ;;
         -h|--help)           usage; exit 0 ;;
@@ -629,7 +636,12 @@ echo "uninitialized" > /etc/machine-id
 CHROOT_EOF
 chmod +x "$ROOT_MNT/tmp/fpp-chroot-install.sh"
 
+. "$SCRIPT_DIR/image-ccache.sh"
+start_ccache "$ROOT_MNT/root/.cache/ccache" "$CCACHE_SEED"
+
 chroot "$ROOT_MNT" /tmp/fpp-chroot-install.sh
+
+finish_ccache chroot "$ROOT_MNT"
 
 rm -f "$ROOT_MNT/tmp/fpp-chroot-install.sh"
 

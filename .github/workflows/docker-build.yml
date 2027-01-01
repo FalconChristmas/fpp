@@ -34,6 +34,11 @@ on:
       - "docs/**"
       - "*.md"
   workflow_dispatch:
+    inputs:
+      from_scratch:
+        description: 'Build everything again: newest Debian packages, no compiled files from the image before'
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -71,18 +76,40 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
+      # The last image pushed for this branch (else for master) holds all a
+      # build can reuse: the layers with the Debian packages, and under
+      # /root/.cache/ccache the compiled files. So nothing is kept in the
+      # Actions cache.
+      - name: Find the image before this one
+        id: last
+        if: ${{ !inputs.from_scratch }}
+        env:
+          IMAGE: ${{ steps.build.outputs.image_repository }}/${{ steps.build.outputs.image_name }}
+          TAG: ${{ github.ref_name == github.event.repository.default_branch && 'latest' || github.ref_name }}
+        run: |
+          for tag in "$(printf %s "$TAG" | tr -c 'A-Za-z0-9_.-' -)" latest; do
+            if docker buildx imagetools inspect "$IMAGE:$tag" > /dev/null 2>&1; then
+              echo "image=$IMAGE:$tag" | tee -a "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "none; building everything"
+
       - name: Build and push image by digest
         id: docker-build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Docker/Dockerfile
+          # A release (tag) compiles everything.
           build-args: |
             FPPBRANCH=${{ github.ref_name }}
+            CCACHE_FROM=${{ github.ref_type == 'branch' && steps.last.outputs.image || 'scratch' }}
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ steps.build.outputs.image_repository }}/${{ steps.build.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=fpp-build-docker-${{ matrix.arch }}
-          cache-to: type=gha,scope=fpp-build-docker-${{ matrix.arch }},mode=max
+          cache-from: ${{ steps.last.outputs.image && format('type=registry,ref={0}', steps.last.outputs.image) || '' }}
+          # inline: the image itself says which layers can be reused
+          cache-to: type=inline
 
       - name: Export digest
         run: |
