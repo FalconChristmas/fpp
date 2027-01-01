@@ -48,6 +48,7 @@ uint8_t* PixelFadeStringTester::createTestData(PixelString* ps, int cycleCount, 
                 break;
             }
             out += vs.startNulls * vs.channelsPerNode();
+            inCh += vs.startNulls * vs.channelsPerNode();
             for (int x = 0; x < vs.pixelCount; ++x) {
                 if (offset == -1) {
                     for (int y = 0; y < vs.channelsPerNode(); ++y) {
@@ -62,6 +63,7 @@ uint8_t* PixelFadeStringTester::createTestData(PixelString* ps, int cycleCount, 
                 }
             }
             out += vs.endNulls * vs.channelsPerNode();
+            inCh += vs.endNulls * vs.channelsPerNode();
         } else {
             fillInSmartReceiver(ps, vs, inChannelData, inCh, out);
         }

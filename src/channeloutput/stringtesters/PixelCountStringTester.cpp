@@ -46,6 +46,7 @@ uint8_t* PixelCountPixelStringTester::createTestData(PixelString* ps, int cycleC
         if (vs.receiverNum == -1) {
             for (int x = 0; x < vs.startNulls * vs.channelsPerNode(); ++x) {
                 *out++ = 0;
+                ++inCh;
             }
             for (int x = 0; x < vs.pixelCount; ++x) {
                 if (curPixel == 50) {
@@ -81,8 +82,12 @@ uint8_t* PixelCountPixelStringTester::createTestData(PixelString* ps, int cycleC
             }
             for (int x = 0; x < vs.endNulls * vs.channelsPerNode(); ++x) {
                 *out++ = 0;
+                ++inCh;
             }
         } else {
+            // the next receiver's string starts here, so its count does too
+            clrOffset = 0;
+            curPixel = 1;
             fillInSmartReceiver(ps, vs, inChannelData, inCh, out);
         }
     }
