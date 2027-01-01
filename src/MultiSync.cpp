@@ -24,6 +24,7 @@
 #include <sys/types.h>
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <condition_variable>
 #include <cstddef>
@@ -113,6 +114,27 @@ static void QueueHTTPPing(std::deque<std::string>& queue, const std::string& add
         queue.push_back(address);
     }
 }
+
+// A stop is one datagram, and the only sync packet that nothing after it makes
+// good: a remote that misses it plays on to the end of its file.  So it is sent
+// again, from the main loop, at these times after the first.  A burst of loss (a
+// switch queue full of multicast data) is over in tens of milliseconds, random
+// loss needs several copies, and a link that went away takes seconds to come
+// back; ever longer waits cover all three with few packets.
+static constexpr int STOP_REPEAT_MS[] = { 100, 500, 1000, 2000, 4000, 8000 };
+struct StopRepeat {
+    std::string packet;
+    long long sentMS; // when the first copy went, GetMonotonicTimeMS()
+    size_t next;      // index into STOP_REPEAT_MS
+};
+// The stops still being repeated, by SYNC_FILE_SEQ and SYNC_FILE_MEDIA.  The
+// lock is held while an open, a start, a stop or a repeat is sent, so that no
+// repeat can follow a new open.  Taken ahead of m_socketLock and Timers' lock.
+// Callers may hold the playlist's, media's and sequence's locks: take none of
+// those under it.
+// Static, so MultiSync's layout is unchanged for plugins.
+static std::mutex s_stopRepeatLock;
+static std::vector<StopRepeat> s_stopRepeats[2];
 
 // The calls into MultiSyncPlugins that are running, one entry per call, guarded
 // by MultiSync's m_pluginsLock. removeMultiSyncPlugin() waits for a plugin's to
@@ -2789,6 +2811,59 @@ static bool FitsInSyncPacket(const std::string& filename) {
     return (sizeof(SyncPkt) + filename.length()) <= MAX_MS_PAYLOAD;
 }
 
+// For the open and start of a file: they end the repeats of the last stop.
+void MultiSync::SendPlayPacket(int fileType, void* outBuf, int len) {
+    std::unique_lock<std::mutex> lock(s_stopRepeatLock);
+    s_stopRepeats[fileType].clear();
+    SendControlPacket(outBuf, len);
+}
+
+void MultiSync::SendStopPacket(int fileType, void* outBuf, int len) {
+    std::unique_lock<std::mutex> lock(s_stopRepeatLock);
+    std::string packet((const char*)outBuf, len);
+    auto& repeats = s_stopRepeats[fileType];
+    std::erase_if(repeats, [&packet](const StopRepeat& r) { return r.packet == packet; });
+    SendControlPacket(outBuf, len);
+    repeats.push_back({ std::move(packet), GetMonotonicTimeMS(), 0 });
+    ScheduleStopRepeat();
+}
+
+// caller holds s_stopRepeatLock
+void MultiSync::ScheduleStopRepeat() {
+    long long next = LLONG_MAX;
+    for (const auto& repeats : s_stopRepeats) {
+        for (const auto& r : repeats) {
+            next = std::min(next, r.sentMS + STOP_REPEAT_MS[r.next]);
+        }
+    }
+    if (next != LLONG_MAX) {
+        long long wait = std::max(0LL, next - GetMonotonicTimeMS());
+        Timers::INSTANCE.addTimer("MultiSyncStopRepeat", GetTimeMS() + wait, [this]() { RepeatStops(); });
+    }
+}
+
+// On the main loop.  Only the packet goes out again: the MultiSyncPlugins, whose
+// own links may be slow ones, are told of a stop once.
+void MultiSync::RepeatStops() {
+    std::unique_lock<std::mutex> lock(s_stopRepeatLock);
+    long long now = GetMonotonicTimeMS();
+    for (auto& repeats : s_stopRepeats) {
+        for (auto& r : repeats) {
+            if (now < r.sentMS + STOP_REPEAT_MS[r.next]) {
+                continue;
+            }
+            LogDebug(VB_SYNC, "Repeating the stop of '%s'\n", ((SyncPkt*)(r.packet.data() + sizeof(ControlPkt)))->filename);
+            SendControlPacket(r.packet.data(), r.packet.size());
+            // One copy for all that fell due while the main loop was busy.
+            while (r.next < std::size(STOP_REPEAT_MS) && now >= r.sentMS + STOP_REPEAT_MS[r.next]) {
+                r.next++;
+            }
+        }
+        std::erase_if(repeats, [](const StopRepeat& r) { return r.next == std::size(STOP_REPEAT_MS); });
+    }
+    ScheduleStopRepeat();
+}
+
 void MultiSync::SendSeqOpenPacket(const std::string& filename) {
     if (filename.empty()) {
         return;
@@ -2827,7 +2902,7 @@ void MultiSync::SendSeqOpenPacket(const std::string& filename) {
     spkt->secondsElapsed = 0;
     strcpy(spkt->filename, filename.c_str());
 
-    SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    SendPlayPacket(SYNC_FILE_SEQ, outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
 }
 
 void MultiSync::SendSeqSyncStartPacket(const std::string& filename) {
@@ -2868,7 +2943,7 @@ void MultiSync::SendSeqSyncStartPacket(const std::string& filename) {
     spkt->secondsElapsed = 0;
     strcpy(spkt->filename, filename.c_str());
 
-    SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    SendPlayPacket(SYNC_FILE_SEQ, outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
 }
 
 /*
@@ -2909,7 +2984,7 @@ void MultiSync::SendSeqSyncStopPacket(const std::string& filename) {
     spkt->secondsElapsed = 0;
     strcpy(spkt->filename, filename.c_str());
 
-    SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    SendStopPacket(SYNC_FILE_SEQ, outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
 
     __atomic_store_n(&m_lastFrame, -1, __ATOMIC_RELAXED);
     __atomic_store_n(&m_lastFrameSent, -1, __ATOMIC_RELAXED);
@@ -3013,7 +3088,7 @@ void MultiSync::SendMediaOpenPacket(const std::string& filename) {
     spkt->secondsElapsed = 0;
     strcpy(spkt->filename, filename.c_str());
 
-    SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    SendPlayPacket(SYNC_FILE_MEDIA, outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
 }
 void MultiSync::SendMediaPreparePacket(const std::string& filename) {
     if (filename.empty() || !FitsInSyncPacket(filename) || m_controlSock < 0) {
@@ -3074,7 +3149,7 @@ void MultiSync::SendMediaSyncStartPacket(const std::string& filename) {
     spkt->secondsElapsed = 0;
     strcpy(spkt->filename, filename.c_str());
 
-    SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    SendPlayPacket(SYNC_FILE_MEDIA, outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
 }
 
 /*
@@ -3115,7 +3190,7 @@ void MultiSync::SendMediaSyncStopPacket(const std::string& filename) {
     spkt->secondsElapsed = 0;
     strcpy(spkt->filename, filename.c_str());
 
-    SendControlPacket(outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
+    SendStopPacket(SYNC_FILE_MEDIA, outBuf, sizeof(ControlPkt) + sizeof(SyncPkt) + filename.length());
 }
 
 /*
@@ -3281,6 +3356,18 @@ void MultiSync::ShutdownSync(void) {
         std::unique_lock<std::mutex> lock(s_listenerQuiesceLock);
         s_listenersShutdown = true;
         s_listenerQuiesceCV.wait(lock, []() { return s_listenersInFlight == 0; });
+    }
+
+    if (m_controlSock >= 0) {
+        // No main loop repeats these any more: one last copy each.
+        std::unique_lock<std::mutex> repeatLock(s_stopRepeatLock);
+        for (auto& repeats : s_stopRepeats) {
+            for (auto& r : repeats) {
+                LogDebug(VB_SYNC, "Repeating the stop of '%s' a last time\n", ((SyncPkt*)(r.packet.data() + sizeof(ControlPkt)))->filename);
+                SendControlPacket(r.packet.data(), r.packet.size());
+            }
+            repeats.clear();
+        }
     }
 
     {
@@ -4128,6 +4215,8 @@ void MultiSync::setupMulticastReceive(bool cycle) {
 
 // True if a later message in this recvmmsg batch supersedes message i (same
 // sync file type and sync packet type), so only the newest need be acted on.
+// A stop is superseded only by one for the same file: the file it names may be
+// the one that is playing.
 // Entries are one per received message, with a null buffer for messages that
 // were not received or are too short to hold a ControlPkt, so the indexes line
 // up with the msg indexes the caller uses.  Only packets long enough to hold
@@ -4151,7 +4240,9 @@ static bool shouldSkipPacket(int i, int num, const std::vector<std::pair<unsigne
             continue;
         }
         SyncPkt* snpkt = (SyncPkt*)(((char*)npkt) + sizeof(ControlPkt));
-        if (spkt->fileType == snpkt->fileType && spkt->pktType == snpkt->pktType) {
+        // The caller terminated both buffers.
+        if (spkt->fileType == snpkt->fileType && spkt->pktType == snpkt->pktType &&
+            (spkt->pktType != SYNC_PKT_STOP || !strcmp(spkt->filename, snpkt->filename))) {
             return true;
         }
     }
@@ -4515,13 +4606,15 @@ void MultiSync::StopSyncedMedia(const std::string& filename) {
         a->ReceivedMediaSyncStopPacket(filename);
     });
 
-    m_lastSyncedMediaPacketMS = 0;
-
     if (!mediaOutput) {
+        m_lastSyncedMediaPacketMS = 0;
         return;
     }
 
     if (MatchesRunningMediaFilename(filename)) {
+        // Only here: after a stop for another file, CheckSyncedMediaIdleTimeout()
+        // still has to look after the media that is open.
+        m_lastSyncedMediaPacketMS = 0;
         LogDebug(VB_SYNC, "Stopping synced media: %s\n", mediaOutput->m_mediaFilename.c_str());
         CloseMediaOutput();
     }

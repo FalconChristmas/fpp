@@ -15,7 +15,7 @@
 <ul>
     <li><b>Host</b> — System hostname and, when collapsed, its color dot. The dot is also the color-picker control: click the dot to open the color palette and assign that host a color used for grouping and filtering.</li>
     <li><b>Last Rcvd</b> — Seconds since the last MultiSync heartbeat was received from that host.</li>
-    <li><b>Sequence Sync</b> (4 sub-columns: Open / Start / Stop / Sync) — Counts of sequence sync packets seen; growing numbers indicate healthy sync, stuck zeros indicate the remote is not following sequence sync.</li>
+    <li><b>Sequence Sync</b> (4 sub-columns: Open / Start / Stop / Sync) — Counts of sequence sync packets seen; growing numbers indicate healthy sync, stuck zeros indicate the remote is not following sequence sync. Stop can grow faster than Start: a Player sends each stop again for up to 8 seconds, in case a remote missed it.</li>
     <li><b>Media Sync</b> (4 sub-columns: Open / Start / Stop / Sync) — Same for media (audio/video) sync.</li>
     <li><b>Blank Data / Ping / Plugin / FPP Cmd / Errors</b> — Remaining sync/utility/error counters per host.</li>
     <li><b>Channel Outputs / Channel Inputs</b> — Badge or icon indicating whether that host has E1.31/DDP outputs or inputs configured (hover tooltip “Channel Outputs/Inputs”).</li>
