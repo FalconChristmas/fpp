@@ -20478,6 +20478,10 @@ input[type='checkbox'][disabled='']:checked {
 	color: #fff;
 }
 
+.pageContent .nav-tabs .nav-link.active:hover {
+	color: var(--bs-nav-tabs-link-active-color);
+}
+
 .form-control-rounded {
 	border-radius: 1.5em;
 }
