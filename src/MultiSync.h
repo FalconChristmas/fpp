@@ -427,6 +427,11 @@ public:
     void SyncPlaylistToMS(uint64_t ms, const std::string& pl = "", bool sendSyncPackets = false);
     void SyncPlaylistToMS(uint64_t ms, int pos, const std::string& pl = "", bool sendSyncPackets = false);
     void SyncStopAll();
+    // On a remote, ends the sequence and media it plays for its player, as the
+    // player's stops do, but MultiSyncPlugins aren't told of a stop: none came.
+    // On another thread than the main loop's, the media ends on the main
+    // loop's next pass.  False if nothing was open.
+    bool StopSyncedPlayback();
 
     int OpenControlSockets();
 
