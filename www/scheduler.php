@@ -48,8 +48,19 @@ error_reporting(E_ALL);
         // scheduling a playlist directly on this same page.
         function FillInScheduleCommandTemplate(row, data) {
             FillInCommandTemplate(row, data);
-            row.find(".cmdTmplCommand option[value='Start Playlist']").remove();
+            RemoveStartPlaylistCommand(row);
         }
+        // Left in an entry that has it: removing it would change the entry.
+        function RemoveStartPlaylistCommand(where) {
+            where.find(".cmdTmplCommand option[value='Start Playlist']").not(':selected').remove();
+        }
+        // The rows were filled in again with a list that came late.
+        $(document).on('commandListLoaded', function () {
+            RemoveStartPlaylistCommand($('#tblScheduleBody'));
+            $('#tblScheduleBody > tr').each(function () {
+                if ($(this).find('.schType').val() == 'command') ValidateScheduleRow($(this));
+            });
+        });
 
         // Selects a row's saved playlist or sequence.  One that has been deleted or
         // renamed is not in the list, which left nothing selected: a sequence row
@@ -1017,7 +1028,8 @@ error_reporting(E_ALL);
 
                 var jdata = JSON.parse(json);
                 e.playlist = '';
-                e.command = $(item).find('.cmdTmplCommand').val() || '';
+                // null: the saved command is not one this player has.  It is kept.
+                e.command = $(item).find('.cmdTmplCommand').val() ?? (jdata.command || '');
                 e.args = jdata.args;
 
                 if (jdata.hasOwnProperty('multisyncCommand')) {

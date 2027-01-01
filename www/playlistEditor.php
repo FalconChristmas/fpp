@@ -96,7 +96,7 @@ if (!isset($simplifiedPlaylist)) {
         });
         $('.playlistEntriesBody').on('click', '.playlistRowEditButton', function () {
             selectPlaylistEntryRow($(this).closest('tr'));
-            EditPlaylistEntry();
+            if (!EditPlaylistEntry()) return;
             $('#playlistEntryProperties').fppDialog({
                 title: 'Edit Entry',
                 buttons: {

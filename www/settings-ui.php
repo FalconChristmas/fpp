@@ -423,12 +423,13 @@ function KeyBindingsRenderDetail(row, binding) {
         LoadCommandList(cmdSel, binding['command'] || '');
         cmdSel.val(binding['command'] || '');
         if (binding['command'] && cmdSel.val() === null) {
-            cmdSel.prepend($('<option selected></option>').attr('value', binding['command']).text(binding['command'] + ' (unavailable)'));
+            cmdSel.prepend($('<option selected></option>').attr('value', binding['command']).text(binding['command'] + (IsCommandUnavailable(binding['command']) ? ' (unavailable)' : '')));
         }
         cmdSel.on('change', function () {
             KeyBindingsRenderArgs(detailCell, cmdSel.val(), []);
         });
         detailCell.append(cmdSel);
+        row.data('savedCommand', binding);
         KeyBindingsRenderArgs(detailCell, binding['command'] || '', binding['args'] || []);
     } else {
         var pageSel = $('<select class="form-select form-select-sm keyBindingsPage"></select>');
@@ -565,6 +566,11 @@ function KeyBindingsReadRow(row) {
                 args.push($(this).val());
             }
         });
+        // No arguments were drawn, as the command's definition was not there: keep them.
+        var saved = row.data('savedCommand');
+        if (saved && saved['command'] === binding['command'] && !row.find('.keyBindingsArgs').length) {
+            args = saved['args'] || [];
+        }
         binding['args'] = args;
     } else {
         binding['page'] = row.find('.keyBindingsPage').val() || '';
@@ -660,6 +666,16 @@ function KeyBindingsUpdateTip() {
         }
     }
 }
+
+// The list of commands came after the rows were made.
+$(document).on('commandListLoaded', function () {
+    $('#keyBindingsBody > tr').each(function () {
+        var row = $(this);
+        if (row.find('.keyBindingsType').val() === 'command') {
+            KeyBindingsRenderDetail(row, KeyBindingsReadRow(row));
+        }
+    });
+});
 
 function OpenKeyBindingsDialog() {
     DoModalDialog({

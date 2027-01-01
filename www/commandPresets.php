@@ -73,7 +73,7 @@
                     AddCommand(data.commands[i]);
                     
                     // Check if command exists in the command list
-                    if (data.commands[i].command && !commandListByName.hasOwnProperty(data.commands[i].command)) {
+                    if (data.commands[i].command && IsCommandUnavailable(data.commands[i].command)) {
                         invalidCommands.push({
                             name: data.commands[i].name || 'Unnamed',
                             command: data.commands[i].command
@@ -91,7 +91,7 @@
                 var cmd = GetNamedCommandTemplateData($(this));
                 
                 // Check if command exists in the command list
-                if (cmd.command && !commandListByName.hasOwnProperty(cmd.command)) {
+                if (cmd.command && IsCommandUnavailable(cmd.command)) {
                     invalidCommands.push({
                         name: cmd.name || 'Unnamed',
                         command: cmd.command
@@ -101,6 +101,8 @@
 
             ShowInvalidCommandsWarning(invalidCommands);
         }
+
+        $(document).on('commandListLoaded', ValidateAndUpdateWarning);
 
         // Lists the presets whose command this player doesn't have.  Names
         // and commands are user data, so they go in as text.

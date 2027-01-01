@@ -100,13 +100,25 @@
     }
 
     function CommandEditorRunNow() {
+        if (!CommandEditorHasCommand()) return;
+
         var data = {};
         data = CommandToJSON('editorCommand', 'tblCommandEditor', data);
 
         RunCommand(data);
     }
 
+    // With none chosen there is nothing to run or save, and saving would empty
+    // what is edited: the saved command may be one this player doesn't have.
+    function CommandEditorHasCommand() {
+        if ($('#editorCommand').val()) return true;
+        $.jGrowl('No command selected', { themeState: 'danger' });
+        return false;
+    }
+
     function CommandEditorSave() {
+        if (!CommandEditorHasCommand()) return;
+
         var data = {};
         data = CommandToJSON('editorCommand', 'tblCommandEditor', data);
 
@@ -118,6 +130,8 @@
     }
 
     function CommandEditorSaveDirect() {
+        if (!CommandEditorHasCommand()) return;
+
         var cmd = {};
         name = $('#presetNames').val();
         cmd = CommandToJSON('editorCommand', 'tblCommandEditor', cmd);
