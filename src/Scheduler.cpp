@@ -284,6 +284,35 @@ std::string Scheduler::GetPlaylistThatShouldBePlaying(int& repeat) {
     return "";
 }
 
+// Chosen as CheckScheduledItems() does with the player idle and nothing marked
+// as ran: of the playlists that are due the one with the highest priority, not
+// the one that is due the longest.
+std::string Scheduler::GetPlaylistForStartAt(std::time_t when) {
+    // The setting, as m_schedulerDisabled is what it was when this fppd started.
+    if (getSettingInt("DisableScheduler") == 1)
+        return "";
+
+    std::unique_lock<std::recursive_mutex> lock(m_scheduleLock);
+    // Extend Schedule is not in the file, so an fppd that starts knows nothing of
+    // it.  Dropped for good, as this fppd is ending.  Loaded in any case: another
+    // thread may have done the load that was asked for, with the extension.
+    m_timeDelta = 0;
+    LoadScheduleFromFile();
+
+    const ScheduledItem* best = nullptr;
+    for (const auto& itemTime : m_scheduledItems) {
+        if (itemTime.first > when)
+            break;
+
+        for (const auto& item : itemTime.second) {
+            if (item.isPlaylist && (item.endTime > when) &&
+                (!best || (item.priority < best->priority)))
+                best = &item;
+        }
+    }
+    return best ? best->entry->playlist : "";
+}
+
 void Scheduler::ReloadScheduleFile(void) {
     m_loadSchedule = true;
 }

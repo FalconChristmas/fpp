@@ -404,6 +404,9 @@ public:
 
     void SendFPPCommandPacket(const std::string& host, const std::string& cmd, const std::vector<std::string>& args);
     void SendBlankingDataPacket(void);
+    // Stop and blank whatever the remotes were told to play.  For when fppd
+    // exits: takes about 0.3 s if there is something, else sends nothing.
+    void StopRemotes();
 
     void SendPluginData(const std::string& name, const uint8_t* data, int len);
 

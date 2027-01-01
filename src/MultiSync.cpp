@@ -2774,6 +2774,24 @@ int MultiSync::CreatePingPacket(MultiSyncSystem& sysInfo, char* outBuf, int disc
     return sizeof(ControlPkt) + cpkt->extraDataLen;
 }
 
+// The sequence and the media the remotes were last told to play and not yet to
+// stop, by SYNC_FILE_SEQ and SYNC_FILE_MEDIA, for StopRemotes().  File-static,
+// so MultiSync's layout is unchanged for plugins.
+static std::mutex s_onRemotesLock;
+static std::string s_onRemotes[2];
+
+static void PlaysOnRemotes(int fileType, const std::string& filename) {
+    std::unique_lock<std::mutex> lock(s_onRemotesLock);
+    s_onRemotes[fileType] = filename;
+}
+
+static void StoppedOnRemotes(int fileType, const std::string& filename) {
+    std::unique_lock<std::mutex> lock(s_onRemotesLock);
+    if (s_onRemotes[fileType] == filename) {
+        s_onRemotes[fileType].clear();
+    }
+}
+
 // The most a sender may put after the ControlPkt header.  Receivers read each
 // datagram into a MAX_MS_RCV_BUFSIZE buffer and drop anything that arrives
 // truncated, so a larger packet is sent but never acted on.  Every sender
@@ -2804,6 +2822,7 @@ void MultiSync::SendSeqOpenPacket(const std::string& filename) {
     }
 
     LogDebug(VB_SYNC, "SendSeqOpenPacket('%s')\n", filename.c_str());
+    PlaysOnRemotes(SYNC_FILE_SEQ, filename);
     ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendSeqOpenPacket(filename);
     });
@@ -2845,6 +2864,7 @@ void MultiSync::SendSeqSyncStartPacket(const std::string& filename) {
     }
 
     LogDebug(VB_SYNC, "SendSeqSyncStartPacket('%s')\n", filename.c_str());
+    PlaysOnRemotes(SYNC_FILE_SEQ, filename);
     ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendSeqSyncStartPacket(filename);
     });
@@ -2887,6 +2907,7 @@ void MultiSync::SendSeqSyncStopPacket(const std::string& filename) {
         return;
     }
     LogDebug(VB_SYNC, "SendSeqSyncStopPacket(%s)\n", filename.c_str());
+    StoppedOnRemotes(SYNC_FILE_SEQ, filename);
 
     ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendSeqSyncStopPacket(filename);
@@ -2989,6 +3010,7 @@ void MultiSync::SendMediaOpenPacket(const std::string& filename) {
         return;
     }
     LogDebug(VB_SYNC, "SendMediaOpenPacket('%s')\n", filename.c_str());
+    PlaysOnRemotes(SYNC_FILE_MEDIA, filename);
 
     ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendMediaOpenPacket(filename);
@@ -3050,6 +3072,7 @@ void MultiSync::SendMediaSyncStartPacket(const std::string& filename) {
         return;
     }
     LogDebug(VB_SYNC, "SendMediaSyncStartPacket('%s')\n", filename.c_str());
+    PlaysOnRemotes(SYNC_FILE_MEDIA, filename);
 
     ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendMediaSyncStartPacket(filename);
@@ -3094,6 +3117,7 @@ void MultiSync::SendMediaSyncStopPacket(const std::string& filename) {
         return;
     }
     LogDebug(VB_SYNC, "SendMediaSyncStopPacket(%s)\n", filename.c_str());
+    StoppedOnRemotes(SYNC_FILE_MEDIA, filename);
     ForEachPlugin([&](MultiSyncPlugin* a) {
         a->SendMediaSyncStopPacket(filename);
     });
@@ -3148,6 +3172,8 @@ void MultiSync::SendMediaSyncPacket(const std::string& filename, float seconds) 
 
     LogExcess(VB_SYNC, "SendMediaSyncPacket( '%s', %.2f)\n",
               filename.c_str(), seconds);
+    // With media on several stream slots, the one the remotes follow.
+    PlaysOnRemotes(SYNC_FILE_MEDIA, filename);
 
     char outBuf[2048];
     bzero(outBuf, sizeof(outBuf));
@@ -3230,6 +3256,33 @@ void MultiSync::SendBlankingDataPacket(void) {
 
     SendControlPacket(outBuf, sizeof(ControlPkt));
 }
+
+/*
+ * The player is about to exit or restart and nothing goes on with the show: a
+ * remote plays through silence, so without a stop it would play on to the end
+ * of its file.  Nothing can repeat a lost stop once this process is gone, so it
+ * is sent three times, far enough apart to outlast a short burst of loss.
+ */
+void MultiSync::StopRemotes() {
+    std::string seq, media;
+    {
+        std::unique_lock<std::mutex> lock(s_onRemotesLock);
+        seq = s_onRemotes[SYNC_FILE_SEQ];
+        media = s_onRemotes[SYNC_FILE_MEDIA];
+    }
+    if (seq.empty() && media.empty()) {
+        return;
+    }
+    LogInfo(VB_SYNC, "Stopping sequence '%s' and media '%s' on the remotes\n", seq.c_str(), media.c_str());
+    for (int waitMS : { 0, 100, 200 }) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(waitMS));
+        // The media last: closing it can hold a remote up.
+        SendSeqSyncStopPacket(seq);
+        SendBlankingDataPacket();
+        SendMediaSyncStopPacket(media);
+    }
+}
+
 void MultiSync::addMultiSyncPlugin(MultiSyncPlugin* p) {
     std::unique_lock<std::mutex> lock(m_pluginsLock);
     m_plugins.push_back(p);
