@@ -622,6 +622,11 @@ std::string ScheduleEntry::ResolveDate(const std::string& date, int offsetDays, 
     return resolved;
 }
 
+// The day offset only applies to a holiday name, as in ResolveDate().
+static int HolidayOffset(const std::string& date, int offsetDays) {
+    return (date.empty() || isdigit((unsigned char)date[0])) ? 0 : offsetDays;
+}
+
 static int WallSeconds(int h, int m, int s) {
     return (h * SECONDS_PER_HOUR) + (m * SECONDS_PER_MINUTE) + s;
 }
@@ -682,7 +687,9 @@ void ScheduleEntry::pushStartEndTimes(int dow, int& delta, time_t deltaThreshold
     if (endTime < cutoff)
         return;
 
-    if (!DateInRange(startTime, startDate, endDate)) {
+    // The day the window starts decides for all of it: what repeats after
+    // midnight on the last date still runs.
+    if (!DateRangeIncludes(startTime)) {
         return;
     }
 
@@ -741,6 +748,80 @@ void ScheduleEntry::GetDateRangeForYear(int year, int& sDate, int& eDate) {
     resolved = ResolveDate(endDateStr, endDateOffset, year);
     if (resolved.length() == 10)
         eDate = DateStrToInt(resolved.c_str());
+}
+
+const ScheduleEntry::YearDates& ScheduleEntry::DatesForYear(int year) {
+    auto [it, isNew] = m_yearDates.try_emplace(year);
+    YearDates& dates = it->second;
+    if (isNew) {
+        GetDateRangeForYear(year, dates.sDate, dates.eDate);
+
+        // Those are a month and day only.  Add the offset here again, to the
+        // holiday's own day, to know the year too.
+        auto dayOf = [this, year](const std::string& date, int offsetDays, int resolved) {
+            int md = (offsetDays != 0) ? DateStrToInt(CheckHoliday(date, year).c_str()) : 0;
+            if (md == 0) {
+                // No offset, or the holiday has just been deleted
+                md = resolved;
+                offsetDays = 0;
+            }
+            return DaysFromCivil(year, md / 100 % 100, md % 100) + offsetDays;
+        };
+        dates.startDay = dayOf(startDateStr, HolidayOffset(startDateStr, startDateOffset), dates.sDate);
+        dates.endDay = dayOf(endDateStr, HolidayOffset(endDateStr, endDateOffset), dates.eDate);
+        if ((HolidayOffset(endDateStr, endDateOffset) == 0) && (dates.eDate % 10000 == 229)) {
+            // February 29 as the last date is the end of February in any year
+            dates.endDay = DaysFromCivil(year, 3, 1) - 1;
+        }
+    }
+    return dates;
+}
+
+/*
+ * A holiday counts where it falls in the year of the day that is asked about,
+ * not in the current year: it moves from year to year.
+ *
+ * With a day offset it can fall in the year before or after its holiday's:
+ * Chinese New Year - 30 starts in December, Thanksgiving + 40 ends in January.
+ * A month and day can't tell which year's holiday that is, so then the days
+ * themselves are compared: the range includes a day if, up to that day, it
+ * last started after it last ended.
+ */
+bool ScheduleEntry::DateRangeIncludes(time_t when) {
+    struct tm local;
+    localtime_r(&when, &local);
+    const int year = local.tm_year + 1900;
+    const int startOffset = HolidayOffset(startDateStr, startDateOffset);
+    const int endOffset = HolidayOffset(endDateStr, endDateOffset);
+
+    const YearDates& dates = DatesForYear(year);
+    const int lower = std::min(dates.sDate, dates.eDate);
+    // Below 10000 a date comes round every year, below 100 (a hand-written
+    // 0000-00-DD) every month.
+    if (((startOffset == 0) && (endOffset == 0)) || (lower >= 10000) || (lower < 100)) {
+        return DateInRange(when, dates.sDate, dates.eDate);
+    }
+
+    // The last time up to 'day' that the start or end date came round.
+    //
+    // The Islamic year is 11 days shorter, so now and then Ramadan or Eid
+    // al-Fitr comes twice in a year and the tables have only the first.  Two
+    // dates with room for two Islamic years between them have that one missing.
+    static constexpr long ISLAMIC_YEAR = 354;
+    auto lastUpTo = [this](long day, int offsetDays, long YearDates::*which) {
+        int y, m, d;
+        CivilFromDays(day - offsetDays, y, m, d);
+        if (DatesForYear(y).*which > day)
+            y--;
+        const long found = DatesForYear(y).*which;
+        const long missing = found + ISLAMIC_YEAR;
+        if ((missing <= day) && (DatesForYear(y + 1).*which - missing >= ISLAMIC_YEAR))
+            return missing;
+        return found;
+    };
+    const long today = DaysFromCivil(year, local.tm_mon + 1, local.tm_mday);
+    return lastUpTo(today, startOffset, &YearDates::startDay) >
+           lastUpTo(today - 1, endOffset, &YearDates::endDay);
 }
 
 int ScheduleEntry::DayIndexToMask(int dayIndex) {
@@ -855,11 +936,7 @@ void ScheduleEntry::GetOccurrencesOnDate(int year, int month, int mday,
         endTime = startTime;
     }
 
-    int sDate = 0;
-    int eDate = 0;
-    GetDateRangeForYear(year, sDate, eDate);
-
-    if (!DateInRange(startTime, sDate, eDate))
+    if (!DateRangeIncludes(startTime))
         return;
 
     // Occurrences end where the next starts, as in pushStartEndTimes().
