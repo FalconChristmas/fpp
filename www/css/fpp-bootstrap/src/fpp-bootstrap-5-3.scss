@@ -412,6 +412,11 @@ input[type='checkbox'][disabled='']:checked {
 		}
 	}
 }
+// The white above suits the red pill of a chosen .nav-pills tab. A chosen
+// .nav-tabs tab has the page's own background, so its name keeps its colour.
+.pageContent .nav-tabs .nav-link.active:hover {
+	color: var(--bs-nav-tabs-link-active-color);
+}
 
 .form-control-rounded {
 	border-radius: 1.5em;
@@ -442,8 +447,12 @@ input[type='checkbox'][disabled='']:checked {
 		}
 	}
 	&.detract {
-		color: $white;
+		color: $black;
 		background-color: #f2bc5f;
+		.btn-outline-light {
+			color: $black;
+			border-color: $black;
+		}
 	}
 	&-danger-outline {
 		color: $red;
@@ -501,7 +510,7 @@ input[type='checkbox'][disabled='']:checked {
 	&.ui-state-detract {
 		background-color: $detract;
 		border-color: $detract;
-		color: #fff;
+		color: $black;
 	}
 }
 .jGrowl-closer {

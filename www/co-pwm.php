@@ -403,7 +403,7 @@ if (is_dir($mediaDirectory . "/tmp/pwm/")) {
                         <thead>
                             <tr>
                                 <th>Port</th>
-                                <th>Descrption</th>
+                                <th>Description</th>
                                 <th>Channel</th>
                                 <th>16bit</th>
                                 <th style="text-align: center;">Type</th>

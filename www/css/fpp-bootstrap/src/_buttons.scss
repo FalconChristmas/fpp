@@ -45,7 +45,7 @@
 }
 .pageContent .btn-detract,
 .btn-detract {
-	@include fpp-btn-variant($detract, $detract, $white);
+	@include fpp-btn-variant($detract, $detract, $black);
 }
 .pageContent .btn-warning,
 .btn-warning {

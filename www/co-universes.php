@@ -153,7 +153,7 @@ if (file_exists(__DIR__ . "/fppdefines.php")) {
 				</div>
 				<div id='outputOffWarning' style='display: none;' class='callout callout-warning'>
 					<b>WARNING </b>universe outputs are active, but the primary channel output is disabled. No data
-					will be sent. Check "Enable Output" below if if you wish to enable.
+					will be sent. Check "Enable Output" below if you wish to enable.
 				</div>
 				<div class="backdrop tableOptionsForm">
 					<div class="row">

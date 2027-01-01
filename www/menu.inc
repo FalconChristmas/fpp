@@ -203,7 +203,7 @@ function list_plugin_entries($menu)
         </div>
 
     </div>
-    <div style='float: right'><a href='#' class='nonULLink' onClick='ClearRestartFlag(); ClearRebootFlag();'><img
+    <div style='float: right'><a href='#' class='nonULLink' tabindex='-1' aria-hidden='true' onClick='ClearRestartFlag(); ClearRebootFlag();'><img
                 src='<?= VersionedAssetURL('images/1x1.png') ?>' width='5' height='5' style="vertical-align: top;" alt=''></a>
     </div>
     <div class='helpLinkDiv largeonly'><a href='javascript:void();' onClick='DisplayHelp();'

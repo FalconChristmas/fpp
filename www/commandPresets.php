@@ -220,7 +220,7 @@
                                 <div class='smallonly'>
                                     <div class="dropdown">
                                         <button class="btn btn-outline-primary" type="button"
-                                            id="commandPresetsMobileActions" data-bs-toggle="dropdown"
+                                            id="commandPresetsMobileActions" aria-label="More actions" data-bs-toggle="dropdown"
                                             aria-haspopup="true" aria-expanded="false">
                                             <i class="fas fa-ellipsis-h"></i>
                                         </button>
@@ -282,9 +282,9 @@
                                     <td class='center' valign='middle'>
                                         <div class='rowGrip'><i class='rowGripIcon fpp-icon-grip'></i></div>
                                     </td>
-                                    <td><input type='text' size='32' maxlength='64' class='cmdTmplName'
+                                    <td><input type='text' size='32' maxlength='64' class='cmdTmplName' aria-label='Preset Name'
                                             list='PresetTriggerNames'></td>
-                                    <td><select class='cmdTmplCommand'
+                                    <td><select class='cmdTmplCommand' aria-label='FPP Command'
                                             onChange='EditCommandTemplate($(this).parent().parent());'></select>
                                         <input type='button' class='buttons reallySmallButton' value='Edit'
                                             onClick='EditCommandTemplate($(this).parent().parent());'>
@@ -301,7 +301,7 @@
                                         </table>
                                         <span class='cmdTmplJSON' style='display: none;'></span>
                                     </td>
-                                    <td><input type='number' min='0' max='255' class='cmdTmplPresetSlot'></td>
+                                    <td><input type='number' min='0' max='255' class='cmdTmplPresetSlot' aria-label='Preset Slot #'></td>
                                 </tr>
                             </table>
 
