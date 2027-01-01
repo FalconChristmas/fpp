@@ -1260,7 +1260,9 @@ if ($printSigningUI) {
                                                             if (isset($currentCapeInfo['description'])) {
                                                                 // Escaped whatever the cape claims to be: vendor and
                                                                 // description come from any EEPROM, signed or not.
-                                                                echo "<tr><td colspan=\"2\">" . htmlspecialchars($currentCapeInfo['description'], ENT_QUOTES | ENT_SUBSTITUTE) . "</td></tr>";
+                                                                // Some that FPP ships hold a link: show its text only.
+                                                                $description = preg_replace('/<\/?a\b[^>]*>/i', '', $currentCapeInfo['description']);
+                                                                echo "<tr><td colspan=\"2\" class=\"text-break\">" . htmlspecialchars($description, ENT_QUOTES | ENT_SUBSTITUTE) . "</td></tr>";
                                                             }
                                                             ?>
                                                         </table>
