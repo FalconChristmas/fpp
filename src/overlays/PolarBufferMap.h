@@ -12,8 +12,10 @@
  */
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /*
@@ -93,8 +95,14 @@ PolarMode PolarModeFromName(std::string_view name);
  */
 PolarBufferMap BuildPolarBufferMap(const std::vector<PolarPixel>& pixels, PolarMode mode);
 
+/** 0-based absolute channel -> (x, y), sorted by channel, each one once. */
+using VirtualDisplayPositions = std::vector<std::pair<uint32_t, std::pair<float, float>>>;
+
 /**
- * Read config/virtualdisplaymap into a 0-based absolute channel -> (x, y) index.
- * Returns false when the file is absent or unreadable — the no-xLights case.
+ * The positions in config/virtualdisplaymap, read once for all models and again
+ * when the file changes. Safe on any thread.
+ * Returns nullptr when the file is absent or unreadable — the no-xLights case.
  */
-bool LoadVirtualDisplayPositions(std::vector<std::pair<uint32_t, std::pair<float, float>>>& out);
+std::shared_ptr<const VirtualDisplayPositions> LoadVirtualDisplayPositions();
+/** The form from before they were shared, for plugins built against it: a copy, false for none. */
+bool LoadVirtualDisplayPositions(VirtualDisplayPositions& out);
