@@ -27,6 +27,7 @@ class RemoteJobHttp
     public $url;
     public $connectTimeoutMs = 3000;
     public $timeout = 0;        // whole-transfer limit in seconds, 0 = none
+    public $answerTimeout = 0;  // seconds from sending it until the answer has to start, 0 = no limit
     public $postFields = null;  // array => multipart POST (CURLFile for uploads), '' => empty POST
     public $stream = true;      // true: body goes to the job's output; false: to $body
     public $progress = null;    // callable(dlTotal, dlNow, ulTotal, ulNow)
@@ -35,6 +36,7 @@ class RemoteJobHttp
     public $httpCode = 0;       // 0 = no response at all
     public $errno = 0;          // CURLE_* of the transfer
     public $error = '';
+    public $unanswered = false; // ended by $answerTimeout: the remote may still act on the request
     public $body = '';
 
     public function __construct($url)
@@ -71,7 +73,7 @@ class RemoteJobRunner
     private $order = array();    // ids, in the order they were added
     private $maxParallel;
     private $mh;
-    private $curl = array();     // spl_object_id(handle) => [id, step, handle]
+    private $curl = array();     // spl_object_id(handle) => [id, step, handle, when it was sent]
     private $procs = array();    // id => [proc, pipe]
     private $outBuf = array();   // id => text not yet emitted
     private $utf8Carry = array();// id => bytes of a split UTF-8 sequence
@@ -106,12 +108,14 @@ class RemoteJobRunner
             $this->startReady();
 
             if (count($this->curl)) {
+                $now = hrtime(true); // before reading: an answer may have waited while a name was looked up
                 do {
                     $rc = curl_multi_exec($this->mh, $running);
                 } while ($rc == CURLM_CALL_MULTI_PERFORM);
                 while (($info = curl_multi_info_read($this->mh)) !== false) {
                     $this->httpDone($info['handle'], $info['result']);
                 }
+                $this->endUnanswered($now);
             }
 
             foreach ($this->order as $id) {
@@ -288,7 +292,25 @@ class RemoteJobRunner
             });
         }
         curl_multi_add_handle($this->mh, $ch);
-        $this->curl[spl_object_id($ch)] = array($id, $step, $ch);
+        $this->curl[spl_object_id($ch)] = array($id, $step, $ch, 0);
+    }
+
+    /** End the requests whose answer had not started by $now and is overdue. */
+    private function endUnanswered($now)
+    {
+        foreach ($this->curl as $key => list(, $step, $ch, $sent)) {
+            if ($step->answerTimeout == 0 || curl_getinfo($ch, CURLINFO_RESPONSE_CODE) != 0) {
+                continue;
+            }
+            if ($sent == 0) {
+                if (curl_getinfo($ch, CURLINFO_PRETRANSFER_TIME) > 0) { // connected; that has its own limit
+                    $this->curl[$key][3] = hrtime(true);
+                }
+            } elseif ($now - $sent >= $step->answerTimeout * 1e9) {
+                $step->unanswered = true;
+                $this->httpDone($ch, CURLE_OPERATION_TIMEDOUT);
+            }
+        }
     }
 
     private function httpDone($ch, $result)
@@ -423,11 +445,19 @@ function RemoteJobURL($host, $path)
 }
 
 /**
+ * How long a remote has to start answering.  The pages that update it all send
+ * a line before any slow work, so even a very busy one needs only a few
+ * seconds.  After that they can be quiet for many minutes (git, apt, a long
+ * compile), which has no limit.
+ */
+define('REMOTE_JOB_ANSWER_SECONDS', 60);
+
+/**
  * A request to one of the remote's API routes that change state
  * (docs/DEPRECATED.md): POST, which FPP 11 will require, then GET when the
  * remote is older than 10.3 and answers the POST 404 or 405.  Not streamed.
  */
-function RemoteJobAction($host, $path, $timeout = 0)
+function RemoteJobAction($host, $path, $timeout = REMOTE_JOB_ANSWER_SECONDS)
 {
     foreach (array('', null) as $postFields) {
         $req = new RemoteJobHttp(RemoteJobURL($host, $path));
@@ -442,16 +472,20 @@ function RemoteJobAction($host, $path, $timeout = 0)
     return $req;
 }
 
-/** The job's validated host, followed by its "fallback" host if it has one. */
+/**
+ * The job's validated host, followed by its "fallback" host if it has one.  A
+ * generator, so the fallback is only looked up once the first host has given no
+ * answer: every job waits while a name is looked up, for up to 3 s.
+ */
 function RemoteJobHosts(array $job)
 {
     $hosts = array();
     foreach (array('ip', 'fallback') as $key) {
         if (isset($job[$key]) && RemoteJobValidHost($job[$key]) && !in_array($job[$key], $hosts, true)) {
             $hosts[] = $job[$key];
+            yield $job[$key];
         }
     }
-    return $hosts;
 }
 
 define('REMOTE_JOB_OK', 0);
@@ -492,6 +526,7 @@ function RemoteJobStreamPage($host, $path, callable $out, $isUpgrade)
     $partial = '';
     $req = new RemoteJobHttp(RemoteJobURL($host, $path));
     $req->postFields = ''; // the pages change state; any FPP takes them by POST
+    $req->answerTimeout = REMOTE_JOB_ANSWER_SECONDS;
     $req->onData = function ($data) use (&$failed, &$partial) {
         $lines = explode("\n", $partial . $data);
         $partial = array_pop($lines);
@@ -504,6 +539,20 @@ function RemoteJobStreamPage($host, $path, callable $out, $isUpgrade)
     $r = yield $req;
     if ($partial !== '' && RemoteJobIsFailureLine($partial)) {
         $failed = true;
+    }
+    if ($r->unanswered) {
+        // Not REMOTE_JOB_NO_RESPONSE, which would send the fallback host, the
+        // same system, a second upgrade: it may still start this one.
+        $out("ERROR: $host took the request but did not answer within {$r->answerTimeout} seconds.\n");
+        if (!$isUpgrade) {
+            $out("\nFAILED on $host: it may still start the upgrade.  Check it in a few minutes.\n");
+            return REMOTE_JOB_FAILED;
+        }
+        if (!(yield from RemoteJobUpgradeFinished($host, $before, $out, true))) {
+            return REMOTE_JOB_FAILED;
+        }
+        $out("\nDone\n");
+        return REMOTE_JOB_OK;
     }
     if ($r->httpCode == 0) {
         $out("ERROR: no response from $host: {$r->error}\n");
@@ -523,7 +572,7 @@ function RemoteJobStreamPage($host, $path, callable $out, $isUpgrade)
     if ($r->errno != 0) {
         if (!$isUpgrade) {
             $out("It may be rebooting.  Check that it comes back on the new version.\n");
-        } elseif (!(yield from RemoteJobUpgradeFinished($host, $before, $out))) {
+        } elseif (!(yield from RemoteJobUpgradeFinished($host, $before ?? array(), $out))) {
             return REMOTE_JOB_FAILED;
         }
     }
@@ -531,23 +580,30 @@ function RemoteJobStreamPage($host, $path, callable $out, $isUpgrade)
     return REMOTE_JOB_OK;
 }
 
-/** The remote's /api/system/updateActivity (FPP 10.3 on), array() without one. */
+/**
+ * The remote's /api/system/updateActivity (FPP 10.3 on): array() from an older
+ * FPP, which has none, and null if the remote didn't say.
+ */
 function RemoteJobUpdateActivity($host)
 {
     $r = new RemoteJobHttp(RemoteJobURL($host, '/api/system/updateActivity'));
     $r->timeout = 10;
     $r->stream = false;
     $r = yield $r;
+    if ($r->httpCode == 404) {
+        return array();
+    }
     $activity = json_decode($r->body, true);
-    return is_array($activity) && isset($activity['runId']) ? $activity : array();
+    return is_array($activity) && isset($activity['runId']) ? $activity : null;
 }
 
 /**
- * After a lost connection: wait for the remote's upgrade to end, and return
- * whether it worked.  $before is what the remote said before this one, its
- * last run being all it still knows of if it lost power before logging this one.
+ * After a lost connection, or no answer ($unanswered): wait for the remote's
+ * upgrade to end, and return whether it worked.  $before is what the remote
+ * said before this one, its last run being all it still knows of if it lost
+ * power before logging this one; null if it didn't say then either.
  */
-function RemoteJobUpgradeFinished($host, array $before, callable $out)
+function RemoteJobUpgradeFinished($host, ?array $before, callable $out, $unanswered = false)
 {
     $out("Checking whether the upgrade finished:\n");
     $endTime = time() + 60;
@@ -561,7 +617,11 @@ function RemoteJobUpgradeFinished($host, array $before, callable $out)
         $activity = yield from RemoteJobUpdateActivity($host);
         if (!empty($activity['inProgress'])) {
             $endTime = time() + 60; // 60 s without an answer, not 60 s in total
-        } elseif (count($activity)) {
+            $before = $before ?? $activity;
+        } elseif (!empty($activity)) {
+            if ($before === null) {
+                break; // its last run may be an older one
+            }
             // A run cut off without a reboot gives the next one its runId.
             $newRun = $activity['runId'] !== ($before['runId'] ?? '')
                 || !empty($before['stale']) || !empty($before['inProgress']);
@@ -569,7 +629,9 @@ function RemoteJobUpgradeFinished($host, array $before, callable $out)
                 && empty($activity['failed']) && !empty($activity['fppdBinaryExists'])) {
                 return true;
             }
-            $out("\nFAILED on $host: the upgrade failed or did not finish.  Open its FPP page to see why, then try again.\n");
+            $out("\nFAILED on $host: " . ($unanswered && !$newRun
+                ? "it has not started the upgrade, but it still may.  Check it in a few minutes.\n"
+                : "the upgrade failed or did not finish.  Open its FPP page to see why, then try again.\n"));
             return false;
         }
         yield new RemoteJobSleep(5);
@@ -581,17 +643,16 @@ function RemoteJobUpgradeFinished($host, array $before, callable $out)
 /** Try the page on each of the job's hosts until one answers. */
 function RemoteJobStreamPageAnyHost(array $job, $label, $path, callable $out, $isUpgrade = false)
 {
-    $hosts = RemoteJobHosts($job);
-    if (!count($hosts)) {
-        $out("ERROR: invalid host\n");
-        return false;
-    }
-    foreach ($hosts as $host) {
+    $rc = null;
+    foreach (RemoteJobHosts($job) as $host) {
         $out("$label @ $host\n");
         $rc = yield from RemoteJobStreamPage($host, $path, $out, $isUpgrade);
         if ($rc != REMOTE_JOB_NO_RESPONSE) {
             return $rc == REMOTE_JOB_OK;
         }
+    }
+    if ($rc === null) {
+        $out("ERROR: invalid host\n");
     }
     return false;
 }
@@ -641,12 +702,11 @@ function RemoteJobCopyFiles(array $job, callable $out)
 {
     global $settings, $fppHome;
 
-    $hosts = RemoteJobHosts($job);
-    if (!count($hosts)) {
+    $ip = RemoteJobHosts($job)->current();
+    if ($ip === null) {
         $out("ERROR: invalid host\n");
         return false;
     }
-    $ip = $hosts[0];
 
     $dirs = MultiSyncCopyDirs();
     if (!count($dirs)) {
@@ -686,12 +746,11 @@ function RemoteJobCopyFiles(array $job, callable $out)
 /** Upload files from a local media directory to the remote, one after another. */
 function RemoteJobPushFiles(array $job, callable $out)
 {
-    $hosts = RemoteJobHosts($job);
-    if (!count($hosts)) {
+    $host = RemoteJobHosts($job)->current();
+    if ($host === null) {
         $out("ERROR: invalid host\n");
         return false;
     }
-    $host = $hosts[0];
 
     // Media only.  GetDirSetting() also maps config, logs, backups and crashes,
     // whose files (.htpasswd, authorized_keys, backups holding settings) must
@@ -776,12 +835,11 @@ function RemoteJobSystemInfo($host, $field)
 /** Switch the remote to another git branch, then wait for its fppd to come back. */
 function RemoteJobChangeBranch(array $job, callable $out)
 {
-    $hosts = RemoteJobHosts($job);
-    if (!count($hosts)) {
+    $ip = RemoteJobHosts($job)->current();
+    if ($ip === null) {
         $out("ERROR: invalid host\n");
         return false;
     }
-    $ip = $hosts[0];
 
     // Same rules as changebranch.php on the remote.
     $branch = isset($job['branch']) ? $job['branch'] : '';
@@ -808,6 +866,7 @@ function RemoteJobChangeBranch(array $job, callable $out)
 
     $r = new RemoteJobHttp(RemoteJobURL($ip, '/changebranch.php?branch=' . urlencode($branch) . '&remote=' . urlencode($remote)));
     $r->postFields = '';
+    $r->answerTimeout = REMOTE_JOB_ANSWER_SECONDS;
     // The page answers 200 whatever happens, so a failure shows only in the end
     // of its text.  An older FPP reports only an unknown branch and, from 10.3,
     // a failed build; 9.5 also puts a <script> in front of each line.
@@ -817,7 +876,9 @@ function RemoteJobChangeBranch(array $job, callable $out)
     };
     $r = yield $r;
     if ($r->httpCode == 0) {
-        $out("ERROR: no response from $ip: {$r->error}\n");
+        $out($r->unanswered
+            ? "\nFAILED on $ip: it took the request but did not answer within {$r->answerTimeout} seconds.  It may still switch.  Check it in a few minutes.\n"
+            : "ERROR: no response from $ip: {$r->error}\n");
         if ($stopped) {
             yield from RemoteJobAction($ip, '/api/system/fppd/restart', 10);
         }
