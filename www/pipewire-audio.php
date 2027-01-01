@@ -1276,7 +1276,7 @@
         function AddGroup() {
             var group = {
                 id: nextGroupId++,
-                name: "Audio Group " + (audioGroups.groups.length + 1),
+                name: FreePipeWireGroupName(audioGroups.groups, "Audio Group ", audioGroups.groups.length + 1),
                 enabled: true,
                 channels: 2,
                 latencyCompensate: false,
@@ -1690,6 +1690,13 @@
 
         /////////////////////////////////////////////////////////////////////////////
         // Save / Apply
+        // What a failed request says went wrong, for DialogError(), which shows HTML
+        function ErrorText(xhr) {
+            var msg = xhr.responseText || 'Unknown error';
+            try { msg = JSON.parse(msg).message || msg; } catch (e) { }
+            return EscapeHtml(msg);
+        }
+
         function SaveGroups() {
             // Validate
             for (var i = 0; i < audioGroups.groups.length; i++) {
@@ -1713,7 +1720,7 @@
                     $.jGrowl('Audio groups saved', { themeState: 'highlight' });
                 },
                 error: function (xhr) {
-                    DialogError('Save Error', 'Failed to save audio groups: ' + (xhr.responseText || 'Unknown error'));
+                    DialogError('Save Error', 'Failed to save audio groups: ' + ErrorText(xhr));
                 }
             });
         }
@@ -1811,7 +1818,7 @@
                 },
                 error: function (xhr) {
                     HideApplyProgress();
-                    DialogError('Save Error', 'Failed to save audio groups: ' + (xhr.responseText || 'Unknown error'));
+                    DialogError('Save Error', 'Failed to save audio groups: ' + ErrorText(xhr));
                 }
             });
         }

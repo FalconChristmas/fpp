@@ -864,7 +864,7 @@ std::unique_ptr<Command::Result> AES67TestCommand::run(const std::vector<std::st
 }
 
 ApplyRoutingPresetCommand::ApplyRoutingPresetCommand() :
-    Command("Pipewire Apply Routing Preset", "Live-apply a saved PipeWire routing preset without stopping playback") {
+    Command("Pipewire Apply Routing Preset", "Applies a saved PipeWire routing preset. Levels, EQ values and video sources change right away, other changes restart PipeWire and interrupt playback") {
     args.push_back(CommandArg("Preset", "string", "Routing Preset Name")
                        .setContentListUrl("api/pipewire/audio/routing/presets/names"));
 }

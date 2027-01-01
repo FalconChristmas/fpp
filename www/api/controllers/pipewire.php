@@ -139,6 +139,19 @@ function pw_not_saved_warning($path, $answer, $applied)
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Helper: whether a node, by its name, is the stream that a combine-stream
+// makes for a target.
+// KEEP IN SYNC with isCombineStream() in src/boot/FPPINIT_Audio.cpp.
+function pw_is_combine_stream($nodeName, $combineNodeName, $targetNodeName)
+{
+    // The whole name: "output.fpp_input_mix_..." is also how the streams of an
+    // input group "Mix 2" begin.  A dot is in no combine-stream's own name.
+    return $nodeName === $combineNodeName
+        || strpos($nodeName, $combineNodeName . '.') === 0
+        || $nodeName === 'output.' . $combineNodeName . '_' . $targetNodeName;
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // Helper: the internal streams a combine-stream creates for its targets.
 //
 // A routing path (input group -> output group) has no node of its own: it is
@@ -163,10 +176,7 @@ function pw_find_combine_streams($objects, $combineNodeName, $targetNodeName)
         $target = isset($props['node.target']) ? $props['node.target'] : '';
         $targetObj = isset($props['target.object']) ? $props['target.object'] : '';
 
-        $nameMatches = ($nm === $combineNodeName)
-            || strpos($nm, $combineNodeName . '.') === 0
-            || strpos($nm, 'output.' . $combineNodeName . '_') === 0;
-        if (!$nameMatches)
+        if (!pw_is_combine_stream($nm, $combineNodeName, $targetNodeName))
             continue;
         if ($target !== $targetNodeName && $targetObj !== $targetNodeName)
             continue;
@@ -222,6 +232,29 @@ function pw_set_node_volume_linear($nodeId, $linear, $channels = 2)
     $output = array();
     $ret = 0;
     exec($cmd, $output, $ret);
+
+    return $ret === 0 && strpos(implode("\n", $output), 'Error') === false;
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Helper: set controls of a running filter-chain, control name => value, on
+// all of them at once.  They go in the Props' "params" list: PipeWire ignores
+// a control given as a key of its own, without an error.
+function pw_set_filter_controls($nodeId, $controls)
+{
+    global $SUDO;
+
+    if (empty($controls))
+        return true;
+    $params = '';
+    foreach ($controls as $name => $value) {
+        $params .= " \"$name\" " . floatval($value);
+    }
+    $env = "PIPEWIRE_RUNTIME_DIR=/run/pipewire-fpp XDG_RUNTIME_DIR=/run/pipewire-fpp";
+    $output = array();
+    $ret = 0;
+    exec($SUDO . " " . $env . " timeout 5 pw-cli set-param " . intval($nodeId)
+        . " Props " . escapeshellarg("{ params = [$params ] }") . " 2>&1", $output, $ret);
 
     return $ret === 0 && strpos(implode("\n", $output), 'Error') === false;
 }
@@ -484,6 +517,31 @@ function GetPipeWireAudioGroups()
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Helper: the 400 answer for groups of which two have names that make the same
+// PipeWire node name, where the faders and routes of one would work the other
+// one's; null if there are none.
+function pw_same_name_response($groups)
+{
+    $names = array();
+    foreach ($groups as $group) {
+        $name = isset($group['name']) && is_string($group['name']) ? trim($group['name']) : '';
+        if ($name === '')
+            continue;
+        $node = preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($group['name']));
+        if (isset($names[$node])) {
+            http_response_code(400);
+            return json(array("status" => "ERROR", "message" => $names[$node] === $name
+                ? "Two groups are named '$name'. Rename one of them."
+                : "The names '" . $names[$node] . "' and '$name' are the same to PipeWire, where"
+                . " capitals don't count and anything but the letters a-z and digits becomes _."
+                . " Rename one of them."));
+        }
+        $names[$node] = $name;
+    }
+    return null;
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // POST /api/pipewire/audio/groups
 function SavePipeWireAudioGroups()
 {
@@ -506,6 +564,10 @@ function SavePipeWireAudioGroups()
     // Store names the way the generators will write them (PwConfSanitize()),
     // so node names derived from the saved names match the generated config.
     $decoded = PwConfSanitize($decoded);
+
+    $refused = pw_same_name_response($decoded['groups']);
+    if ($refused !== null)
+        return $refused;
 
     // Assign IDs if missing
     $maxId = 0;
@@ -2390,6 +2452,10 @@ function SavePipeWireInputGroups()
     // so node names derived from the saved names match the generated config.
     $decoded = PwConfSanitize($decoded);
 
+    $refused = pw_same_name_response($decoded['inputGroups']);
+    if ($refused !== null)
+        return $refused;
+
     // Assign IDs if missing
     $maxId = 0;
     foreach ($decoded['inputGroups'] as &$group) {
@@ -3279,14 +3345,14 @@ function PipeWireEntityStates($nodes, $targets)
         }
 
         // Routing paths: the combine-stream's internal output for a given
-        // destination is identified by node.target, the same test
-        // SetRoutingPathVolume() uses to find the node it writes.
+        // destination, by the same test SetRoutingPathVolume() uses to find
+        // the node it writes.
         foreach ($ogNodeById as $ogId => $ogNode) {
             $state = 'unknown';
             foreach ($nodes as $nm => $st) {
                 if (!isset($targets[$nm]) || $targets[$nm] !== $ogNode)
                     continue;
-                if (strpos($nm, $busNode) === false)
+                if (!pw_is_combine_stream($nm, $busNode, $ogNode))
                     continue;
                 $state = $st;
                 break;
@@ -4222,6 +4288,23 @@ function pw_store_preset_video_routing($videoGroupsFile, $videoRouting, $onlyCha
 }
 
 /////////////////////////////////////////////////////////////////////////////
+// Switch the video groups to a routing preset's sources, for
+// LiveApplyRoutingPreset(): stored, and written to the consumer list, which is
+// what fppd reads.  Returns the number of groups that had another source.
+function pw_apply_preset_video_routing($preset)
+{
+    global $settings;
+    $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
+    if (!isset($preset['videoRouting']) || !is_array($preset['videoRouting']) || !file_exists($videoGroupsFile))
+        return 0;
+
+    $changed = pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting'], true);
+    if ($changed > 0)
+        ApplyPipeWireVideoGroups();
+    return $changed;
+}
+
+/////////////////////////////////////////////////////////////////////////////
 // Store a routing preset's outputs, routing and effects into the input groups
 // it names, for LiveApplyRoutingPreset().  Re-read rather than its own copy:
 // the live apply spends seconds in pw-cli between reading and saving.
@@ -4251,7 +4334,7 @@ function pw_store_routing_preset($configFile, $preset)
 
 /////////////////////////////////////////////////////////////////////////////
 // POST /api/pipewire/audio/routing/presets/live-apply
-// Load a routing preset and apply it in real-time without stopping playback.
+// Load a routing preset and apply it live, or with a restart of PipeWire if it has to.
 //
 // Live-applied changes (no PipeWire restart):
 //   - Routing path volume / mute changes
@@ -4260,7 +4343,8 @@ function pw_store_routing_preset($configFile, $preset)
 // Changes that require a PipeWire restart (topology changes):
 //   - Adding / removing output group targets
 //   - Enabling / disabling EQ
-//   - Changing number of EQ bands
+//   - Changing number of EQ bands, or a band's type
+//   - Unmuting a path that was muted at the last apply: it has no stream
 //
 // Body: { "name": "Christmas Show" }
 function LiveApplyRoutingPreset()
@@ -4307,12 +4391,19 @@ function LiveApplyRoutingPreset()
         }
     }
 
+    // As the generators do, so that the node names below are the running ones:
+    // a group saved by an older FPP can have a quote or backslash in its name.
+    $data = PwConfSanitize($data);
+    $outputGroups = PwConfSanitize($outputGroups);
+
     // Build output group lookup: id → node name
     $ogNodeNames = array();
+    $ogEnabled = array();
     foreach ($outputGroups as $og) {
         $ogId = intval($og['id']);
         $ogName = isset($og['name']) ? $og['name'] : 'Group';
         $ogNodeNames[$ogId] = "fpp_group_" . preg_replace('/[^a-zA-Z0-9_]/', '_', strtolower($ogName));
+        $ogEnabled[$ogId] = !empty($og['enabled']);
     }
 
     // Get PipeWire dump once for all lookups
@@ -4321,6 +4412,11 @@ function LiveApplyRoutingPreset()
     $pwObjects = !empty($raw) ? json_decode($raw, true) : null;
     if (!is_array($pwObjects)) {
         $pwObjects = array();
+    }
+    $runningNodes = array();
+    foreach ($pwObjects as $obj) {
+        if (isset($obj['info']['props']['node.name']))
+            $runningNodes[$obj['info']['props']['node.name']] = true;
     }
 
     $topologyChanged = false;
@@ -4367,8 +4463,32 @@ function LiveApplyRoutingPreset()
         if ($curEqOn !== $preEqOn) {
             $topologyChanged = true;
         } elseif ($curEqOn && $preEqOn) {
-            if (count($currentEq['bands']) !== count($presetEq['bands'])) {
+            // The generator's names for the types: anything it doesn't know is peaking
+            $types = function ($eq) {
+                return array_map(function ($band) {
+                    $type = isset($band['type']) ? $band['type'] : '';
+                    return in_array($type, PW_EQ_BAND_TYPES, true) ? $type : 'bq_peaking';
+                }, array_values($eq['bands']));
+            };
+            if ($types($currentEq) !== $types($presetEq)) {
                 $topologyChanged = true;
+            }
+        }
+
+        // ── Check: a path the preset turns on that has no stream? ──
+        // One that was muted at the last apply was left out of the graph.  Only
+        // where an apply makes one, or each preset would restart PipeWire.
+        if (!empty($currentIg['enabled']) && !empty($currentIg['members'])) {
+            foreach ($presetOutputs as $ogId) {
+                $ogId = intval($ogId);
+                if (
+                    !empty($presetIg['routing'][strval($ogId)]['mute']) || empty($ogEnabled[$ogId])
+                    || !isset($runningNodes[$ogNodeNames[$ogId]])
+                )
+                    continue;
+                if (!pw_find_combine_streams($pwObjects, InputGroupRoutingNodeName($currentIg), $ogNodeNames[$ogId])) {
+                    $topologyChanged = true;
+                }
             }
         }
 
@@ -4461,25 +4581,17 @@ function LiveApplyRoutingPreset()
                         ? intval($currentIg['channels']) : 2;
                     $numCh = min($igChannels, count($channelLabels));
 
+                    $controls = array();
                     foreach ($presetEq['bands'] as $bi => $band) {
-                        $freq = floatval(isset($band['freq']) ? $band['freq'] : 1000);
-                        $gain = floatval(isset($band['gain']) ? $band['gain'] : 0);
-                        $q = floatval(isset($band['q']) ? $band['q'] : 1.0);
-
                         for ($ch = 0; $ch < $numCh; $ch++) {
-                            $chLabel = $channelLabels[$ch];
-                            $p = "eq_{$chLabel}_{$bi}";
-                            shell_exec($SUDO . " " . $env
-                                . " pw-cli set-param $fxNodeId Props"
-                                . " '{ \"$p:Freq\": $freq }' 2>&1");
-                            shell_exec($SUDO . " " . $env
-                                . " pw-cli set-param $fxNodeId Props"
-                                . " '{ \"$p:Gain\": $gain }' 2>&1");
-                            shell_exec($SUDO . " " . $env
-                                . " pw-cli set-param $fxNodeId Props"
-                                . " '{ \"$p:Q\": $q }' 2>&1");
+                            $p = "eq_{$channelLabels[$ch]}_{$bi}";
+                            $controls["$p:Freq"] = isset($band['freq']) ? $band['freq'] : 1000;
+                            $controls["$p:Gain"] = isset($band['gain']) ? $band['gain'] : 0;
+                            $controls["$p:Q"] = isset($band['q']) ? $band['q'] : 1.0;
                         }
-                        $eqChanges++;
+                    }
+                    if (pw_set_filter_controls($fxNodeId, $controls)) {
+                        $eqChanges += count($presetEq['bands']);
                     }
                 }
             }
@@ -4489,20 +4601,10 @@ function LiveApplyRoutingPreset()
         // Persist config
         pw_store_routing_preset($configFile, $preset);
 
-        // Apply video routing from preset if present (video changes always
-        // need a consumer restart, so we save + apply separately)
-        $videoMsg = '';
-        if (isset($preset['videoRouting']) && is_array($preset['videoRouting'])) {
-            $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
-            if (file_exists($videoGroupsFile)) {
-                $vChanged = pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting'], true);
-                if ($vChanged > 0) {
-                    // Re-apply video groups to update consumers
-                    ApplyPipeWireVideoGroups();
-                    $videoMsg = ", $vChanged video source change(s) applied";
-                }
-            }
-        }
+        // Video changes always need a consumer restart, so they are saved and
+        // applied separately
+        $vChanged = pw_apply_preset_video_routing($preset);
+        $videoMsg = $vChanged > 0 ? ", $vChanged video source change(s) applied" : '';
 
         return json(array(
             "status" => "OK",
@@ -4521,13 +4623,8 @@ function LiveApplyRoutingPreset()
     // First update the config with the preset data
     pw_store_routing_preset($configFile, $preset);
 
-    // Also apply video routing from preset if present
-    if (isset($preset['videoRouting']) && is_array($preset['videoRouting'])) {
-        $videoGroupsFile = $settings['mediaDirectory'] . "/config/pipewire-video-groups.json";
-        if (file_exists($videoGroupsFile)) {
-            pw_store_preset_video_routing($videoGroupsFile, $preset['videoRouting']);
-        }
-    }
+    // Before the restart below, so that the restarted fppd reads the new sources
+    pw_apply_preset_video_routing($preset);
 
     // Delegate to the full apply mechanism (handles PipeWire restart +
     // playback stop/resume internally)
@@ -4651,31 +4748,15 @@ function UpdateInputGroupEQRealtime()
     // Set EQ params on all channels for this band
     $channelLabels = array("l", "r", "c", "lfe", "rl", "rr", "sl", "sr");
     $numCh = min($igChannels, count($channelLabels));
-    $success = true;
-
+    $controls = array();
     for ($ch = 0; $ch < $numCh; $ch++) {
-        $chLabel = $channelLabels[$ch];
-        $paramName = "eq_{$chLabel}_{$bandIdx}";
-
-        if (isset($body['freq'])) {
-            $cmd = $SUDO . " " . $env . " pw-cli set-param $nodeId Props '{ \"$paramName:Freq\": " . floatval($body['freq']) . " }' 2>&1";
-            $output = shell_exec($cmd);
-            if (strpos($output, 'Error') !== false)
-                $success = false;
-        }
-        if (isset($body['gain'])) {
-            $cmd = $SUDO . " " . $env . " pw-cli set-param $nodeId Props '{ \"$paramName:Gain\": " . floatval($body['gain']) . " }' 2>&1";
-            $output = shell_exec($cmd);
-            if (strpos($output, 'Error') !== false)
-                $success = false;
-        }
-        if (isset($body['q'])) {
-            $cmd = $SUDO . " " . $env . " pw-cli set-param $nodeId Props '{ \"$paramName:Q\": " . floatval($body['q']) . " }' 2>&1";
-            $output = shell_exec($cmd);
-            if (strpos($output, 'Error') !== false)
-                $success = false;
+        $p = "eq_{$channelLabels[$ch]}_{$bandIdx}";
+        foreach (array('freq' => 'Freq', 'gain' => 'Gain', 'q' => 'Q') as $key => $control) {
+            if (isset($body[$key]))
+                $controls["$p:$control"] = $body[$key];
         }
     }
+    $success = pw_set_filter_controls($nodeId, $controls);
 
     // Also save to config for persistence
     if (file_exists($configFile)) {

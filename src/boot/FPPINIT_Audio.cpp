@@ -1184,6 +1184,14 @@ static std::vector<PipeWireStreamNode> pipeWireStreamNodes() {
     return nodes;
 }
 
+// Whether a node is the stream that combine-stream `combine` made for `target`.
+// KEEP IN SYNC with pw_is_combine_stream() in pipewire.php.
+static bool isCombineStream(const std::string& name, const std::string& combine, const std::string& target) {
+    // The whole name: "output.fpp_input_mix_..." is also how the streams of an
+    // input group "Mix 2" begin.
+    return name == combine || startsWith(name, combine + ".") || name == "output." + combine + "_" + target;
+}
+
 // The levels inside the input groups: each member's send into its bus (the
 // playback half, output.<name>, of its loopback) and each routing path from a
 // bus to an output group (the bus's combine-stream output to that group).
@@ -1283,9 +1291,7 @@ static void restoreInputGroupSendAndPathLevels(const Json::Value& inputGroups) {
                     continue;
                 }
                 for (const auto& n : nodes) {
-                    const bool ours = n.name == route || startsWith(n.name, route + ".") ||
-                                      startsWith(n.name, "output." + route + "_");
-                    if (ours && n.target == target->second) {
+                    if (n.target == target->second && isCombineStream(n.name, route, n.target)) {
                         setPipeWireNodeVolumeLinear(n.id, level(path), n.channels);
                     }
                 }
