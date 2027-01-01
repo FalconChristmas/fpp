@@ -442,16 +442,20 @@ function RemoteJobAction($host, $path, $timeout = 0)
     return $req;
 }
 
-/** The job's validated host, followed by its "fallback" host if it has one. */
+/**
+ * The job's validated host, followed by its "fallback" host if it has one.  A
+ * generator, so the fallback is only looked up once the first host has given no
+ * answer: every job waits while a name is looked up, for up to 3 s.
+ */
 function RemoteJobHosts(array $job)
 {
     $hosts = array();
     foreach (array('ip', 'fallback') as $key) {
         if (isset($job[$key]) && RemoteJobValidHost($job[$key]) && !in_array($job[$key], $hosts, true)) {
             $hosts[] = $job[$key];
+            yield $job[$key];
         }
     }
-    return $hosts;
 }
 
 define('REMOTE_JOB_OK', 0);
@@ -581,17 +585,16 @@ function RemoteJobUpgradeFinished($host, array $before, callable $out)
 /** Try the page on each of the job's hosts until one answers. */
 function RemoteJobStreamPageAnyHost(array $job, $label, $path, callable $out, $isUpgrade = false)
 {
-    $hosts = RemoteJobHosts($job);
-    if (!count($hosts)) {
-        $out("ERROR: invalid host\n");
-        return false;
-    }
-    foreach ($hosts as $host) {
+    $rc = null;
+    foreach (RemoteJobHosts($job) as $host) {
         $out("$label @ $host\n");
         $rc = yield from RemoteJobStreamPage($host, $path, $out, $isUpgrade);
         if ($rc != REMOTE_JOB_NO_RESPONSE) {
             return $rc == REMOTE_JOB_OK;
         }
+    }
+    if ($rc === null) {
+        $out("ERROR: invalid host\n");
     }
     return false;
 }
@@ -641,12 +644,11 @@ function RemoteJobCopyFiles(array $job, callable $out)
 {
     global $settings, $fppHome;
 
-    $hosts = RemoteJobHosts($job);
-    if (!count($hosts)) {
+    $ip = RemoteJobHosts($job)->current();
+    if ($ip === null) {
         $out("ERROR: invalid host\n");
         return false;
     }
-    $ip = $hosts[0];
 
     $dirs = MultiSyncCopyDirs();
     if (!count($dirs)) {
@@ -686,12 +688,11 @@ function RemoteJobCopyFiles(array $job, callable $out)
 /** Upload files from a local media directory to the remote, one after another. */
 function RemoteJobPushFiles(array $job, callable $out)
 {
-    $hosts = RemoteJobHosts($job);
-    if (!count($hosts)) {
+    $host = RemoteJobHosts($job)->current();
+    if ($host === null) {
         $out("ERROR: invalid host\n");
         return false;
     }
-    $host = $hosts[0];
 
     // Media only.  GetDirSetting() also maps config, logs, backups and crashes,
     // whose files (.htpasswd, authorized_keys, backups holding settings) must
@@ -776,12 +777,11 @@ function RemoteJobSystemInfo($host, $field)
 /** Switch the remote to another git branch, then wait for its fppd to come back. */
 function RemoteJobChangeBranch(array $job, callable $out)
 {
-    $hosts = RemoteJobHosts($job);
-    if (!count($hosts)) {
+    $ip = RemoteJobHosts($job)->current();
+    if ($ip === null) {
         $out("ERROR: invalid host\n");
         return false;
     }
-    $ip = $hosts[0];
 
     // Same rules as changebranch.php on the remote.
     $branch = isset($job['branch']) ? $job['branch'] : '';
