@@ -1386,6 +1386,28 @@ function processRestoreData($restore_area, $restore_area_data, $backup_version)
                     error_log("RESTORE: Failed to restore " . $restore_area_key . " - Network settings empty - Found: " . json_encode($network_data));
                 }
             }
+
+            //A backup from before the gateway had its own file has it in the interface's. Move it there
+            //now, as boot would: saving the interface on the Network page first would drop it. A player
+            //with a gateway keeps its own. The old line goes, or boot would bring it back once the
+            //gateway is cleared
+            $gateway_file = $settings['configDirectory'] . "/gateway";
+            $have_gateway = !empty(@parse_ini_file($gateway_file)['GATEWAY']);
+            foreach ($network_settings_restored_applied_ips as $network_type => $network_ip_address) {
+                $old_gateway = $network_ip_address['GATEWAY'] ?? '';
+                if (($network_ip_address['PROTO'] ?? '') != 'static' || !filter_var($old_gateway, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+                    continue;
+                }
+                if (!$have_gateway) {
+                    $have_gateway = file_put_contents($gateway_file, "GATEWAY=\"$old_gateway\"\n") !== false;
+                }
+                if ($have_gateway) {
+                    $interface_file = $network_config_filepath[$network_type]['location'];
+                    file_put_contents($interface_file, preg_grep('/^GATEWAY=/', file($interface_file), PREG_GREP_INVERT));
+                } else {
+                    error_log("RESTORE: Failed to write " . $gateway_file);
+                }
+            }
         } else {
             error_log("RESTORE: Not restoring " . $restore_area_key . " - 'Keep Existing Network Settings' selected - NOT OVERWRITING: ");
             //no attempt was made so remove the key for tracking attempts
@@ -3662,7 +3684,11 @@ if ($skipHTMLCodeOutput === false) {
                                                 //If network settings have been restored, print out the IP addresses that should come info effect
                                                 if ($network_settings_restored) {
                                                     //Print the IP addresses out
+                                                    //One gateway for every static interface, this player's own if the backup had none
+                                                    $gateway = @parse_ini_file($settings['configDirectory'] . "/gateway")['GATEWAY'] ?? '';
                                                     foreach ($network_settings_restored_applied_ips as $idx => $network_ip_address) {
+                                                        //The values come from the backup file: escape them, and drop any that isn't text
+                                                        $network_ip_address = array_map('htmlspecialchars', array_filter($network_ip_address, 'is_string'));
                                                         //Only an interface has a PROTO: not the DNS, gateway or DHCP leases
                                                         if (!empty($network_ip_address['PROTO'])) {
                                                             echo ucwords(str_replace("_", " ", $idx)) . " - Network Settings" . "<br/>";
@@ -3675,8 +3701,7 @@ if ($skipHTMLCodeOutput === false) {
                                                             if (strtolower($network_ip_address['PROTO']) == 'static') {
                                                                 echo "IP: " . "<a href='http://" . $network_ip_address['ADDRESS'] . "'>" . $network_ip_address['ADDRESS'] . "</a>" . "<br/>";
                                                                 echo "Netmask: " . ($network_ip_address['NETMASK']) . "<br/>";
-                                                                //The gateway is its own file now; an older backup has it in the interface's
-                                                                echo "GW: " . htmlspecialchars($network_ip_address['GATEWAY'] ?? $network_settings_restored_applied_ips['gateway']['GATEWAY'] ?? '') . "<br/>";
+                                                                echo "GW: " . htmlspecialchars(is_string($gateway) ? $gateway : '') . "<br/>";
                                                             }
                                                             echo "<br/>";
                                                         }
