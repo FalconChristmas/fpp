@@ -8599,6 +8599,18 @@ function PopulatePlaylists (sequencesAlso, options) {
 			}
 			$('#playlistSelect').html(playlistOptionsText);
 
+			// The status page's updates set the picker only when the playing
+			// entry changes, which can be before the list is in.
+			if (sequencesAlso) {
+				let playing = lastStatusJSON?.current_playlist?.playlist;
+				$('#playlistSelect option')
+					.filter(function () {
+						return playing && this.value === playing;
+					})
+					.first()
+					.prop('selected', true);
+			}
+
 			// Call callback if provided
 			onPlaylistArrayLoaded();
 
