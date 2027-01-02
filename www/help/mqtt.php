@@ -142,7 +142,7 @@ require_once '../config.php';
 <tbody>
 <tr>
 <td>/set/command/${command}</td>
-<td>Runs an FPP Command. Payload should be the input given to the REST API for a command where ${command} would be something like "Volume Set"</td>
+<td>Runs an FPP Command. Payload should be the input given to the REST API for a command where ${command} would be something like "Volume Set": the list of arguments, such as <code>["40"]</code>. Anything that isn't a list, such as <code>40</code>, is taken as the only argument.</td>
 </tr>
 <tr>
 <td>/set/playlist/${PLAYLISTNAME}/start</td>

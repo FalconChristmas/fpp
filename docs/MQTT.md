@@ -296,7 +296,7 @@ These are system commands for specific
 
 It is possible to send command
 
-* set/command/${command} - Would run the specify command (any playload will be passed as if it was a REST API call)
+* set/command/${command} - Would run the specify command (the payload is what the REST API takes, a list of arguments such as `["40"]`; anything that isn't a list, such as `40`, is taken as the only argument)
 
 
 Example MQTT Subscriptions

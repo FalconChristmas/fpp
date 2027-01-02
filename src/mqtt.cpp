@@ -15,6 +15,7 @@
 #include "fpp-json.h"
 #include "fppversion.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <fcntl.h>
@@ -145,6 +146,60 @@ void mosq_msg_callback(struct mosquitto* mosq, void* userdata, const struct mosq
 // static rather than a member so MosquittoClient's layout doesn't change.
 static std::mutex s_callbackTopicsLock;
 
+// What was published while the broker was away.  libmosquitto keeps every QoS 1
+// message it can't send, without a limit, and sends them all once it is back:
+// hours of old statuses and events at once.  So they wait here instead.  Of a
+// retained message (a state) only the newest for its topic is kept.  One that
+// isn't retained is an event: each is kept, but only for a while, long enough
+// for a short drop or for the network to come up after a boot, and only so
+// many.  Guarded by m_mosqLock; file statics for the same reason as above.
+struct HeldMessage {
+    std::string topic;
+    std::string msg;
+    bool retain;
+    int qos;
+    long long heldAt; // GetMonotonicTimeMS()
+};
+static std::list<HeldMessage> s_heldMessages;
+static constexpr long long HELD_EVENT_MS = 30000;
+static constexpr int HELD_EVENTS_MAX = 500;
+
+// Set once the broker has answered the subscriptions of this connection; until
+// then messages are held as if there were none.  They can't go out from the
+// connect callback: libmosquitto sends what was never acknowledged on the last
+// connection again only after that callback, so an old state would arrive
+// after a newer one.  The answer is read later, on the same thread.
+// Guarded by m_mosqLock.
+static bool s_subscriptionsAnswered = false;
+
+static void HoldMessage(const std::string& topic, const std::string& msg, bool retain, int qos) {
+    long long now = GetMonotonicTimeMS();
+    if (retain) {
+        s_heldMessages.remove_if([&topic](const HeldMessage& m) { return m.retain && m.topic == topic; });
+    } else {
+        s_heldMessages.remove_if([now](const HeldMessage& m) { return !m.retain && now - m.heldAt > HELD_EVENT_MS; });
+        auto isEvent = [](const HeldMessage& m) { return !m.retain; };
+        if (std::count_if(s_heldMessages.begin(), s_heldMessages.end(), isEvent) >= HELD_EVENTS_MAX) {
+            s_heldMessages.erase(std::find_if(s_heldMessages.begin(), s_heldMessages.end(), isEvent));
+        }
+    }
+    s_heldMessages.push_back({ topic, msg, retain, qos, now });
+}
+
+static void PublishHeldMessages(struct mosquitto* mosq) {
+    s_subscriptionsAnswered = true;
+    long long now = GetMonotonicTimeMS();
+    for (auto& m : s_heldMessages) {
+        if (m.retain || now - m.heldAt <= HELD_EVENT_MS) {
+            int result = mosquitto_publish(mosq, NULL, m.topic.c_str(), m.msg.size(), m.msg.c_str(), m.qos, m.retain);
+            if (result != MOSQ_ERR_SUCCESS) {
+                LogErr(VB_CONTROL, "Error running mosquitto_publish: %d\n", result);
+            }
+        }
+    }
+    s_heldMessages.clear();
+}
+
 static std::list<std::string> CopyTopics(const std::list<std::string>& topics) {
     std::lock_guard<std::mutex> lock(s_callbackTopicsLock);
     return topics;
@@ -212,6 +267,7 @@ MosquittoClient::~MosquittoClient() {
         mosquitto_log_callback_set(m_mosq, nullptr);
         mosquitto_connect_callback_set(m_mosq, nullptr);
         mosquitto_disconnect_callback_set(m_mosq, nullptr);
+        mosquitto_subscribe_callback_set(m_mosq, nullptr);
         mosquitto_disconnect(m_mosq);
 
         if (mqttLoopThread.joinable()) {
@@ -279,6 +335,12 @@ int MosquittoClient::Init(const std::string& username, const std::string& passwo
     mosquitto_log_callback_set(m_mosq, mosq_log_callback);
     mosquitto_disconnect_callback_set(m_mosq, mosq_disc_callback);
     mosquitto_connect_callback_set(m_mosq, mosq_connect_callback);
+    mosquitto_subscribe_callback_set(m_mosq, [](struct mosquitto* mosq, void* userdata, int, int, const int*) {
+        std::lock_guard<std::mutex> lock(((MosquittoClient*)userdata)->m_mosqLock);
+        if (!s_subscriptionsAnswered) {
+            PublishHeldMessages(mosq);
+        }
+    });
 
     // Back off failed reconnects exponentially (1s doubling up to 60s) rather
     // than libmosquitto's default fixed 1s retry, so an unreachable or
@@ -359,6 +421,18 @@ int MosquittoClient::PublishRaw(const std::string& topic, const std::string& msg
         // Scope the lock to just the mosquitto_publish() call, matching the
         // coverage of the previous pthread_mutex_lock()/unlock() pair.
         std::lock_guard<std::mutex> lock(m_mosqLock);
+        if (!m_isConnected || !s_subscriptionsAnswered) {
+            // A QoS 0 message, which only a plugin can ask for, is just lost:
+            // as in libmosquitto without a connection, and also until the
+            // subscriptions are answered.
+            if (qos > 0) {
+                LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker yet; holding the message\n");
+                HoldMessage(topic, msg, retain, qos);
+                return 1; // kept to be sent: a caller that tries again on 0 would send it twice
+            }
+            LogDebug(VB_CONTROL, "Cannot publish to MQTT, not connected to broker\n");
+            return 0;
+        }
         result = mosquitto_publish(m_mosq, NULL, topic.c_str(), msg.size(), msg.c_str(), qos, retain);
     }
 
@@ -481,7 +555,11 @@ void MosquittoClient::SetReady() {
 }
 
 void MosquittoClient::HandleConnect() {
-    m_isConnected = true;
+    {
+        std::lock_guard<std::mutex> lock(m_mosqLock);
+        s_subscriptionsAnswered = false;
+        m_isConnected = true;
+    }
     LogWarn(VB_CONTROL, "Mosquitto Connected\n");
     if (!m_canProcessMessages) {
         LogWarn(VB_CONTROL, "HandleConnect() called before can process messages.  Won't Register topics yet.\n");
@@ -532,12 +610,20 @@ void MosquittoClient::HandleConnect() {
         }
     }
 
+    bool subscribed = false;
     for (auto& subscribe : subscribe_topics) {
         LogDebug(VB_CONTROL, "MQTT: Preparing to Subscribe to %s\n", subscribe.c_str());
         int rc = mosquitto_subscribe(m_mosq, NULL, subscribe.c_str(), 0);
         if (rc != MOSQ_ERR_SUCCESS) {
             LogErr(VB_CONTROL, "Error, unable to subscribe to %s: %d\n", subscribe.c_str(), rc);
+        } else {
+            subscribed = true;
         }
+    }
+    if (!subscribed) {
+        // No answer to wait for (an MQTTPrefix that isn't a valid topic).
+        std::lock_guard<std::mutex> lock(m_mosqLock);
+        PublishHeldMessages(m_mosq);
     }
 
     WarningHolder::RemoveWarning(4, "MQTT Disconnected");

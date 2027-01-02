@@ -45,6 +45,7 @@
 // since run() is used well above that point in the file.
 static std::string ReplaceVariableKeywords(std::string str);
 static void ResolveCommandArgs(const Command* cmd, std::vector<std::string>& args);
+static bool JsonArgsToStrings(const Json::Value& argsArray, std::vector<std::string>& args, std::string& err);
 
 CommandManager CommandManager::INSTANCE;
 
@@ -354,20 +355,27 @@ void CommandManager::Init() {
                     }
                 }
                 if (!payload.empty() && !foundp) {
-                    args.push_back(payload);
-                }
-                if (args.size() == 0 && payload != "") {
-                    Json::Value val = LoadJsonFromString(payload);
-                    if (val.isObject()) {
-                        LogDebug(VB_COMMAND, "MQTT topic \"%s\" running command \"%s\" (JSON payload)\n", topic.c_str(), command.c_str());
-                        CommandManager::INSTANCE.run(command, val);
-                    } else {
-                        LogWarn(VB_COMMAND, "Invalid JSON Payload for topic %s: %s\n", topic.c_str(), payload.c_str());
+                    // The list of arguments POST /api/command/${command} takes.
+                    // Anything else is a single argument, as it stands, also a
+                    // name such as "[2024] Christmas": LoadJsonFromString()
+                    // would take that for a list, and log an error for "[a] b".
+                    size_t first = payload.find_first_not_of(" \t\r\n");
+                    bool isList = false;
+                    if (args.empty() && first != std::string::npos && payload[first] == '[') {
+                        Json::CharReaderBuilder builder;
+                        builder["failIfExtra"] = true;
+                        std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+                        Json::Value val;
+                        std::string err;
+                        isList = reader->parse(payload.data(), payload.data() + payload.size(), &val, nullptr) &&
+                                 val.isArray() && JsonArgsToStrings(val, args, err);
                     }
-                } else {
-                    LogDebug(VB_COMMAND, "MQTT topic \"%s\" running command \"%s\"\n", topic.c_str(), command.c_str());
-                    CommandManager::INSTANCE.run(command, args);
+                    if (!isList) {
+                        args.push_back(payload);
+                    }
                 }
+                LogDebug(VB_COMMAND, "MQTT topic \"%s\" running command \"%s\"\n", topic.c_str(), command.c_str());
+                CommandManager::INSTANCE.run(command, args);
             }
         };
     Events::AddCallback("/set/command", f);
