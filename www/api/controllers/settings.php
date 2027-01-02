@@ -135,6 +135,14 @@ function PutSetting()
         ));
     }
 
+    if (IsPathSetting($setting)) {
+        http_response_code(400);
+        return json(array(
+            "status" => "ERROR",
+            "message" => "The '" . $setting . "' setting cannot be changed through the API."
+        ));
+    }
+
     if (($setting == 'GPIOFanTemperature' || str_starts_with($setting, 'FanTrip_')) && isset($settings['temperatureInF']) && $settings['temperatureInF'] == 1) {
         // Store one decimal place, not a whole degree C.  A whole degree C is too
         // coarse to name every whole degree F: 85F rounds to 29C, which reads back

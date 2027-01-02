@@ -194,6 +194,24 @@ function channel_save_output_processors()
 }
 
 /**
+ * Whether {file} names one of the channel output/input config files.  Any other
+ * setting is refused, whatever its value: it is not a file to read or write here.
+ */
+function channel_is_output_file($file)
+{
+    return in_array($file, array(
+        'channelOutputsJSON',
+        'co-other',
+        'co-pixelStrings',
+        'co-bbbStrings',
+        'co-pwm',
+        'universeOutputs',
+        'universeInputs',
+        'dmxInputs'
+    ), true);
+}
+
+/**
  * Get channel output
  *
  * Returns the current configuration of the specified output file in JSON format.
@@ -248,7 +266,7 @@ function channel_get_output()
 
     $jsonStr = "";
 
-    if (!isset($settings[$file])) {
+    if (!channel_is_output_file($file)) {
         $rc['status'] = "Invalid file $file";
     } else if (file_exists($settings[$file])) {
         // The response is a re-encode of this one file plus a status key, so
@@ -286,7 +304,7 @@ function channel_save_output()
     global $settings;
 
     $file = params("file");
-    if (isset($settings[$file])) {
+    if (channel_is_output_file($file)) {
         // Same rules as channel_save_output_processors(): no stripslashes(), and
         // nothing but a JSON object may replace the file -- fppd only loads an
         // object, and the page shows no outputs at all for a file it cannot parse.

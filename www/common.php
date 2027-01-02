@@ -381,6 +381,22 @@ function IsValidSettingName($name)
 }
 
 /**
+ * Whether a setting says where FPP keeps its files or programs: the
+ * fileDirLocations group of settings.json, and the older names config.php
+ * still reads.  The settings API refuses to change these.  They are still read
+ * from the settings file, so a player set up by hand that way is not affected.
+ */
+function IsPathSetting($name)
+{
+    global $settingGroups;
+    LoadSettingInfos();
+    // config.php trims the names it reads, so "mediaDirectory " is one too.
+    $name = trim($name);
+    return in_array($name, $settingGroups['fileDirLocations']['settings'], true) ||
+        in_array($name, array('settingsFile', 'universeFile', 'scheduleFile', 'bytesFile'), true);
+}
+
+/**
  * JSON text from a file, re-encoded for a <script> block.  Valid JSON is
  * also valid JS, but a string value containing "</script>" still ends the
  * block; the HEX flags encode <, >, &, ' and " inside strings.  Returns
