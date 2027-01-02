@@ -1507,6 +1507,20 @@ static void DoWorkThread(UDPOutput* output) {
     output->BackgroundOutputWork();
 }
 
+// Wakes SendData() when the workers have finished the frame it waits for.
+// workDoneTarget is the doneWorkCount it is waiting for, -1 while it isn't.  The
+// waiting instance sets it under its workMutex, where its workers read it, so
+// the last completion can't be missed, and the ones before it don't wake the
+// output thread for nothing.
+//
+// Shared by every UDPOutput: only one SendData() waits at a time, as one thread
+// sends all the outputs.  Atomic because a worker of another instance may read
+// it under its own workMutex.  Were two threads ever in SendData() of two
+// instances at once, one could miss its wake and wait out the 50 ms limit; no
+// frame would be lost.  File-static so that UDPOutput.h does not change.
+static std::condition_variable workDone;
+static std::atomic_int workDoneTarget{ -1 };
+
 void UDPOutput::BackgroundOutputWork() {
     std::chrono::high_resolution_clock clock;
     while (runWorkThreads) {
@@ -1543,12 +1557,17 @@ void UDPOutput::BackgroundOutputWork() {
             // moved on, this completion must not skew the next frame's count.
             // The check and increment must be one unit under workMutex or a
             // generation bump between them counts old work toward the new frame.
+            bool frameDone = false;
             {
                 std::unique_lock<std::mutex> countLock(workMutex);
                 sendingKeys.erase(sendingKeys.find(i.id));
                 if (i.generation == workGeneration) {
                     doneWorkCount++;
+                    frameDone = doneWorkCount == workDoneTarget;
                 }
+            }
+            if (frameDone) {
+                workDone.notify_all();
             }
         }
     }
@@ -1635,7 +1654,7 @@ int UDPOutput::SendData(unsigned char* channelData) {
             doneWorkCount = 0;
         }
         int total = 0;
-        auto t1 = clock.now();
+        auto waitUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
         for (auto& msgs : messages.messages) {
             if (!msgs.second.empty() && msgs.first < LATE_MESSAGES_START) {
                 std::shared_ptr<SendSocketInfo> socketInfo = findOrCreateSocket(msgs.first);
@@ -1681,12 +1700,10 @@ int UDPOutput::SendData(unsigned char* channelData) {
         if (workQueue.size()) {
             workSignal.notify_all();
         }
+        workDoneTarget = total;
+        workDone.wait_until(lock, waitUntil, [&]() { return doneWorkCount == total; });
+        workDoneTarget = -1;
         lock.unlock();
-        auto t2 = clock.now();
-        while (doneWorkCount != total && std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count() < 50) {
-            std::this_thread::sleep_for(std::chrono::microseconds(250));
-            t2 = clock.now();
-        }
         if (doneWorkCount == total) {
 #ifndef PLATFORM_OSX
             // now make sure the buffers are drained for the early packets so that they are
@@ -1751,9 +1768,9 @@ int UDPOutput::SendData(unsigned char* channelData) {
                 if (!msgs.second.empty()) {
                     std::shared_ptr<SendSocketInfo> socketInfo = findOrCreateSocket(msgs.first);
                     if (msgs.first >= LATE_MESSAGES_START) {
-                        t1 = clock.now();
+                        auto t1 = clock.now();
                         int outputCount = SendMessages(msgs.first, socketInfo.get(), msgs.second);
-                        t2 = clock.now();
+                        auto t2 = clock.now();
                         long diff = std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count();
                         if ((outputCount != msgs.second.size()) || (diff > 100)) {
                             socketInfo->errCount++;
