@@ -3382,7 +3382,7 @@
 		"TetherPSK": {
 			"name": "TetherPSK",
 			"description": "Tethering Pre Shared Key (PSK)",
-			"tip": "Pre Shared Key to use to connect to FPP WiFi tethering.",
+			"tip": "Pre Shared Key to use to connect to FPP WiFi tethering.  If it is empty, FPP uses 'Christmas'.",
 			"type": "password",
 			"size": 32,
 			"maxlength": 32,
@@ -3392,7 +3392,7 @@
 			"name": "TetherSSID",
 			"pii": true,
 			"description": "Tethering SSID",
-			"tip": "SSID to use for FPP WiFi tethering.",
+			"tip": "SSID to use for FPP WiFi tethering.  If it is empty, FPP uses 'FPP'.",
 			"type": "text",
 			"size": 32,
 			"maxlength": 32,

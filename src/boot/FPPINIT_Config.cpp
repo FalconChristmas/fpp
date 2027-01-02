@@ -857,8 +857,9 @@ void setupKiosk(bool force) {
         std::string url = "http://localhost/";
         getRawSetting("KioskUrl", url);
 
-        // FPP UI doesn't delete the setting, it makes it ""
-        if (url == "\"\"") {
+        // FPP UI doesn't delete the setting, it makes it "".  An old settings
+        // file may also hold a pair of quotes as the value itself.
+        if (url.empty() || url == "\"\"") {
             url = "http://localhost/";
         }
 
