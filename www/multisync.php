@@ -225,12 +225,11 @@
          * Returns true when the user is actively working with the table in a way
          * that should suppress scheduling the NEXT auto-refresh tick.
          *
-         * WHY: safeInitBody() already preserves focus/order/checks on the current
-         * in-flight render.  But if a filter dropdown is open, the safest UX is to
-         * also skip scheduling the *next* tick — this gives a full 2 s grace period
-         * after the last completed tick before the next one fires.  Reorder mode is
-         * included because a drag-in-progress must never be interrupted by a re-render
-         * that resets bt.data order back to pre-drag.
+         * WHY: a render already keeps focus, order and checks.  But if a filter
+         * dropdown is open, the safest UX is to also skip scheduling the *next*
+         * tick — this gives a full 2 s grace period after the last completed tick
+         * before the next one fires.  Reorder mode is included because a
+         * drag-in-progress must never be interrupted by a re-render.
          */
         function isUserInteracting() {
             if (reorderModeActive) return true;
@@ -246,11 +245,6 @@
 
         var unavailables = [];
         var reorderModeActive = false;
-        // Captured synchronously in the jQuery UI sortable 'stop' callback so
-        // safeInitBody() has a reliable snapshot of the post-drag row order.
-        // Reading the live DOM from a setTimeout (poll tick) turns out to be
-        // unreliable — the DOM may appear reverted by the time the tick fires.
-        var _reorderCommittedOrder = null;
         // True while a reorder grip is held. A render then pulls the row out from
         // under jQuery UI sortable: a poll landing between mousedown and the drag
         // starting made it throw creating its drag helper, and the row never moved.
@@ -571,17 +565,13 @@
          * ---------------
          * Status polling calls bt.initBody() to push updated data (mode, status,
          * utilization…) from the item objects into the DOM.  initBody() rebuilds
-         * the entire <tbody>, which silently destroys three pieces of state:
+         * the entire <tbody>, which silently destroys two pieces of state:
          *
          *   1. FOCUS  — the focused filter-control <select>/<input> is re-created as
          *               a brand-new DOM node.  The browser drops focus to <body>,
          *               so a user mid-selection of a filter dropdown loses it.
          *
-         *   2. ORDER  — jQuery UI drag-and-drop only reorders DOM rows; bt.data keeps
-         *               the original insertion order.  initBody() re-renders from
-         *               bt.data, discarding any drag the user just performed.
-         *
-         *   3. CHECKS — the row action checkboxes (.multisyncRowCheckbox) are
+         *   2. CHECKS — the row action checkboxes (.multisyncRowCheckbox) are
          *               generated as static HTML strings without a "checked" attr.
          *               initBody() rebuilds them all unchecked.  Handled in the
          *               patched initBody() inside parseFPPSystems(), not here:
@@ -596,17 +586,17 @@
          *               tool for them: it can only re-check, never un-check, so a
          *               box the user just cleared would come back on next render.
          *
+         * The order of the rows needs nothing here: a drag and Sort by Color put it
+         * in the table's own data (see keepRowOrder()), for the same reason.
+         *
          * HOW IT WORKS
          * ------------
          * Before calling initBody():
-         *   a. If reorder mode is active, sync bt.options.data to the current DOM
-         *      row order so the re-render preserves what the user dragged.
-         *   b. Record the focused element's id and value (only if it is inside the
+         *   a. Record the focused element's id and value (only if it is inside the
          *      filter-control row; other focus contexts are intentionally left alone).
          *
          * After calling initBody():
-         *   c. Re-apply the drag order, which initBody() may have re-sorted.
-         *   d. Re-focus the saved element and restore its value.
+         *   b. Re-focus the saved element and restore its value.
          *
          * WHEN TO USE
          * -----------
@@ -626,26 +616,7 @@
             var bt = $tbl.data('bootstrap.table');
             if (!bt) return;
 
-            // (a) In reorder mode, use the order captured synchronously in the jQuery
-            //     UI sortable 'stop' callback (_reorderCommittedOrder).  This is more
-            //     reliable than reading the live DOM here, because by the time this
-            //     setTimeout-based poll tick fires the browser's DOM can appear to have
-            //     reverted to the pre-drag order (investigation found no MutationObserver
-            //     events, suggesting it is an internal browser/jQuery UI state issue).
-            //
-            //     _reorderCommittedOrder is null if no drag has occurred since entering
-            //     reorder mode, in which case we skip the reorder step.
-            //
-            //     We also clear the active sort options so initBody()/initSort() does
-            //     not re-sort the data and undo the order we're about to restore.
-            var savedDomOrder = null;
-            if (reorderModeActive && _reorderCommittedOrder && _reorderCommittedOrder.length) {
-                savedDomOrder = _reorderCommittedOrder;
-                bt.options.sortName = undefined;
-                bt.options.sortOrder = undefined;
-            }
-
-            // (b) Record the focused element's id and value if it lives inside a
+            // (a) Record the focused element's id and value if it lives inside a
             //     filter-control cell.  Other focus contexts (buttons, inputs in
             //     modals, etc.) are intentionally ignored.
             var focusedId = null;
@@ -658,28 +629,7 @@
 
             bt.initBody();
 
-            // (c) Re-apply the user's drag order if we are in reorder mode.
-            //     initBody() may have re-sorted rows; we move them back to the
-            //     position the user dragged them to.  Each system row is moved with
-            //     its immediately-following child rows (warnings / logs) so that they
-            //     stay attached to their parent after the reorder.
-            if (savedDomOrder && savedDomOrder.length) {
-                var $tbody = $tbl.find('>tbody');
-                savedDomOrder.forEach(function (rowId) {
-                    var $row = $tbody.find('#' + rowId);
-                    if (!$row.length) return;
-                    var toMove = [$row[0]];
-                    var $next = $row.next();
-                    while ($next.length && $next.hasClass('child-row') &&
-                           $next.attr('id') && $next.attr('id').startsWith(rowId + '_')) {
-                        toMove.push($next[0]);
-                        $next = $next.next();
-                    }
-                    toMove.forEach(function (el) { $tbody.append(el); });
-                });
-            }
-
-            // (d) Re-focus the filter element and restore its value.
+            // (b) Re-focus the filter element and restore its value.
             if (focusedId) {
                 var el = document.getElementById(focusedId);
                 if (el) {
@@ -1139,15 +1089,50 @@
         }
 
         /**
-         * Saves the current visible table row order as the display order.
-         * Captures system identifiers from the current DOM order (which reflects
-         * any column sort the user has applied).
+         * Makes the order the rows have on the page the table's own, with no
+         * column sorted.
+         *
+         * A drag only moves DOM rows, so the next render would undo it.  The
+         * table's own data has to change, and that is bt.options.data: from it,
+         * sorted by options.sortName, bootstrap-table makes bt.data again when a
+         * column is shown or hidden, when a filter changes, and 500 ms after it
+         * builds the filters.  None of these come through safeInitBody().
+         */
+        function keepRowOrder() {
+            var $tbl = $('#fppSystemsTable');
+            var bt = $tbl.data('bootstrap.table');
+            if (!bt) return;
+            // Rows a filter hides keep their places between the others, in the
+            // sort the table has now.
+            bt.data = bt.options.data.slice();
+            bt.initSort();
+            var shown = $('#fppSystems > tr.systemRow').get().map(function (tr) {
+                return $tbl.bootstrapTable('getRowByUniqueId', tr.id);
+            });
+            var next = 0;
+            bt.options.data = bt.data.map(function (row) {
+                return shown.includes(row) ? shown[next++] : row;
+            });
+            bt.options.sortName = undefined;
+            bt.options.sortOrder = undefined;
+            bt.resetCaret();
+            bt.initSearch(); // bt.data again, without the rows a filter hides
+        }
+
+        /**
+         * Saves the order the rows have on the page (dragged, or sorted by a
+         * column or by color) as the display order.  Systems a filter hides are
+         * saved too, or they would lose their places.
          */
         function saveDisplayOrder() {
             var order = [];
             var seen = {};
-            $('#fppSystems tr.systemRow').each(function () {
-                var ipList = $(this).attr('data-iplist');
+            keepRowOrder();
+            var bt = $('#fppSystemsTable').data('bootstrap.table');
+            // No rows on the page: nothing to save, the list may not have loaded.
+            var rows = bt && $('#fppSystems > tr.systemRow').length ? bt.options.data : [];
+            rows.forEach(function (row) {
+                var ipList = row._dataIplist;
                 if (!ipList) return;
                 var primaryIp = ipList.split(',')[0];
                 for (var i = 0; i < systemsList.length; i++) {
@@ -1170,9 +1155,6 @@
             savedDisplayOrder = order;
             // Store as pipe-delimited string to avoid JSON-in-INI quoting issues
             SetSetting('MultiSyncDisplayOrder', order.join('|'), 0, 0);
-
-            // Clear sort so our custom order takes effect on next load
-            $('#fppSystemsTable').bootstrapTable('sortReset');
 
             updateDisplayOrderButtons();
 
@@ -1202,12 +1184,12 @@
         }
 
         /**
-         * Re-applies the saved display order by re-parsing the systems list.
-         * Useful when user has sorted by a column and wants to return to saved order.
+         * Sorts the systems by the color each one reports, those without a color last.
          */
         function sortSystemsByColor() {
             var bt = $('#fppSystemsTable').data('bootstrap.table');
             if (!bt) return;
+            keepRowOrder();
             bt.options.data.sort(function (a, b) {
                 var ac = (a.fppcolor !== '' && a.fppcolor !== null && a.fppcolor !== undefined) ? parseInt(a.fppcolor, 10) : -1;
                 var bc = (b.fppcolor !== '' && b.fppcolor !== null && b.fppcolor !== undefined) ? parseInt(b.fppcolor, 10) : -1;
@@ -1216,10 +1198,14 @@
                 if (bc < 0) return -1;
                 return ac - bc;
             });
-            bt.data = bt.options.data.slice();
+            bt.initSearch();
             bt.initBody();
         }
 
+        /**
+         * Re-applies the saved display order by re-parsing the systems list.
+         * Useful when user has sorted by a column and wants to return to saved order.
+         */
         function sortBySavedOrder() {
             if (!savedDisplayOrder || savedDisplayOrder.length === 0) {
                 $.jGrowl('No saved display order.', { themeState: 'detract' });
@@ -1271,7 +1257,6 @@
             var $tbody = $('#fppSystems');
 
             if (reorderModeActive) {
-                _reorderCommittedOrder = null; // cleared on entry; first drag will populate it
                 $table.addClass('reorder-mode');
                 $('#reorderModeBtn').html('<i class="fas fa-arrows-alt"></i> Exit Reorder Mode').removeClass('btn-secondary').addClass('btn-warning');
                 $('#saveDisplayOrderBtn').show();
@@ -1309,15 +1294,13 @@
                     },
                     stop: function (event, ui) {
                         var rowID = ui.item.attr('id');
+                        // Only the system's own row was moved.  Its warnings and
+                        // logs follow it, and the ones of the system it was
+                        // dropped under stay with that system.
+                        ui.item.before(ui.item.nextUntil('.systemRow'))
+                            .after($('#' + rowID + '_warnings, #' + rowID + '_logs'));
                         rowSpanSet(rowID);
-                        // Capture the post-drag row order synchronously here, while
-                        // jQuery UI has just committed the new DOM position.
-                        // safeInitBody() uses this snapshot rather than reading the
-                        // live DOM from a setTimeout tick, which may see stale order.
-                        _reorderCommittedOrder = [];
-                        $('#fppSystems > tr.systemRow').each(function () {
-                            _reorderCommittedOrder.push(this.id);
-                        });
+                        keepRowOrder();
                     }
                 });
             } else {
@@ -2633,6 +2616,9 @@
             if (bt) {
                 var origInitBody = bt.initBody;
                 bt.initBody = function (fixedScroll, updatedUid) {
+                    // A table this one replaced: its filter search is still to run,
+                    // and would draw the rows in its own, older order.
+                    if ($tbl.data('bootstrap.table') !== this) return;
                     if (_reorderGripHeld) {
                         _reorderRenderDeferred = true;
                         return;
