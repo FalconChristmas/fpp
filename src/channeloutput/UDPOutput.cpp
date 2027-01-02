@@ -1554,6 +1554,18 @@ void UDPOutput::BackgroundOutputWork() {
     }
 }
 
+// True when a destination that keeps failing may have the controllers pinged
+// again.  Its error count is back at the limit every third frame.  One limit for
+// all destinations, because a round pings every controller, not just that one.
+// Returning true claims the round, so callers test errCount first.
+static constexpr long long SEND_ERR_PING_INTERVAL_MS = 1000;
+static bool SendErrorPingDue() {
+    static std::atomic<long long> lastPing{ 0 };
+    long long now = GetMonotonicTimeMS();
+    long long last = lastPing.load();
+    return (last == 0 || now - last >= SEND_ERR_PING_INTERVAL_MS) && lastPing.compare_exchange_strong(last, now);
+}
+
 int UDPOutput::SendData(unsigned char* channelData) {
     std::unique_lock<std::mutex> lk(socketMutex);
     if (!enabled || messages.messages.empty()) {
@@ -1769,8 +1781,9 @@ int UDPOutput::SendData(unsigned char* channelData) {
                             socketInfo->clearErrors();
                         }
                     }
-                    if (socketInfo->errCount.load(std::memory_order_relaxed) >= 3) {
+                    if (socketInfo->errCount.load(std::memory_order_relaxed) >= 3 && SendErrorPingDue()) {
                         // we'll ping the controllers and rebuild the valid message list, this could take time
+                        // (when it isn't due yet the count isn't reset, so the first failing frame after that pings)
                         PingControllers(false);
                         socketInfo->clearErrors();
                     }
@@ -1801,8 +1814,9 @@ int UDPOutput::SendData(unsigned char* channelData) {
                            errno,
                            FPPstrerror(errno));
 
-                if (socketInfo->errCount.load(std::memory_order_relaxed) >= 3) {
+                if (socketInfo->errCount.load(std::memory_order_relaxed) >= 3 && SendErrorPingDue()) {
                     // we'll ping the controllers and rebuild the valid message list, this could take time
+                    // (when it isn't due yet the count isn't reset, so the first failing frame after that pings)
                     PingControllers(false);
                     socketInfo->clearErrors();
                 }
