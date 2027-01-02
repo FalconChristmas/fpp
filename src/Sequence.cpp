@@ -136,14 +136,10 @@ Sequence::~Sequence() {
 }
 
 void Sequence::setBridgePrioritySetting(const std::string& value) {
-    m_prioritize_sequence_over_bridge = false;
-    m_warn_if_bridging = false;
-    if (value == "Prioritize Sequence") {
-        m_prioritize_sequence_over_bridge = true;
-    } else if (value == "Warn If Sequence Running") {
-        m_prioritize_sequence_over_bridge = true;
-        m_warn_if_bridging = true;
-    }
+    // Each set once: the input and output threads read them meanwhile, and a
+    // false in between would let bridge data over a playing sequence.
+    m_warn_if_bridging = value == "Warn If Sequence Running";
+    m_prioritize_sequence_over_bridge = m_warn_if_bridging || value == "Prioritize Sequence";
 }
 
 void Sequence::clearCaches() {
@@ -1067,6 +1063,15 @@ void Sequence::ProcessSequenceData(int ms) {
             }
         }
         m_hasBridgeRanges.store(!m_bridgeRanges.empty(), std::memory_order_relaxed);
+
+        // WriteBridgeData() drops what arrives while a sequence that comes
+        // first plays.  What arrived just before stays off its channels too:
+        // it would stand still there until it expired.  It does expire above
+        // meanwhile: while there is bridge data, the output thread processes
+        // each frame only when it is due instead of ahead.
+        if (m_prioritize_sequence_over_bridge && IsSequenceRunning()) {
+            m_bridgeRangeScratch.clear();
+        }
 
         // copy the latest bridge data to the sequence data
         uint32_t curStart = 0xFFFFFFFF;

@@ -20,6 +20,7 @@ ReadSequenceData()            <-- channel output thread (channeloutputthread.cpp
        v
 ProcessSequenceData()
   1. Bridge/E1.31 merge        memcpy non-expired m_bridgeData ranges into m_seqData
+                               (not while a sequence plays that Bridge Data Priority puts first)
   2. PluginManager::modifySequenceData()
   3. OverlayEffects()          legacy effects
   4. GStreamerOutput::ProcessVideoOverlay()
