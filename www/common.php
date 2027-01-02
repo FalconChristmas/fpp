@@ -381,19 +381,39 @@ function IsValidSettingName($name)
 }
 
 /**
- * Whether a setting says where FPP keeps its files or programs: the
- * fileDirLocations group of settings.json, and the older names config.php
- * still reads.  The settings API refuses to change these.  They are still read
- * from the settings file, so a player set up by hand that way is not affected.
+ * Whether a setting says where FPP keeps its files or programs, or where it
+ * sends its statistics, and can be changed in the settings file: config.php has
+ * a case for it or sets it before reading the file, or a script reads it from
+ * there (fppDir).  A new one belongs here too.  The settings API refuses to
+ * change them; a player set up by hand that way is not affected.
  */
 function IsPathSetting($name)
 {
-    global $settingGroups;
-    LoadSettingInfos();
     // config.php trims the names it reads, so "mediaDirectory " is one too.
-    $name = trim($name);
-    return in_array($name, $settingGroups['fileDirLocations']['settings'], true) ||
-        in_array($name, array('settingsFile', 'universeFile', 'scheduleFile', 'bytesFile'), true);
+    return in_array(trim($name), array(
+        'mediaDirectory',
+        'musicDirectory',
+        'eventDirectory',
+        'videoDirectory',
+        'sequenceDirectory',
+        'playlistDirectory',
+        'effectDirectory',
+        'logDirectory',
+        'uploadDirectory',
+        'pluginDirectory',
+        'scriptDirectory',
+        'exim4Directory',
+        'settingsFile',
+        'universeFile',
+        'scheduleFile',
+        'bytesFile',
+        'outputProcessorsFile',
+        'statsFile',
+        'fppDir',
+        'fppBinDir',
+        'wwwDir',
+        'statsPublishUrl'
+    ), true);
 }
 
 /**
