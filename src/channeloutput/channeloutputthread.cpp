@@ -383,10 +383,10 @@ void RunChannelOutputThread(void) {
                 sequence->ProcessSequenceData(msTime);
             }
             if (getFPPmode() == REMOTE_MODE && !doForceOutput) {
-                // Sleep about 1 seconds waiting for the master.  Only while a
-                // sequence is open: with none there is no position to wait for.
+                // Sleep about 1 seconds waiting for the master.  Only while a sequence is
+                // running: one that is open but not started has no position to wait for yet.
                 int loops = 0;
-                while (sequence->HasOpenSequence() && (MasterFramesPlayed.load(relaxed) < 0) && (loops < 1000) && !sequence->hasBridgeData()) {
+                while (sequence->IsSequenceRunning() && (MasterFramesPlayed.load(relaxed) < 0) && (loops < 1000) && !sequence->hasBridgeData()) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                     loops++;
                 }
