@@ -170,6 +170,13 @@ public:
     virtual void setData(const uint8_t* data); // full pixel data, width*height*bytesPerPixel
     virtual void setData(const uint8_t* data, int xOffset, int yOffset, int w, int h, const PixelOverlayState& st = PixelOverlayState(PixelOverlayState::Enabled));
 
+    // Draws submodel child, whose top left corner is at (xOffset, yOffset),
+    // into this, its parent. The rectangle, which has to lie inside this model,
+    // is rebuilt from this model's own picture and all active submodels there,
+    // so a pixel that a transparent one lets go of shows what is under it.
+    // The one drawn last is on top.
+    void drawSubmodel(const PixelOverlayModel* child, int xOffset, int yOffset, const PixelOverlayState& st);
+
     // Blit externally supplied pixel data onto the model. src is srcW*srcH
     // pixels of srcBpp bytes each (1 = greyscale, 3 = RGB, 4 = RGBW); it is
     // converted to this model's bytesPerPixel and CLIPPED to the model bounds,
@@ -251,6 +258,15 @@ protected:
     void markInvalid(const std::string& why);
 
     void setValue(uint8_t v, int startChannel = -1, int endChannel = -1);
+
+    // For drawSubmodel(): this model is about to draw every pixel of its own
+    // picture, while it holds the lock returned.  Without the call only the
+    // pixels that change are noticed.
+    [[nodiscard]] std::unique_lock<std::mutex> ownPictureRedrawn();
+    template <int bpp>
+    void drawSubmodelPixels(const PixelOverlayModel* child, int xOffset, int yOffset, const PixelOverlayState& st);
+    // For drawSubmodel(): this model is no longer a submodel of any other.
+    void leaveLayers();
     bool flushChildren(uint8_t* dst);
 
     // The 0-based ABSOLUTE output channel a channelData offset ends up on, or

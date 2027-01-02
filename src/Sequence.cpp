@@ -1024,8 +1024,16 @@ void Sequence::ProcessSequenceData(int ms) {
         // we shouldn't normally be reprocessing the same data, so
         // if we are then see if we can start with a pristine copy
         std::unique_lock<std::mutex> lock(frameCacheLock);
-        if (m_lastFrameData)
+        if (m_lastFrameData) {
             m_lastFrameData->readFrame((uint8_t*)m_seqData, FPPD_MAX_CHANNELS);
+        } else {
+            // No frame is up, as in a playlist's pause: start from dark, or
+            // what an overlay turned off drew last stays lit.
+            auto ranges = GetOutputRangesSnapshot();
+            for (auto& a : *ranges) {
+                memset(&m_seqData[a.first], 0, a.second);
+            }
+        }
     }
 
     if (m_bridgeData && hasBridgeData()) {

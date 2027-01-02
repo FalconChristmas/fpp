@@ -258,7 +258,14 @@ void PixelOverlayModelSub::setState(const PixelOverlayState& st) {
         p = parentRef.lock();
     }
 
+    const bool changed = st != getState();
     PixelOverlayModel::setState(st);
+    if (changed && st.getState()) {
+        // What it still holds is drawn again, in the new state: other submodels
+        // may have been drawn on its pixels while it was off.  Not before the
+        // state is set, or a draw in between uses it up.
+        dirtyBuffer = true;
+    }
 
     if (p) {
         p->setChildState(name, st, xOffset, yOffset, width, height);
@@ -277,6 +284,7 @@ void PixelOverlayModelSub::resetParent() {
     parent = nullptr;
     parentRef.reset();
     fbRoot = false;
+    leaveLayers();
 }
 bool PixelOverlayModelSub::readyForPassThrough() {
     if (fbRoot) {
@@ -371,6 +379,17 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
     if (!dirtyBuffer)
         return;
 
+    const PixelOverlayState st = getState();
+    if (st.getState() != PixelOverlayState::PixelState::Disabled) {
+        p->drawSubmodel(this, xOffset, yOffset, st);
+        p->doOverlay(channels);
+        dirtyBuffer = false;
+        return;
+    }
+
+    // Not an overlay but the picture itself: a VirtualMatrix in pass-through,
+    // or the submodels of this one.
+    //
     // channelData is packed at this model's node width, but the parent reads
     // the region at its own bytes per pixel. A UI-made submodel is 3 channels
     // per node, so on an RGBW parent that read ran a third past the end of
@@ -388,7 +407,7 @@ void PixelOverlayModelSub::doOverlay(uint8_t* channels) {
         }
         data = repacked.data();
     }
-    p->setData(data, xOffset, yOffset, width, height, state);
+    p->setData(data, xOffset, yOffset, width, height, st);
     p->doOverlay(channels);
     dirtyBuffer = false;
 }

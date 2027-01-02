@@ -184,6 +184,32 @@ static std::mutex s_overlayBufferAllocLock;
 // entry, so a new model at the same address starts with its names.
 static std::set<const PixelOverlayModel*> s_namesReleased;
 
+// For drawSubmodel(). A model's channelData holds its own picture with its
+// submodels' over it, so its own is kept here as well, for the channels that a
+// submodel has covered. By channel and not by pixel: a node of a custom model
+// can be in several places of its grid. Not members, for the same reason.
+// s_layersLock is a leaf lock.
+struct SubmodelLayers {
+    struct Layer {
+        const PixelOverlayModel* child;
+        int x;
+        int y;
+    };
+    std::vector<Layer> layers; // in the order they were last drawn, the top one last
+    // Laid out like channelData, but only [from, to) has been written: a
+    // buffer this large takes no memory for the pages that never are.
+    std::unique_ptr<uint8_t[]> own;   // the model's own picture
+    std::unique_ptr<uint8_t[]> shown; // what drawSubmodel() left in channelData
+    std::unique_ptr<uint8_t[]> next;  // scratch
+    size_t from = 0;
+    size_t to = 0;
+    bool redrawn = false; // the model has drawn all of its pixels anew
+    bool doubled = false; // a channel is in more than one cell of the grid
+};
+static std::mutex s_layersLock;
+static std::map<const PixelOverlayModel*, SubmodelLayers> s_layers;
+static std::atomic<size_t> s_layeredModels = 0;
+
 // The shm name for a model buffer, shortened where the system's limit demands it.
 static std::string modelMemoryName(const std::string& prefix, const std::string& shortPrefix,
                                    const std::string& name) {
@@ -622,6 +648,12 @@ PixelOverlayModel::~PixelOverlayModel() {
         delete runningEffect;
         runningEffect = nullptr;
     }
+    leaveLayers();
+    {
+        std::lock_guard<std::mutex> l(s_layersLock);
+        s_layers.erase(this);
+        s_layeredModels = s_layers.size();
+    }
     // A retired model can be freed long after its replacement took its name,
     // so nothing here may act on the name: the shm names were unlinked at
     // retirement if it was retired. Nor does it reset its submodels: the
@@ -1019,6 +1051,7 @@ void PixelOverlayModel::doOverlay(uint8_t* channels) {
 }
 
 void PixelOverlayModel::setData(const uint8_t* data) {
+    auto redrawn = ownPictureRedrawn();
     for (int c = 0; c < (width * height * bytesPerPixel); c++) {
         if (channelMap[c] != FPPD_OFF_CHANNEL) {
             channelData[channelMap[c]] = data[c];
@@ -1081,6 +1114,184 @@ void PixelOverlayModel::setData(const uint8_t* data, int xOffset, int yOffset, i
             }
         }
         c += rowWrap;
+    }
+    dirtyBuffer = true;
+}
+
+std::unique_lock<std::mutex> PixelOverlayModel::ownPictureRedrawn() {
+    if (s_layeredModels == 0) {
+        return {};
+    }
+    std::unique_lock<std::mutex> l(s_layersLock);
+    auto it = s_layers.find(this);
+    if (it == s_layers.end()) {
+        return {};
+    }
+    it->second.redrawn = true;
+    return l;
+}
+
+void PixelOverlayModel::leaveLayers() {
+    std::lock_guard<std::mutex> l(s_layersLock);
+    for (auto& m : s_layers) {
+        std::erase_if(m.second.layers, [this](const SubmodelLayers::Layer& a) { return a.child == this; });
+    }
+}
+
+void PixelOverlayModel::drawSubmodel(const PixelOverlayModel* child, int xOffset, int yOffset, const PixelOverlayState& st) {
+    // Several loops over every pixel, a good third faster with a fixed size.
+    if (bytesPerPixel == 4) {
+        drawSubmodelPixels<4>(child, xOffset, yOffset, st);
+    } else {
+        drawSubmodelPixels<3>(child, xOffset, yOffset, st);
+    }
+}
+
+template <int bpp>
+void PixelOverlayModel::drawSubmodelPixels(const PixelOverlayModel* child, int xOffset, int yOffset, const PixelOverlayState& st) {
+    const int right = xOffset + child->width;
+    const int bottom = yOffset + child->height;
+    auto mapAt = [this](int x, int y) { return &channelMap[((size_t)y * width + x) * bpp]; };
+
+    std::lock_guard<std::mutex> lock(s_layersLock);
+    SubmodelLayers& l = s_layers[this];
+    s_layeredModels = s_layers.size();
+    if (!l.own) {
+        l.own = std::make_unique_for_overwrite<uint8_t[]>(channelCount);
+        l.shown = std::make_unique_for_overwrite<uint8_t[]>(channelCount);
+        l.next = std::make_unique_for_overwrite<uint8_t[]>(channelCount);
+        std::vector<bool> seen(channelCount);
+        for (auto ch : channelMap) {
+            if (ch != FPPD_OFF_CHANNEL) {
+                l.doubled |= seen[ch];
+                seen[ch] = true;
+            }
+        }
+    }
+    uint8_t* const own = l.own.get();
+    uint8_t* const shown = l.shown.get();
+    uint8_t* const next = l.next.get();
+    if (l.redrawn) {
+        l.redrawn = false;
+        memcpy(own + l.from, channelData + l.from, l.to - l.from);
+        memcpy(shown + l.from, channelData + l.from, l.to - l.from);
+    }
+    if (std::erase_if(l.layers, [child](const SubmodelLayers::Layer& a) { return a.child == child; }) == 0) {
+        // A new one: the channels it is the first to cover.
+        size_t from = l.from == l.to ? channelCount : l.from;
+        size_t to = l.to;
+        for (int y = yOffset; y < bottom; y++) {
+            const uint32_t* map = mapAt(xOffset, y);
+            for (int i = 0; i < child->width * bpp; i++) {
+                if (map[i] != FPPD_OFF_CHANNEL) {
+                    from = std::min(from, (size_t)map[i]);
+                    to = std::max(to, (size_t)map[i] + 1);
+                }
+            }
+        }
+        if (l.from == l.to) {
+            l.from = l.to = from;
+        }
+        for (uint8_t* b : { own, shown }) {
+            if (from < l.from) {
+                memcpy(b + from, channelData + from, l.from - from);
+            }
+            if (to > l.to) {
+                memcpy(b + l.to, channelData + l.to, to - l.to);
+            }
+        }
+        l.from = from;
+        l.to = std::max(to, from);
+    }
+    l.layers.push_back({ child, xOffset, yOffset });
+
+    // What is not as it was left here, this model has drawn since.
+    auto noticeOwn = [this, own, shown](const uint32_t* map) {
+        bool changed = false;
+        for (int i = 0; i < bpp; i++) {
+            changed |= map[i] != FPPD_OFF_CHANNEL && channelData[map[i]] != shown[map[i]];
+        }
+        if (changed) {
+            for (int i = 0; i < bpp; i++) {
+                if (map[i] != FPPD_OFF_CHANNEL) {
+                    own[map[i]] = shown[map[i]] = channelData[map[i]];
+                }
+            }
+        }
+    };
+
+    if (st.getState() == PixelOverlayState::PixelState::Enabled) {
+        // Nothing shows through the top one, so there is no need to look below it.
+        const int cpn = child->channelsPerNode;
+        const uint8_t* src = child->channelData;
+        for (int y = yOffset; y < bottom; y++) {
+            const uint32_t* map = mapAt(xOffset, y);
+            for (int x = xOffset; x < right; x++, map += bpp, src += cpn) {
+                noticeOwn(map);
+                for (int i = 0; i < bpp; i++) {
+                    if (map[i] != FPPD_OFF_CHANNEL) {
+                        channelData[map[i]] = shown[map[i]] = i < cpn ? src[i] : 0;
+                    }
+                }
+            }
+        }
+        dirtyBuffer = true;
+        return;
+    }
+
+    for (int y = yOffset; y < bottom; y++) {
+        const uint32_t* map = mapAt(xOffset, y);
+        for (int x = xOffset; x < right; x++, map += bpp) {
+            noticeOwn(map);
+            for (int i = 0; i < bpp; i++) {
+                if (map[i] != FPPD_OFF_CHANNEL) {
+                    next[map[i]] = own[map[i]];
+                }
+            }
+        }
+    }
+    for (auto& a : l.layers) {
+        const PixelOverlayModel* c = a.child;
+        const int cst = (c == child ? st : c->getState()).getState();
+        if (cst == PixelOverlayState::PixelState::Disabled) {
+            continue;
+        }
+        // Only the rectangle counts, unless its nodes can also be in cells
+        // outside of it, where another submodel may light them.
+        const int x1 = l.doubled ? a.x : std::max(xOffset, a.x);
+        const int x2 = l.doubled ? a.x + c->width : std::min(right, a.x + c->width);
+        const int y1 = l.doubled ? a.y : std::max(yOffset, a.y);
+        const int y2 = l.doubled ? a.y + c->height : std::min(bottom, a.y + c->height);
+        // A submodel's channelData is packed at its own node width. A UI-made
+        // one is 3 channels per node, also on an RGBW model.
+        const int cpn = c->channelsPerNode;
+        for (int y = y1; y < y2; y++) {
+            const uint8_t* src = &c->channelData[((size_t)(y - a.y) * c->width + (x1 - a.x)) * cpn];
+            const uint32_t* map = mapAt(x1, y);
+            for (int x = x1; x < x2; x++, src += cpn, map += bpp) {
+                bool lit = cst == PixelOverlayState::PixelState::Enabled;
+                for (int i = 0; i < std::min(bpp, cpn); i++) {
+                    lit |= src[i] != 0;
+                }
+                if (!lit) {
+                    continue;
+                }
+                for (int i = 0; i < bpp; i++) {
+                    const uint8_t v = i < cpn ? src[i] : 0;
+                    if (map[i] != FPPD_OFF_CHANNEL && (v || cst != PixelOverlayState::PixelState::Transparent)) {
+                        next[map[i]] = v;
+                    }
+                }
+            }
+        }
+    }
+    for (int y = yOffset; y < bottom; y++) {
+        const uint32_t* map = mapAt(xOffset, y);
+        for (int i = 0; i < child->width * bpp; i++) {
+            if (map[i] != FPPD_OFF_CHANNEL && next[map[i]] != shown[map[i]]) {
+                channelData[map[i]] = shown[map[i]] = next[map[i]];
+            }
+        }
     }
     dirtyBuffer = true;
 }
@@ -1278,6 +1489,7 @@ void PixelOverlayModel::getPixelValue(int x, int y, int& r, int& g, int& b, int&
 }
 
 void PixelOverlayModel::setScaledData(uint8_t* data, int w, int h) {
+    auto redrawn = ownPictureRedrawn();
     float ydiff = (float)h / (float)height;
     float xdiff = (float)w / (float)width;
 
@@ -1305,6 +1517,7 @@ void PixelOverlayModel::setScaledData(uint8_t* data, int w, int h) {
     dirtyBuffer = true;
 }
 void PixelOverlayModel::clearData() {
+    auto redrawn = ownPictureRedrawn();
     memset(channelData, 0, channelCount);
     dirtyBuffer = true;
 }
@@ -1312,6 +1525,7 @@ void PixelOverlayModel::fillData(int r, int g, int b) {
     fillData(r, g, b, 0);
 }
 void PixelOverlayModel::fillData(int r, int g, int b, int w) {
+    auto redrawn = ownPictureRedrawn();
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
             setPixelValue(x, y, r, g, b, w);
